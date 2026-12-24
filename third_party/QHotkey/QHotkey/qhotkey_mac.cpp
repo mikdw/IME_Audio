@@ -1,5 +1,6 @@
 #include "qhotkey.h"
 #include "qhotkey_p.h"
+#include "qhotkey_mac_p.h"
 #include <Carbon/Carbon.h>
 #include <QDebug>
 
@@ -131,20 +132,24 @@ quint32 QHotkeyPrivateMac::nativeKeycode(Qt::Key keycode, bool &ok)
 		break;
 	}
 
-	UTF16Char ch = keycode;
+	// 停在拼音、注音等输入法上时，当前输入源没有布局数据，改查用户的英文布局；个别布局打不出英文字母，也靠它补。
+	// 不用输入法自带的布局：注音不按修饰键时主键盘区打不出数字，1 会落到小键盘的 1 上
+	const QList<TISInputSourceRef> sources = {
+		TISCopyCurrentKeyboardInputSource(),
+		TISCopyCurrentASCIICapableKeyboardLayoutInputSource()
+	};
+	quint32 nativeCode = 0;
+	ok = qhotkeyMacKeycode(keycode, sources, nativeCode);
+	for (TISInputSourceRef source : sources) {
+		if (source != NULL)
+			CFRelease(source);
+	}
+	return nativeCode;
+}
 
-	CFDataRef currentLayoutData;
-	TISInputSourceRef currentKeyboard = TISCopyCurrentKeyboardInputSource();
-
-	if (currentKeyboard == NULL)
-		return 0;
-
-		currentLayoutData = (CFDataRef)TISGetInputSourceProperty(currentKeyboard, kTISPropertyUnicodeKeyLayoutData);
-		CFRelease(currentKeyboard);
-		if (currentLayoutData == NULL)
-			return 0;
-
-	UCKeyboardLayout* header = (UCKeyboardLayout*)CFDataGetBytePtr(currentLayoutData);
+static bool findKeycode(CFDataRef layoutData, UTF16Char ch, quint32 &keycode)
+{
+	UCKeyboardLayout* header = (UCKeyboardLayout*)CFDataGetBytePtr(layoutData);
 	UCKeyboardTypeHeader* table = header->keyboardTypeList;
 
 	uint8_t *data = (uint8_t*)header;
@@ -166,21 +171,33 @@ quint32 QHotkeyPrivateMac::nativeKeycode(Qt::Key keycode, bool &ok)
 					if (stateRec && idx < stateRec->keyStateRecordCount) {
 						UCKeyStateRecord* rec = reinterpret_cast<UCKeyStateRecord*>(data + stateRec->keyStateRecordOffsets[idx]);
 						if (rec->stateZeroCharData == ch) {
-							ok = true;
-							return k;
+							keycode = k;
+							return true;
 						}
 					}
 				}
 				else if (!(keyToChar[k] & kUCKeyOutputSequenceIndexMask) && keyToChar[k] < 0xFFFE) {
 					if (keyToChar[k] == ch) {
-						ok = true;
-						return k;
+						keycode = k;
+						return true;
 					}
 				}
 			}
 		}
 	}
-	return 0;
+	return false;
+}
+
+bool qhotkeyMacKeycode(UTF16Char ch, const QList<TISInputSourceRef> &sources, quint32 &keycode)
+{
+	for (TISInputSourceRef source : sources) {
+		if (source == NULL)
+			continue;
+		CFDataRef layoutData = (CFDataRef)TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+		if (layoutData != NULL && findKeycode(layoutData, ch, keycode))
+			return true;
+	}
+	return false;
 }
 
 quint32 QHotkeyPrivateMac::nativeModifiers(Qt::KeyboardModifiers modifiers, bool &ok)

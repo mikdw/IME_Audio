@@ -77,6 +77,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/ordered_results_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/settings_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/hotkey_persistence_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/hotkey_input_source_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/dictation_history_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/snippet_search_index_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/snippet_store_test.cpp
