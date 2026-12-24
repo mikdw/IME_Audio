@@ -146,6 +146,9 @@ void refresh()
 
     const QWidgetList widgets = QApplication::allWidgets();
     for (QWidget* widget : widgets) {
+        // 主题 QSS 的 min-height 在控件第一次抛光时生效，会盖掉固定高度：还没显示过的页面先抛光再设，
+        // 否则重启后和当场切换的尺寸不一样
+        if (widget->property(kWidthProperty).isValid() || widget->property(kHeightProperty).isValid()) widget->ensurePolished();
         applyFixedSize(widget);
         const QVariant qss = widget->property(kStyleProperty);
         if (qss.isValid()) widget->setStyleSheet(styleSheet(qss.toString()));

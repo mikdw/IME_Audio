@@ -115,7 +115,10 @@ ControlBar::ControlBar(QWidget* parent)
     m_timerLabel->setMinimumWidth(UiFont::px(42));
     connect(UiFont::notifier(), &UiFont::Notifier::changed, this, [this]() {
         m_timerLabel->setMinimumWidth(UiFont::px(42));
-        if (isVisible()) adjustSize();
+        if (!isVisible()) return;
+        adjustSize();
+        // 停在屏幕右边时会往外长，挪回来
+        move(FloatingWindow::place(pos(), size(), FloatingWindow::availableScreens(), FloatingWindow::primaryScreenArea()));
     });
     m_timerLabel->setAlignment(Qt::AlignCenter);
     QFont mono = m_timerLabel->font();

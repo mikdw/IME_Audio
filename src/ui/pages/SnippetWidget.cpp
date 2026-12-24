@@ -46,9 +46,10 @@ void SnippetWidget::setupUi() {
 
     constexpr int kIconBtnWidth = 36;
     constexpr int kRowHeight = 32;
+    constexpr int kButtonHeight = 30;   // 主题 QSS 下按钮一直是 30 高，成组时正好嵌进 32 高、带 1 像素边框的外框
     auto makeIconBtn = [this]() {
         auto* btn = new QPushButton(this);
-        UiFont::fixSize(btn, kIconBtnWidth, kRowHeight);
+        UiFont::fixSize(btn, kIconBtnWidth, kButtonHeight);
         btn->setCursor(Qt::PointingHandCursor);
         return btn;
     };
@@ -83,7 +84,7 @@ void SnippetWidget::setupUi() {
     m_refreshBtn = makeIconBtn();
     m_optionsBtn = makeIconBtn();
     for (QPushButton* b : { m_addBtn, m_googleBtn }) {
-        UiFont::fixHeight(b, kRowHeight);
+        UiFont::fixHeight(b, kButtonHeight);
         b->setCursor(Qt::PointingHandCursor);
     }
     sourceRow->addWidget(m_addBtn);

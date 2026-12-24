@@ -128,7 +128,7 @@ void GpuBackendWidget::setupUi()
 
     m_downloadButton = new QPushButton(m_downloadRow);
     m_downloadButton->setObjectName("downloadButton");
-    UiFont::fixSize(m_downloadButton, 120, 40);
+    UiFont::fixSize(m_downloadButton, 120, 30);
     m_downloadButton->setCursor(Qt::PointingHandCursor);
 
     downloadLayout->addLayout(downloadTextCol, 1);
@@ -151,7 +151,7 @@ void GpuBackendWidget::setupUi()
 
     m_modeSwitchButton = new QPushButton(m_modeSwitchRow);
     m_modeSwitchButton->setObjectName("modeSwitchButton");
-    UiFont::fixSize(m_modeSwitchButton, 200, 36);
+    UiFont::fixSize(m_modeSwitchButton, 200, 30);
     m_modeSwitchButton->setCursor(Qt::PointingHandCursor);
 
     modeLayout->addWidget(m_modeSwitchLabel, 1);

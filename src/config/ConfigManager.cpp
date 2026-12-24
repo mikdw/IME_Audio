@@ -85,7 +85,10 @@ bool ConfigManager::load() {
     m_config.mouseHold.holdMs = std::clamp(s.value("mouseHoldMs", kMouseHoldDefaultMs).toInt(), kMouseHoldMinMs, kMouseHoldMaxMs);
     m_config.groqKey = s.value("groqKey").toString();
     m_config.uiFontFamily = s.value("uiFontFamily").toString();
-    m_config.uiFontSize = std::clamp(s.value("uiFontSize", kUiFontBaseSize).toInt(), kUiFontMinSize, kUiFontMaxSize);
+    bool fontSizeOk = false;
+    const int fontSize = s.value("uiFontSize", kUiFontBaseSize).toInt(&fontSizeOk);
+    // 读不懂的值按默认处理：toInt 失败返回 0，直接夹取会变成最小字号
+    m_config.uiFontSize = fontSizeOk ? std::clamp(fontSize, kUiFontMinSize, kUiFontMaxSize) : kUiFontBaseSize;
     m_config.replaceRules = s.value("replaceRules").toString();
     m_config.continuousMode = s.value("continuousMode", false).toBool();
     m_config.autoStopEnabled = s.value("autoStopEnabled", true).toBool();

@@ -26,7 +26,9 @@ enum  InforBarPosition {
 };
 
 class InforBarManager;
+class QTextLayout;
 
+// @brief 页面内的浮动提示条：文字自动换行，错误与警告停留更久，鼠标停在上面时不消失。
 class InforBar : public QFrame {
     Q_OBJECT
     Q_PROPERTY(qreal opacity READ getOpacity WRITE setOpacity)
@@ -62,15 +64,26 @@ public:
         initAnimation();
     }
 
-    ~InforBar(){}
+    ~InforBar() override;
 
+    // 一般提示一闪而过即可；错误和警告要读得完
+    static constexpr int kBriefMs = 1000;
+    static constexpr int kImportantMs = 8000;
+    static int durationFor(InforBarType type);
+    // 测试用短时长，免得等上好几秒
+    static void setDurationsForTest(int briefMs, int importantMs);
+
+    int duration() const { return m_duration; }
+    // 每一行文字在控件内的位置
+    QList<QRectF> lineRects() const;
+    // 按父窗口当前大小重新换行、定尺寸（位置由 InforBarManager 管）
+    void relayout();
+    // 从头计时；正在淡出的也恢复显示
+    void restartTimer();
+
+    // 相同的提示还在时不再叠一条，只重新计时并返回原来那条
     static InforBar* newInforBar(const QString& title,const QString& content,
-                                 InforBarType type, InforBarPosition position,QWidget* parent = nullptr) {
-        InforBar* inforBar = new InforBar(title, content, type, position, Qt::Horizontal, 1000, true, parent);
-        inforBar->show();
-        inforBar->raise();
-        return inforBar;
-    }
+                                 InforBarType type, InforBarPosition position,QWidget* parent = nullptr);
 
     static InforBar* info(const QString& title, const QString& content,  InforBarPosition position,QWidget* parent = nullptr) {
         return newInforBar(title, content, InforBarType::Info, position, parent);
@@ -95,20 +108,24 @@ private:
     void initAnimation();
     void __fadeOut();
     void __fadeIn();
-    int calculateWidth() const;
     QFont textFont() const;
+    QString fullText() const;
+    qreal textLeft() const;
+    // 按给定宽度排版，返回文字总高度；naturalWidth 带回最长一行的实际宽度
+    qreal layoutText(QTextLayout& layout, qreal width, qreal* naturalWidth = nullptr) const;
 
 
     void setColor(const QColor color);
     void setIcon(const QIcon icon);
-    void setText(const QString title="", const QString content="");
-
     qreal getOpacity()const { return m_opacity; };
     void setOpacity(qreal opacity) { m_opacity = opacity; update(); };
 
 protected:
     void paintEvent(QPaintEvent *) override;
     void showEvent(QShowEvent*event) override;
+    void hideEvent(QHideEvent* event) override;
+    void enterEvent(QEnterEvent* event) override;
+    void leaveEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 signals:
@@ -116,7 +133,13 @@ signals:
 
 private:
     InforBarType m_type;
-    InforCondition m_condition;
+    InforCondition m_condition = Show;
+    QTimer* m_timer = nullptr;
+    bool m_hovered = false;
+    bool m_closed = false;
+    static QList<InforBar*> s_live;   // 尚未关闭的提示条，查重用
+    static int s_briefMs;
+    static int s_importantMs;
 
     QString m_title;
     QString m_content;
@@ -137,7 +160,6 @@ private:
     int m_icoSize = 18;
     int m_margin = 10;
     int m_iconSpacing = 10;
-    int m_textSpacing = 10;
 };
 
 

@@ -100,23 +100,36 @@ ExpandPanel::ExpandPanel(QWidget* parent)
     connect(m_tabs, &QTabWidget::currentChanged, this, &ExpandPanel::onTabChanged);
 
     setMouseTracking(true);
-    // 字放大后同样的内容更宽，最小尺寸不跟着放大的话，缩到最小时按钮会叠在一起
-    const auto fitMinimumSize = [this]() {
-        setMinimumSize(UiFont::px(kMinPanelWidth) + 2 * kShadowMargin, UiFont::px(kMinPanelHeight) + 2 * kShadowMargin);
-    };
-    fitMinimumSize();
-    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, fitMinimumSize);
-    resize(FloatingWindow::loadSize(kSettingsGroup).value_or(kPanelSize));
-    m_savedSize = size();
+    m_designSize = FloatingWindow::loadSize(kSettingsGroup).value_or(kPanelSize);
+    fitToFont();
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, &ExpandPanel::fitToFont);
 
     m_sizeSaveTimer = new QTimer(this);
     m_sizeSaveTimer->setSingleShot(true);
     m_sizeSaveTimer->setInterval(400);
     connect(m_sizeSaveTimer, &QTimer::timeout, this, [this]() {
-        m_savedSize = size();
-        FloatingWindow::saveSize(kSettingsGroup, m_savedSize);
+        FloatingWindow::saveSize(kSettingsGroup, m_designSize);
         if (isVisible()) reposition();
     });
+}
+
+// 字放大后同样的内容更宽，面板等比放大才放得下；m_designSize 不动，字号调回来尺寸也跟着回来
+void ExpandPanel::fitToFont()
+{
+    constexpr QSize shadow(2 * kShadowMargin, 2 * kShadowMargin);
+    const auto scaled = [&shadow](const QSize& design) {
+        return QSize(UiFont::px(design.width() - shadow.width()), UiFont::px(design.height() - shadow.height())) + shadow;
+    };
+    // 放大不超出屏幕；用户自己存的尺寸原样用
+    const QSize limit = FloatingWindow::primaryScreenArea().size().expandedTo(m_designSize);
+    const QSize minimum = scaled(QSize(kMinPanelWidth, kMinPanelHeight) + shadow);
+
+    m_fittingFont = true;
+    setMinimumSize(minimum);
+    resize(scaled(m_designSize).boundedTo(limit).expandedTo(minimum));
+    m_fittingFont = false;
+    m_fittedSize = size();
+    if (isVisible()) reposition();
 }
 
 void ExpandPanel::setPages(QWidget* transcript, QWidget* dictionary, QWidget* file)
@@ -229,7 +242,13 @@ void ExpandPanel::resizeEvent(QResizeEvent* event)
     clip.addRoundedRect(QRectF(0, 0, width() - 2 * kShadowMargin, height() - 2 * kShadowMargin),
                         kCornerRadius, kCornerRadius);
     m_tabs->setMask(QRegion(clip.toFillPolygon().toPolygon()));
-    if (size() != m_savedSize) m_sizeSaveTimer->start();
+    if (m_fittingFont || size() == m_fittedSize) return;
+    // 用户自己拖的：换算回默认字号下的尺寸记下来
+    const double factor = double(UiFont::px(1000)) / 1000;
+    m_fittedSize = size();
+    m_designSize = QSize(qRound((width() - 2 * kShadowMargin) / factor), qRound((height() - 2 * kShadowMargin) / factor))
+                   + QSize(2 * kShadowMargin, 2 * kShadowMargin);
+    m_sizeSaveTimer->start();
 }
 
 Qt::Edges ExpandPanel::resizeEdgesAt(const QPoint& pos) const

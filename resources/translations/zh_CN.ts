@@ -2486,6 +2486,10 @@
         <translation>界面字号</translation>
     </message>
     <message>
+        <source>%1 (not installed)</source>
+        <translation>%1（未安装）</translation>
+    </message>
+    <message>
         <source>Default</source>
         <translation>默认</translation>
     </message>

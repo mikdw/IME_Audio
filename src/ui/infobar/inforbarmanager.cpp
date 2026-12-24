@@ -1,60 +1,11 @@
 #include "inforbarmanager.h"
-#include "QDebug"
+#include <QPointer>
 
-InforBarManager* InforBarManager::m_instance = nullptr;
 QMap<InforBarPosition, InforBarManager*> InforBarManager::managers;
 
-InforBarManager* InforBarManager::instance()
-{
-    if (!m_instance)
-        m_instance = new InforBarManager();
-    return m_instance;
-}
-
 InforBarManager::InforBarManager()
-    : m_spacing(16), m_margin(24), m_initialized(false)
+    : m_spacing(16), m_margin(24)
 {
-    initialVarible();
-    m_addTimer = new QTimer(this);
-    m_addTimer->setInterval(100);
-    connect(m_addTimer, &QTimer::timeout, this, &InforBarManager::processPendingInforBars);
-
-}
-
-void InforBarManager::initialVarible()
-{
-    if (m_initialized) return;
-    m_inforBars.clear();
-    m_aniGroups.clear();
-    m_pendingInforBars.clear();
-    m_initialized = true;
-}
-
-QParallelAnimationGroup* InforBarManager::createAnimationGroup(QWidget* parent)
-{
-    QParallelAnimationGroup* group = new QParallelAnimationGroup(this);
-    if (parent) {
-        parent->installEventFilter(this);
-    }
-    return group;
-}
-
-QPropertyAnimation* InforBarManager::createDropAnimation(InforBar* inforBar)
-{
-    auto ani = new QPropertyAnimation(inforBar, "pos", this);
-    ani->setDuration(400);
-    ani->setEasingCurve(QEasingCurve::OutCubic);
-    return ani;
-}
-
-QPropertyAnimation* InforBarManager::createSlideAnimation(InforBar* inforBar)
-{
-    auto ani = new QPropertyAnimation(inforBar, "pos", this);
-    ani->setDuration(400);
-    ani->setEasingCurve(QEasingCurve::OutCubic);
-    ani->setStartValue(slideStartPos(inforBar));
-    ani->setEndValue(pos(inforBar));
-    return ani;
 }
 
 QPoint InforBarManager::pos(InforBar* inforBar, const QSize& parentSize) const
@@ -72,39 +23,58 @@ QPoint InforBarManager::slideStartPos(InforBar* inforBar) const
 
 void InforBarManager::add(InforBar* inforBar)
 {
+    QWidget* parent = inforBar->parentWidget();
+    // 父窗口重新显示时 showEvent 会再进来一次
+    if (m_inforBars.value(parent).contains(inforBar)) return;
+    m_inforBars[parent].append(inforBar);
+    if (parent) parent->installEventFilter(this);
 
-    auto parent = inforBar->parentWidget();
+    connect(inforBar, &InforBar::closeSignal, this, [this, inforBar]() { remove(inforBar); });
+    // 没走 close 就被销毁（跟着父窗口一起析构）时也要摘掉，免得留下悬空指针
+    connect(inforBar, &QObject::destroyed, this, [this, inforBar]() { remove(inforBar); });
 
-    if (!m_aniGroups.contains(parent))
-        m_inforBars[parent].clear();
-    m_aniGroups[parent] = createAnimationGroup(parent);
+    moveBar(inforBar, slideStartPos(inforBar), pos(inforBar));
+}
 
-    if (!m_inforBars[parent].contains(inforBar)) {
-        m_inforBars[parent].append(inforBar);
-
-        if (m_inforBars[parent].size() > 0) {
-            auto dropAni = createDropAnimation(inforBar);
-            inforBar->setProperty("dropAni", QVariant::fromValue<QObject*>(dropAni));
+// 此时 inforBar 可能正在析构，只能拿它的地址做比较
+void InforBarManager::remove(InforBar* inforBar)
+{
+    for (auto it = m_inforBars.begin(); it != m_inforBars.end(); ++it) {
+        if (!it.value().removeOne(inforBar)) continue;
+        QWidget* parent = it.key();
+        if (it.value().isEmpty()) {
+            m_inforBars.erase(it);
+        } else if (parent) {
+            // 父窗口可能正在析构子控件，等它做完再挪剩下的
+            QPointer<QWidget> alive(parent);
+            QMetaObject::invokeMethod(this, [this, alive]() {
+                if (alive) reflow(alive);
+            }, Qt::QueuedConnection);
         }
-
-        auto slideAni = createSlideAnimation(inforBar);
-        inforBar->setProperty("slideAni", QVariant::fromValue<QObject*>(slideAni));
-        connect(inforBar, &InforBar::closeSignal, this, [=]() { remove(inforBar); });
-        slideAni->start();
+        return;
     }
 }
 
-void InforBarManager::remove(InforBar* inforBar)
+void InforBarManager::reflow(QWidget* parent)
 {
-    auto parent = inforBar->parentWidget();
-    if (!m_inforBars.keys().contains(parent)) return;
+    const QList<InforBar*> bars = m_inforBars.value(parent);
+    for (InforBar* bar : bars) moveBar(bar, bar->pos(), pos(bar));
+}
 
-    if (m_inforBars[parent].contains(inforBar)) {
-        m_inforBars[parent].removeOne(inforBar);
-
-        updateDropAnimation(parent);
-        m_aniGroups[parent]->start();
+void InforBarManager::moveBar(InforBar* inforBar, const QPoint& from, const QPoint& to)
+{
+    auto* animation = inforBar->findChild<QPropertyAnimation*>(QStringLiteral("move_animation"));
+    if (!animation) {
+        animation = new QPropertyAnimation(inforBar, "pos", inforBar);
+        animation->setObjectName(QStringLiteral("move_animation"));
+        animation->setDuration(400);
+        animation->setEasingCurve(QEasingCurve::OutCubic);
     }
+    animation->stop();
+    inforBar->move(from);
+    animation->setStartValue(from);
+    animation->setEndValue(to);
+    animation->start();
 }
 
 
@@ -118,69 +88,16 @@ InforBarManager* InforBarManager::make(InforBarPosition position)
 }
 
 
-void InforBarManager::processPendingInforBars() {
-    if (m_pendingInforBars.isEmpty()) {
-        m_addTimer->stop();
-        return;
-    }
-
-    InforBar* inforBar = m_pendingInforBars.takeFirst();
-    auto parent = inforBar->parentWidget();
-
-    if (!m_aniGroups.contains(parent)) {
-        m_inforBars[parent].clear();
-        m_aniGroups[parent] = createAnimationGroup(parent);
-    }
-
-    if (!m_inforBars[parent].contains(inforBar)) {
-        m_inforBars[parent].append(inforBar);
-
-        if (m_inforBars[parent].size() > 1) {
-            auto dropAni = createDropAnimation(inforBar);
-            inforBar->setProperty("dropAni", QVariant::fromValue<QObject*>(dropAni));
-        }
-
-        auto slideAni = createSlideAnimation(inforBar);
-        inforBar->setProperty("slideAni", QVariant::fromValue<QObject*>(slideAni));
-        connect(inforBar, &InforBar::closeSignal, this, [=]() { remove(inforBar); });
-
-        QParallelAnimationGroup* group = new QParallelAnimationGroup(this);
-        group->addAnimation(slideAni);
-        group->addAnimation(inforBar->findChild<QPropertyAnimation*>("opacity_animation"));
-        group->start();
-    }
-}
-
-
-
 bool InforBarManager::eventFilter(QObject* obj, QEvent* e)
 {
-    QWidget* o = reinterpret_cast<QWidget*>(obj);
-    if (!m_inforBars.contains(o)) { return false; }
-
     if (e->type() == QEvent::Resize || e->type() == QEvent::WindowStateChange) {
-        QResizeEvent* _e = static_cast<QResizeEvent*>(e);
-        auto size = (e->type() == QEvent::Resize) ? _e->size() : QSize();
-        for (auto inforBar : m_inforBars[o])
-            inforBar->move(pos(inforBar, size));
+        const QList<InforBar*> bars = m_inforBars.value(static_cast<QWidget*>(obj));
+        // 先全部重排定好高度，位置取决于前面各条的高度
+        for (InforBar* bar : bars) bar->relayout();
+        for (InforBar* bar : bars) {
+            const QPoint target = pos(bar);
+            moveBar(bar, target, target);
+        }
     }
     return QObject::eventFilter(obj, e);
 }
-
-
-void InforBarManager::updateDropAnimation(QWidget* parent)
-{
-    m_aniGroups[parent] = createAnimationGroup(parent);
-    for (int i = 0; i < m_inforBars[parent].size(); i++)
-    {
-        auto infoBar = m_inforBars[parent][i];
-        QPropertyAnimation* ani = infoBar->property("dropAni").value<QPropertyAnimation*>();
-        if (ani) {
-            ani->setStartValue(infoBar->pos());
-            ani->setEndValue(pos(infoBar));
-            m_aniGroups[parent]->addAnimation(ani);
-        }
-    }
-}
-
-

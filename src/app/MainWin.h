@@ -135,7 +135,11 @@ private:
     void fitToScreen();
     void alignSettingsCards();
     void applyUiFont();
+    void fitWindowToFont(const QSize& wanted);
     bool m_fittedToScreen = false;
+    // 字放大时窗口会被内容撑大：记下撑大前后的尺寸，字号调回来时还原
+    QSize m_sizeBeforeFontGrowth;
+    QSize m_sizeAfterFontGrowth;
 
     void setSettingsLocked(bool locked);
 

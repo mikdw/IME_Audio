@@ -2451,6 +2451,10 @@
         <translation>Interface Font Size</translation>
     </message>
     <message>
+        <source>%1 (not installed)</source>
+        <translation>%1 (not installed)</translation>
+    </message>
+    <message>
         <source>Default</source>
         <translation>Default</translation>
     </message>

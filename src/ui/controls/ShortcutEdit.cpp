@@ -6,6 +6,7 @@
 #include <QKeySequence>
 #include <QMouseEvent>
 #include <QPainter>
+#include <algorithm>
 
 #include "qhotkey.h"
 #include "utils/Logger.h"
@@ -19,6 +20,7 @@ constexpr int kCapPadding = 8;
 constexpr int kPlusWidth = 14;
 constexpr int kClearSize = 18;
 constexpr int kMargin = 8;
+constexpr int kGap = 6;
 constexpr Qt::KeyboardModifiers kModifierMask =
     Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier | Qt::MetaModifier;
 
@@ -130,6 +132,43 @@ QStringList ShortcutEdit::captionsFor(const ShortcutParts& parts) const
     return caps;
 }
 
+int ShortcutEdit::captionsWidth(const QStringList& captions) const
+{
+    const QFontMetrics fm(font());
+    int width = 0;
+    for (const QString& caption : captions) {
+        width += qMax(UiFont::px(kCapHeight), fm.horizontalAdvance(caption) + kCapPadding * 2);
+    }
+    return width + UiFont::px(kPlusWidth) * std::max<int>(0, int(captions.size()) - 1);
+}
+
+// 名称写全放不下时（大字号、三四个修饰键）只留符号：⌘ Cmd → ⌘，否则最后的按键会被截掉
+QStringList ShortcutEdit::visibleCaptions() const
+{
+    QStringList caps = captionsFor(shownParts());
+    int available = (canClear() ? clearRect().left() - kGap : width() - kMargin) - kMargin;
+    if (m_recording) available -= UiFont::px(kPlusWidth) + UiFont::px(kCapHeight);
+    else if (m_conflict) available -= QFontMetrics(font()).horizontalAdvance(tr("Already in use")) + kGap;
+    if (captionsWidth(caps) <= available) return caps;
+    for (QString& caption : caps) {
+        if (caption == kCtrlName || caption == kShiftName || caption == kAltName || caption == kMetaName) {
+            caption = caption.section(QLatin1Char(' '), 0, 0);
+        }
+    }
+    return caps;
+}
+
+ShortcutParts ShortcutEdit::shownParts() const
+{
+    if (!m_recording) return m_parts;
+    ShortcutParts held;
+    held.ctrl = m_held.testFlag(Qt::ControlModifier);
+    held.shift = m_held.testFlag(Qt::ShiftModifier);
+    held.alt = m_held.testFlag(Qt::AltModifier);
+    held.meta = m_held.testFlag(Qt::MetaModifier);
+    return held;
+}
+
 QRect ShortcutEdit::clearRect() const
 {
     return QRect(width() - kMargin - kClearSize, (height() - kClearSize) / 2, kClearSize, kClearSize);
@@ -167,15 +206,7 @@ void ShortcutEdit::paintEvent(QPaintEvent*)
     const QColor textColor = pal.color(QPalette::WindowText);
     const QColor hintColor = pal.color(QPalette::PlaceholderText);
 
-    ShortcutParts shown = m_parts;
-    if (m_recording) {
-        shown = ShortcutParts();
-        shown.ctrl = m_held.testFlag(Qt::ControlModifier);
-        shown.shift = m_held.testFlag(Qt::ShiftModifier);
-        shown.alt = m_held.testFlag(Qt::AltModifier);
-        shown.meta = m_held.testFlag(Qt::MetaModifier);
-    }
-    const QStringList caps = captionsFor(shown);
+    const QStringList caps = visibleCaptions();
 
     int x = kMargin;
     const int textFlags = Qt::AlignVCenter | Qt::AlignLeft;
@@ -219,7 +250,7 @@ void ShortcutEdit::paintEvent(QPaintEvent*)
         const QPointF c = r.center() + QPointF(0.5, 0.5);
         p.drawLine(c + QPointF(-3.5, -3.5), c + QPointF(3.5, 3.5));
         p.drawLine(c + QPointF(-3.5, 3.5), c + QPointF(3.5, -3.5));
-        rightEdge = r.left() - 6;
+        rightEdge = r.left() - kGap;
     }
     if (m_conflict && !m_recording) {
         p.setPen(kConflictColor);

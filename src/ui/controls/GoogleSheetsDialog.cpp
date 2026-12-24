@@ -98,6 +98,10 @@ GoogleSheetsDialog::GoogleSheetsDialog(SnippetStore* store, QWidget* parent)
 
 GoogleSheetsDialog::~GoogleSheetsDialog() = default;
 
+namespace {
+constexpr int kItemPadding = 4;
+}
+
 void GoogleSheetsDialog::reloadSavedList() {
     QSignalBlocker blocker(m_savedList);
     m_savedList->clear();
@@ -106,6 +110,12 @@ void GoogleSheetsDialog::reloadSavedList() {
         if (!gs.lastSync.isEmpty()) label += "\n  " + tr("Last sync: %1").arg(gs.lastSync);
         auto* item = new QListWidgetItem(label, m_savedList);
         item->setData(Qt::UserRole, gs.treeId);
+        // 主题 QSS 把列表行高定死为一行字的高度，两行的要自己给够，否则「上次同步」那行会被切掉
+        if (!gs.lastSync.isEmpty()) {
+            m_savedList->ensurePolished();
+            const QFontMetrics fm(m_savedList->font());
+            item->setSizeHint(fm.size(0, label) + QSize(2 * kItemPadding, 2 * kItemPadding));
+        }
     }
 }
 

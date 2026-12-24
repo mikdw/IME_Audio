@@ -101,6 +101,8 @@ TEST(ConfigRoundTrip, UiFontSizeIsDefaultedAndClamped) {
     EXPECT_EQ(loadWith({}), kUiFontBaseSize);
     EXPECT_EQ(loadWith(1), kUiFontMinSize);
     EXPECT_EQ(loadWith(200), kUiFontMaxSize);
+    // 读不懂的值用默认，不能变成最小字号
+    for (const char* bad : { "abc", "13.5", "14pt", "" }) EXPECT_EQ(loadWith(QString(bad)), kUiFontBaseSize) << bad;
 
     ConfigManager::setConfigFilePath(oldPath);
 }

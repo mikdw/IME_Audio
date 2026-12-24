@@ -50,6 +50,10 @@ public:
     QColor fieldColor() const { return m_fieldColor; }
     void setFieldColor(const QColor& c) { m_fieldColor = c; update(); }
     void setClearable(bool on);
+    // 当前画出来的各个键帽上的字
+    QStringList visibleCaptions() const;
+    // 这些键帽连同中间的加号占多宽
+    int captionsWidth(const QStringList& captions) const;
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -79,6 +83,7 @@ private:
     void unregisterHotkey();
 
     QStringList captionsFor(const ShortcutParts& parts) const;
+    ShortcutParts shownParts() const;
     QRect clearRect() const;
     bool canClear() const { return m_clearable && !m_recording && !formatShortcut(m_parts).isEmpty(); }
 

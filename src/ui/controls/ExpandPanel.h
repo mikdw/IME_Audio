@@ -42,6 +42,7 @@ private:
     class BorderOverlay;
     void retranslateUi();
     void reposition();
+    void fitToFont();
     void onTabChanged(int index);
     Qt::Edges resizeEdgesAt(const QPoint& pos) const;
     static int indexOf(PanelState::Page page);
@@ -50,7 +51,9 @@ private:
     QTabWidget* m_tabs = nullptr;
     QWidget* m_border = nullptr;
     QTimer* m_sizeSaveTimer = nullptr;
-    QSize m_savedSize;
+    QSize m_designSize;           // 默认字号下的尺寸，存盘的也是它
+    QSize m_fittedSize;           // 当前字号下应有的尺寸；与实际不同说明用户拖过
+    bool m_fittingFont = false;
     QPointer<QWidget> m_anchor;
     PanelState::Page m_page = PanelState::Page::None;
     bool m_syncingTab = false;   // 程序切 tab 时不当作用户操作再报一次

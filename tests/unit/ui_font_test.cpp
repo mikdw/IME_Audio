@@ -3,16 +3,22 @@
 #include <QFile>
 #include <QFontDatabase>
 #include <QFontInfo>
+#include <QComboBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListView>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSpinBox>
 #include <QStandardItemModel>
+#include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include "ui/controls/AnimatedCheckbox.h"
 #include "ui/controls/ExpandPanel.h"
 #include "ui/controls/ShortcutEdit.h"
 #include "ui/controls/UiFont.h"
+#include "ui/controls/WheelGuard.h"
 #include "ui/delegates/DictionaryProfileDelegate.h"
 #include "ui/delegates/ModelInfoDelegate.h"
 #include "ui/delegates/TermCardDelegate.h"
@@ -182,6 +188,7 @@ TEST_F(UiFontTest, FixedSizesGrowAndReturn)
     UiFont::setStyleSheet(&local, QStringLiteral("font-size: 8pt;"));
     apply(QString(), kUiFontBaseSize);
     const QSize labelledBefore = labelled.size();
+    const QString localBefore = local.styleSheet();
 
     apply(QString(), kUiFontMaxSize);
     const double s = UiFont::scale();
@@ -192,7 +199,9 @@ TEST_F(UiFontTest, FixedSizesGrowAndReturn)
     EXPECT_GE(labelled.width(), labelled.sizeHint().width());
     EXPECT_GE(labelled.height(), labelled.fontMetrics().height());
     EXPECT_EQ(edit.sizeHint().height(), qRound(30 * s));
-    EXPECT_NE(local.styleSheet(), QStringLiteral("font-size: 8pt;"));
+    // 与默认字号下的样子比，不能和源文本比：mac 默认字号下磅值本来就换算过
+    EXPECT_EQ(local.styleSheet(), UiFont::styleSheet(QStringLiteral("font-size: 8pt;"), {}, kUiFontMaxSize));
+    EXPECT_NE(local.styleSheet(), localBefore);
 
     apply(QString(), kUiFontBaseSize);
     EXPECT_EQ(box.size(), QSize(100, 40));
@@ -211,7 +220,10 @@ TEST_F(UiFontTest, ExpandPanelMinimumGrowsWithTheFontAndReturns)
     ExpandPanel panel;
     const QSize shadow = panel.minimumSize() - QSize(480, 300);
     EXPECT_EQ(shadow.width(), shadow.height());
+    panel.setAttribute(Qt::WA_DontShowOnScreen);
+    panel.show();
     panel.resize(panel.minimumSize());
+    QApplication::processEvents();
 
     // 已经缩到最小的面板要被撑大，否则按钮会叠在一起
     apply(QString(), kUiFontMaxSize);
@@ -222,6 +234,127 @@ TEST_F(UiFontTest, ExpandPanelMinimumGrowsWithTheFontAndReturns)
 
     apply(QString(), kUiFontBaseSize);
     EXPECT_EQ(panel.minimumSize(), QSize(480, 300) + shadow);
+    EXPECT_EQ(panel.size(), QSize(480, 300) + shadow);
+}
+
+// 用户拖出来的尺寸随字号等比变，调回来必须还是原来那个
+TEST_F(UiFontTest, ExpandPanelKeepsTheUsersSizeAcrossFontChanges)
+{
+    apply(QString(), kUiFontBaseSize);
+    ExpandPanel panel;
+    panel.setAttribute(Qt::WA_DontShowOnScreen);
+    panel.show();
+    QApplication::processEvents();
+    const QSize shadow = panel.minimumSize() - QSize(480, 300);
+    const QSize chosen = QSize(500, 340) + shadow;
+    panel.resize(chosen);
+    QApplication::processEvents();
+
+    apply(QString(), kUiFontMaxSize);
+    QApplication::processEvents();
+    const double s = UiFont::scale();
+    EXPECT_EQ(panel.size(), QSize(qRound(500 * s), qRound(340 * s)) + shadow);
+    apply(QString(), kUiFontBaseSize);
+    QApplication::processEvents();
+    EXPECT_EQ(panel.size(), chosen);
+}
+
+// 键名写全放不下时只留符号，最后的按键不能被截掉
+TEST_F(UiFontTest, ShortcutCaptionsFitAtEverySize)
+{
+    for (int size : { kUiFontMinSize, kUiFontBaseSize, 15, kUiFontMaxSize }) {
+        apply(QString(), size);
+        for (const char* combo : { "Ctrl+Shift+Space", "Ctrl+Shift+Alt+Space", "Ctrl+Shift+Alt+Meta+F12" }) {
+            ShortcutEdit edit;
+            edit.setClearable(true);
+            edit.setShortCut(QString(combo));
+            edit.resize(UiFont::px(260), UiFont::px(30));
+            const QStringList caps = edit.visibleCaptions();
+            ASSERT_GE(caps.size(), 3) << combo;
+#ifdef Q_OS_MACOS
+            // 其它平台的修饰键没有单字符写法，四个修饰键时仍可能放不下
+            EXPECT_LE(8 + edit.captionsWidth(caps), edit.width() - 8 - 18 - 6) << combo << " at " << size;
+#endif
+            EXPECT_EQ(caps.last(), QString(combo).section('+', -1));
+        }
+    }
+    apply(QString(), kUiFontBaseSize);
+    ShortcutEdit roomy;
+    roomy.setShortCut(QStringLiteral("Ctrl+Space"));
+    roomy.resize(400, 30);
+#ifdef Q_OS_MACOS
+    EXPECT_EQ(roomy.visibleCaptions().first(), QStringLiteral("⌘ Cmd"));
+#endif
+}
+
+// 主题 QSS 给按钮写了 min-height，控件第一次抛光时会盖掉固定高度：
+// 重启（先应用字号、后显示）和当场切换（先显示、后应用）必须得到同样的尺寸
+TEST_F(UiFontTest, FixedHeightIsTheSameAfterRestartAndLiveChange)
+{
+    const auto heights = [](int size, bool restart) {
+        qApp->setStyleSheet(QString());
+        if (!restart) apply(QString(), kUiFontBaseSize);
+        QWidget host;
+        auto* layout = new QVBoxLayout(&host);
+        auto* button = new QPushButton(QStringLiteral("x"));
+        auto* edit = new QLineEdit;
+        UiFont::fixHeight(button, 30);
+        UiFont::fixHeight(edit, 32);
+        layout->addWidget(button);
+        layout->addWidget(edit);
+        if (!restart) {
+            host.show();
+            QApplication::processEvents();
+        }
+        apply(QString(), size);
+        host.show();
+        QApplication::processEvents();
+        return QSize(button->height(), edit->height());
+    };
+    for (int size : { kUiFontBaseSize, kUiFontMaxSize }) {
+        const double s = double(size) / kUiFontBaseSize;
+        const QSize expected(qRound(30 * s), qRound(32 * s));
+        EXPECT_EQ(heights(size, true), expected) << size;
+        EXPECT_EQ(heights(size, false), expected) << size;
+    }
+}
+
+TEST_F(UiFontTest, WheelChangesGuardedControlsOnlyWhenFocused)
+{
+    QWidget host;
+    auto* layout = new QVBoxLayout(&host);
+    auto* spin = new QSpinBox;
+    auto* combo = new QComboBox;
+    auto* other = new QPushButton(QStringLiteral("x"));
+    combo->addItems({ "a", "b", "c" });
+    combo->setCurrentIndex(1);
+    spin->setValue(50);
+    for (QWidget* w : std::initializer_list<QWidget*>{ spin, combo, other }) layout->addWidget(w);
+    new WheelGuard(spin);
+    new WheelGuard(combo);
+    host.show();
+    host.activateWindow();
+    other->setFocus();
+    QApplication::processEvents();
+
+    const auto wheel = [](QWidget* target) {
+        const QPointF pos = target->rect().center();
+        QWheelEvent e(pos, target->mapToGlobal(pos), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                      Qt::NoScrollPhase, false);
+        QApplication::sendEvent(target, &e);
+        QApplication::processEvents();
+    };
+    // 指针实际落在数字框里的输入框上，事件是从那里冒泡上来的
+    wheel(spin->findChild<QLineEdit*>());
+    wheel(spin);
+    wheel(combo);
+    EXPECT_EQ(spin->value(), 50);
+    EXPECT_EQ(combo->currentIndex(), 1);
+
+    spin->setFocus();
+    if (!spin->hasFocus()) GTEST_SKIP() << "this platform does not give focus to test windows";
+    wheel(spin);
+    EXPECT_NE(spin->value(), 50);
 }
 
 TEST_F(UiFontTest, ChangedIsSentOnRefresh)

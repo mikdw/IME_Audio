@@ -3,35 +3,23 @@
 
 #include <QObject>
 #include <QPropertyAnimation>
-#include <QParallelAnimationGroup>
-#include <QResizeEvent>
-#include <QDebug>
-#include <QWeakPointer>
-#include <functional>
+#include <QMap>
 #include "inforbar.h"
 
 
+// @brief 按父窗口把提示条依次叠放；各条高度可以不同，可按任意顺序关闭。
 class InforBarManager : public QObject
 {
     Q_OBJECT
 public:
-    static InforBarManager* m_instance;
     static QMap<InforBarPosition, InforBarManager*> managers;
 
     QMap<QWidget*, QList<InforBar*>> m_inforBars;
-    QMap<QWidget*, QParallelAnimationGroup*> m_aniGroups;
-    QList<QPropertyAnimation*> m_slideAnis;
-    QList<QPropertyAnimation*> m_dropAnis;
     int m_spacing;
     int m_margin;
-    bool m_initialized;
-
-    QTimer* m_addTimer; 
-    QList<InforBar*> m_pendingInforBars; 
 
 
 public:
-    static InforBarManager* instance();
     InforBarManager();
 
     template <typename T>
@@ -52,22 +40,11 @@ protected:
     bool eventFilter(QObject* obj, QEvent* e) override;
 
 private:
-    void initialVarible();
-    void updateDropAnimation(QWidget* parent);
-    QParallelAnimationGroup* createAnimationGroup(QWidget* parent);
-    QPropertyAnimation* createDropAnimation(InforBar* inforBar);
-    QPropertyAnimation* createSlideAnimation(InforBar* inforBar);
+    void reflow(QWidget* parent);
+    void moveBar(InforBar* inforBar, const QPoint& from, const QPoint& to);
     virtual QPoint pos(InforBar* inforBar, const QSize& parentSize = QSize()) const;
     virtual QPoint slideStartPos(InforBar* inforBar) const;
-
-private slots:
-    void processPendingInforBars();
-
 };
-
-
-
-
 
 
 #endif // InforBarManager_H

@@ -3,6 +3,58 @@
 #include "painttool.h"
 #include "ui/controls/UiFont.h"
 #include <QPainterPath>
+#include <QTextLayout>
+#include <QtMath>
+#include <algorithm>
+
+namespace {
+constexpr int kMaxWidth = 440;
+constexpr int kMinWidth = 200;
+constexpr int kMinHeight = 40;
+constexpr int kVerticalPadding = 11;   // 含阴影留白；单行时仍是原来的 40 高
+constexpr int kRightPadding = 20;
+constexpr int kParentMargin = 24;      // 与 InforBarManager 的边距一致
+}
+
+QList<InforBar*> InforBar::s_live;
+int InforBar::s_briefMs = InforBar::kBriefMs;
+int InforBar::s_importantMs = InforBar::kImportantMs;
+
+InforBar::~InforBar()
+{
+    s_live.removeOne(this);
+}
+
+int InforBar::durationFor(InforBarType type)
+{
+    return type == Error || type == Warning ? s_importantMs : s_briefMs;
+}
+
+void InforBar::setDurationsForTest(int briefMs, int importantMs)
+{
+    s_briefMs = briefMs;
+    s_importantMs = importantMs;
+}
+
+InforBar* InforBar::newInforBar(const QString& title, const QString& content,
+                                InforBarType type, InforBarPosition position, QWidget* parent)
+{
+    for (InforBar* bar : std::as_const(s_live)) {
+        if (bar->parentWidget() != parent || bar->m_type != type || bar->m_position != position
+            || bar->m_title != title || bar->m_content != content) continue;
+        // 还没显示出来过（父窗口藏着）的不用计时，显示时自然开始
+        // 这时也不能 raise：它会打乱子控件顺序，而显示时的叠放次序正是按这个顺序来的
+        if (bar->isVisible() || bar->m_timer->isActive()) {
+            bar->restartTimer();
+            bar->raise();
+        }
+        return bar;
+    }
+    InforBar* inforBar = new InforBar(title, content, type, position, Qt::Horizontal, durationFor(type), true, parent);
+    inforBar->show();
+    inforBar->raise();
+    return inforBar;
+}
 
 
 void InforBar::initUI()
@@ -31,7 +83,13 @@ void InforBar::initUI()
         setColor(QColor(255, 241, 240));
         break;
     }
-    resize(calculateWidth(), UiFont::px(40));
+    // 关掉就销毁，否则每条提示都一直挂在主窗口上
+    setAttribute(Qt::WA_DeleteOnClose);
+    m_timer = new QTimer(this);
+    m_timer->setSingleShot(true);
+    connect(m_timer, &QTimer::timeout, this, &InforBar::__fadeOut);
+    s_live.append(this);
+    relayout();
 }
 
 
@@ -58,24 +116,49 @@ void InforBar::initEffect()
 void InforBar::showEvent(QShowEvent* event)
 {
     Q_UNUSED(event)
-    if (m_duration >= 0)
-    {
-        QTimer::singleShot(m_duration, this, &InforBar::__fadeOut);
-    }
+    relayout();
+    restartTimer();
 
     if (m_position != InforBarPosition::I_NONE)
     {
-        InforBarManager* manager = InforBarManager::make(m_position);
-        manager->add(this);
+        if (InforBarManager* manager = InforBarManager::make(m_position)) manager->add(this);
     }
-    if (this->parentWidget())
-    {
-        this->parentWidget()->installEventFilter(this);
-    }
-    else
+    if (!this->parentWidget())
     {
         __fadeIn();
     }
+}
+
+void InforBar::hideEvent(QHideEvent* event)
+{
+    QFrame::hideEvent(event);
+    // 藏起来时收不到 leaveEvent，不补上计时会一直留着
+    if (!m_hovered) return;
+    m_hovered = false;
+    if (!m_closed) restartTimer();
+}
+
+void InforBar::enterEvent(QEnterEvent* event)
+{
+    QFrame::enterEvent(event);
+    m_hovered = true;
+    restartTimer();
+}
+
+void InforBar::leaveEvent(QEvent* event)
+{
+    QFrame::leaveEvent(event);
+    m_hovered = false;
+    restartTimer();
+}
+
+void InforBar::restartTimer()
+{
+    m_condition = InforCondition::Show;
+    if (m_opacity_animation->state() == QAbstractAnimation::Running) m_opacity_animation->stop();
+    setOpacity(1.0);
+    if (m_hovered || m_duration < 0) m_timer->stop();
+    else m_timer->start(m_duration);
 }
 
 
@@ -104,21 +187,17 @@ void InforBar::paintEvent(QPaintEvent*)
         cachePainter.setBrush(m_color);
         cachePainter.drawRoundedRect(infoRect, 10, 10);
 
-        int currentX = m_margin;
-        int yCenter = height() / 2;
-        if (!m_icon.isNull()) {
+        QTextLayout layout;
+        const qreal textHeight = layoutText(layout, width() - textLeft() - kRightPadding);
+        const qreal top = (height() - textHeight) / 2;
+        if (!m_icon.isNull() && layout.lineCount() > 0) {
             QPixmap pixmap = m_icon.pixmap(QSize(m_icoSize, m_icoSize));
-            cachePainter.drawPixmap(currentX, yCenter - m_icoSize / 2, pixmap);
-            currentX += m_icoSize + m_iconSpacing;
+            // 图标对齐第一行
+            const int centre = qRound(top + layout.lineAt(0).height() / 2);
+            cachePainter.drawPixmap(m_margin, centre - m_icoSize / 2, pixmap);
         }
-
-        const QFont font = textFont();
-        const QFontMetrics fm(font);
-        cachePainter.setFont(font);
         cachePainter.setPen(Qt::black);
-        cachePainter.drawText(currentX, yCenter + fm.ascent() / 2, m_title);
-        currentX += fm.horizontalAdvance(m_title) + m_textSpacing;
-        cachePainter.drawText(currentX, yCenter + fm.ascent() / 2, m_content);
+        layout.draw(&cachePainter, QPointF(textLeft(), top));
     }
     QPainter painter(this);
     painter.setOpacity(m_opacity);
@@ -131,6 +210,9 @@ void InforBar::paintEvent(QPaintEvent*)
 void InforBar::closeEvent(QCloseEvent* event)
 {
     Q_UNUSED(event)
+    m_closed = true;
+    m_timer->stop();
+    s_live.removeOne(this);
     emit closeSignal();
 }
 
@@ -163,25 +245,77 @@ QFont InforBar::textFont() const
     return font;
 }
 
-int InforBar::calculateWidth() const {
-    const int iconSize = m_icoSize;
-    const int margin = m_margin;
-    const int iconSpacing = m_iconSpacing;
-    const int textSpacing = m_textSpacing;
-    const int shadowAdjustment = 10; // 阴影调整（5px 每侧）
+QString InforBar::fullText() const
+{
+    if (m_title.isEmpty()) return m_content;
+    return m_content.isEmpty() ? m_title : m_title + QStringLiteral("  ") + m_content;
+}
 
-    const QFontMetrics fm(textFont());
-    int titleWidth = fm.horizontalAdvance(m_title);
-    int contentWidth = fm.horizontalAdvance(m_content);
+qreal InforBar::textLeft() const
+{
+    return m_icon.isNull() ? m_margin : m_margin + m_icoSize + m_iconSpacing;
+}
 
-    int totalWidth = 2 * margin + shadowAdjustment;
-    if (!m_icon.isNull()) {
-        totalWidth += iconSize + iconSpacing;
+qreal InforBar::layoutText(QTextLayout& layout, qreal width, qreal* naturalWidth) const
+{
+    QString text = fullText();
+    text.replace(QLatin1Char('\n'), QChar::LineSeparator);
+    layout.setText(text);
+    layout.setFont(textFont());
+    QTextOption option;
+    // 报错里常带很长的路径和链接，没有空格可断时也要能换行
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    layout.setTextOption(option);
+
+    qreal height = 0;
+    qreal widest = 0;
+    layout.beginLayout();
+    for (QTextLine line = layout.createLine(); line.isValid(); line = layout.createLine()) {
+        line.setLineWidth(width);
+        line.setPosition(QPointF(0, height));
+        height += line.height();
+        widest = std::max(widest, line.naturalTextWidth());
     }
-    totalWidth += titleWidth + textSpacing + contentWidth;
+    layout.endLayout();
+    if (naturalWidth) *naturalWidth = widest;
+    return height;
+}
 
-    const int minWidth = 200;
-    return qMax(totalWidth, minWidth);
+QList<QRectF> InforBar::lineRects() const
+{
+    QTextLayout layout;
+    const qreal textHeight = layoutText(layout, width() - textLeft() - kRightPadding);
+    const QPointF origin(textLeft(), (height() - textHeight) / 2);
+    QList<QRectF> rects;
+    for (int i = 0; i < layout.lineCount(); ++i)
+        rects << layout.lineAt(i).naturalTextRect().translated(origin);
+    return rects;
+}
+
+void InforBar::relayout()
+{
+    const QWidget* parent = parentWidget();
+    int limit = UiFont::px(kMaxWidth);
+    if (parent) {
+        // 两侧尽量留边；父窗口太窄时宁可不留边，也不能比它宽
+        limit = std::max(std::min(limit, parent->width() - 2 * kParentMargin),
+                         std::min(parent->width(), kMinWidth));
+    }
+
+    const auto measure = [this](int maxWidth) {
+        const qreal padding = textLeft() + kRightPadding;
+        QTextLayout layout;
+        qreal natural = 0;
+        const qreal textHeight = layoutText(layout, maxWidth - padding, &natural);
+        const int width = std::clamp(qCeil(natural + padding) + 1, std::min(kMinWidth, maxWidth), maxWidth);
+        return QSize(width, std::max(UiFont::px(kMinHeight), qCeil(textHeight) + 2 * kVerticalPadding));
+    };
+    QSize size = measure(limit);
+    // 文字太长、按常规宽度会高出父窗口时，用满父窗口的宽度
+    if (parent && size.height() > parent->height() && parent->width() > limit) size = measure(parent->width());
+    resize(size);
+    m_cache = QPixmap();
+    update();
 }
 
 
@@ -196,16 +330,6 @@ void InforBar::setColor(const QColor color)
 void InforBar::setIcon(const QIcon icon)
 {
     m_icon = icon;
-    m_cache = QPixmap();
-    update();
-}
-
-
-void InforBar::setText(const QString title, const QString content)
-{
-    m_title = title;
-    m_content = content;
-    resize(calculateWidth(), height());
     m_cache = QPixmap();
     update();
 }
