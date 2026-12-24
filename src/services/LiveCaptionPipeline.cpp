@@ -26,7 +26,9 @@ LiveCaptionPipeline::LiveCaptionPipeline(AudioRecorderService* recorder, Workflo
     // clear() 也会发 epochChanged，紧接着的 restart 会盖过这次 cut
     connect(m_model, &LiveCaptionModel::epochChanged, this, [this](quint64 epoch) {
         const qint64 position = m_recorder->lastSentenceEnd();
-        QMetaObject::invokeMethod(m_engine, [engine = m_engine, epoch, position]() { engine->cut(epoch, position); },
+        const qint64 begin = m_recorder->lastSentenceBegin();
+        QMetaObject::invokeMethod(m_engine,
+                                  [engine = m_engine, epoch, position, begin]() { engine->cut(epoch, position, begin); },
                                   Qt::QueuedConnection);
     });
     connect(recorder, &AudioRecorderService::voiceStarted, m_model, [this]() { m_model->setSpeaking(true); });
@@ -35,8 +37,18 @@ LiveCaptionPipeline::LiveCaptionPipeline(AudioRecorderService* recorder, Workflo
     connect(workflow, &WorkflowManager::utteranceAccepted, this, [this](quint64 id, bool merged) {
         m_utterance = id;
         m_model->onUtteranceReady(id);
+        m_epochs.insert(id, m_model->epoch() - 1);
         if (merged) m_model->discardStreamText(id);
     });
+    connect(workflow, &WorkflowManager::utteranceRecognized, this, [this](quint64 id, const QString& text) {
+        const auto it = m_epochs.constFind(id);
+        if (it == m_epochs.constEnd() || text.isEmpty()) return;
+        QMetaObject::invokeMethod(m_engine,
+                                  [engine = m_engine, epoch = it.value(), text]() { engine->setFinalText(epoch, text); },
+                                  Qt::QueuedConnection);
+    });
+    connect(workflow, &WorkflowManager::utteranceFinished, this,
+            [this](const QString&, quint64 id) { m_epochs.remove(id); });
     connect(workflow, &WorkflowManager::utteranceFinished, m_model,
             [this](const QString& text, quint64 id) { m_model->onTranscribed(id, text); });
     connect(workflow, &WorkflowManager::utteranceSettled, m_model, &LiveCaptionModel::markRow);

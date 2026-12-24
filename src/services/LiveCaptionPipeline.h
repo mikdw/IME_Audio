@@ -1,4 +1,5 @@
 #pragma once
+#include <QHash>
 #include <QObject>
 #include <QString>
 
@@ -32,4 +33,5 @@ private:
     LiveCaptionModel* m_model;
     StreamingEngine* m_engine;
     quint64 m_utterance = 0;   // 最近一次被工作流收下的句子
+    QHash<quint64, quint64> m_epochs;   // 句子 id → 它在流式识别里的 epoch，等正式结果
 };

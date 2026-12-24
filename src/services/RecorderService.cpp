@@ -78,6 +78,7 @@ bool AudioRecorderService::startListening()
     connect(m_audioDevice, &QIODevice::readyRead, this, &AudioRecorderService::onAudioDataReady);
     m_isPaused = false;
     m_singleUtterance.clear();
+    m_keepWhole = false;
     m_voiceActive = false;
 
     emit voiceStarted();
@@ -255,6 +256,11 @@ void AudioRecorderService::readAndDispatch()
     if (m_config.continuousMode.load()) {
         QMetaObject::invokeMethod(m_segmenter, "processChunk", Qt::QueuedConnection,
             Q_ARG(QByteArray, chunk), Q_ARG(qint64, position));
+        if (m_keepWhole) {
+            m_singleUtterance.append(chunk);
+            const qsizetype cap = qsizetype(m_config.audio.maxSegmentMs) * m_config.audio.sampleRate / 1000 * 2;
+            if (m_singleUtterance.size() > cap) m_singleUtterance.remove(0, m_singleUtterance.size() - cap);
+        }
     } else {
         m_singleUtterance.append(chunk);
     }
@@ -275,14 +281,26 @@ void AudioRecorderService::onSpeechEnded()
 void AudioRecorderService::onSentenceReady(const QByteArray& pcmData, int sampleRate)
 {
     if (m_config.continuousMode.load() && !pcmData.isEmpty()) {
-        emit utteranceReady(pcmData, sampleRate);
+        emitSentence(pcmData, sampleRate, m_pendingEnd);
     }
+}
+
+void AudioRecorderService::emitSentence(const QByteArray& pcm, int sampleRate, qint64 end)
+{
+    if (m_keepWhole) {
+        m_keepWhole = false;
+        m_singleUtterance.clear();
+    }
+    m_lastSentenceEnd = end;
+    m_lastSentenceBegin = end - pcm.size() / 2;
+    emit utteranceReady(pcm, sampleRate);
 }
 
 void AudioRecorderService::emitSingleUtterance()
 {
     if (m_singleUtterance.isEmpty()) return;
     m_lastSentenceEnd = m_position;
+    m_lastSentenceBegin = m_position - m_singleUtterance.size() / 2;
     emit utteranceReady(m_singleUtterance, m_config.audio.sampleRate);
     emit voiceStopped();
     m_singleUtterance.clear();
@@ -298,12 +316,15 @@ void AudioRecorderService::emitUnfinishedSentences()
     // 断句器之前已经发出、还排在主线程队列里的句子先送出，否则句子顺序会颠倒
     QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
 
+    // 按住说话期间一句都没交出过：断句器剩下的可能只是其中一截，整段送出
+    if (m_keepWhole) {
+        emitSingleUtterance();
+        return;
+    }
+
     for (int i = 0; i < unfinished.size(); ++i) {
         const QByteArray& pcm = unfinished[i];
-        if (!pcm.isEmpty()) {
-            m_lastSentenceEnd = ends.value(i);
-            emit utteranceReady(pcm, m_config.audio.sampleRate);
-        }
+        if (!pcm.isEmpty()) emitSentence(pcm, m_config.audio.sampleRate, ends.value(i));
     }
 }
 

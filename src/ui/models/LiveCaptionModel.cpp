@@ -132,7 +132,9 @@ void LiveCaptionModel::onTranscribed(quint64 id, const QString &finalText, qint6
     m_streamTexts.remove(id);
     // 没翻译又被扣下的句子要等一会儿才有行，期间显示正式结果
     for (Unrowed &u : m_unrowed) {
-        if (u.id != id || t.isEmpty() || u.text == t) continue;
+        if (u.id != id || t.isEmpty()) continue;
+        u.final = true;
+        if (u.text == t) continue;
         u.text = t;
         emit liveTextChanged();
     }
@@ -188,17 +190,17 @@ void LiveCaptionModel::clear()
 
 void LiveCaptionModel::updateUnrowed(quint64 epoch, const QString &text)
 {
-    if (text.isEmpty()) return;
     for (int i = m_unrowed.size() - 1; i >= 0; --i) {
         Unrowed &u = m_unrowed[i];
         if (u.epoch != epoch) continue;
-        if (u.text == text) return;
+        // 正在说的句子偶尔被整个撤回，保留上一次的文字以免闪烁；切出之后变空是字挪给了下一句
+        if (u.final || u.text == text || (text.isEmpty() && u.id == 0)) return;
         u.text = text;
         emit liveTextChanged();
         return;
     }
     // 和字幕一样：没确认在说话时出的字先不显示（applyPartial 会留着，开口后补进来）
-    if (epoch != m_epoch || !m_speaking) return;
+    if (text.isEmpty() || epoch != m_epoch || !m_speaking) return;
     m_unrowed.append({ 0, epoch, text });
     emit liveTextChanged();
 }

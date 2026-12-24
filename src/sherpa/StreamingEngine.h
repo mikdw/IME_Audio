@@ -31,8 +31,10 @@ public slots:
     void acceptAudio(const QByteArray &pcm, qint64 position);
     // 会话开始 / 清屏：之前的文字全部作废，换新的识别流
     void restart(quint64 epoch);
-    // 一句在 position 处结束：此后的字归 epoch
-    void cut(quint64 epoch, qint64 position);
+    // 一句在 position 处结束（它的音频从 audioBegin 开始）：此后的字归 epoch
+    void cut(quint64 epoch, qint64 position, qint64 audioBegin);
+    // epoch 这一句的正式识别原文
+    void setFinalText(quint64 epoch, const QString &text);
 
 signals:
     void partialText(quint64 epoch, const QString &text);

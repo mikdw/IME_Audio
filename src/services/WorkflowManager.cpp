@@ -72,6 +72,7 @@ void WorkflowManager::initialize(IRecorder *recorder,
     connect(m_recorder, &IRecorder::utteranceReady, this, &WorkflowManager::onUtteranceReady);
     connect(m_transcription, &ITranscription::transcriptionFinished, this, &WorkflowManager::onUtteranceTranscribed);
     connect(m_transcription, &ITranscription::transcriptionPending, this, [this](quint64 seq, const QString& source) {
+        if (const quint64 id = m_sequenceIds.value(seq)) emit utteranceRecognized(id, source);
         emit utterancePending(seq, source);
         settleSequence(seq);
     });
@@ -136,6 +137,7 @@ void WorkflowManager::startRecording() {
     m_utteranceGaps.clear();
     m_utteranceAudio.clear();
     m_sequenceIds.clear();
+    m_settledEarly.clear();
     m_held.reset();
     m_holdTimer.stop();
     m_lastVoiceStopMs = -1;
@@ -178,6 +180,7 @@ void WorkflowManager::abortRecording(WorkflowEvent evt) {
     m_utteranceGaps.clear();
     m_utteranceAudio.clear();
     m_sequenceIds.clear();
+    m_settledEarly.clear();
     releaseHeld();
     transitionTo(WorkflowState::Idle, WorkflowEvent::ErrorHandled);
 }
@@ -261,6 +264,9 @@ void WorkflowManager::onUtteranceTranscribed(bool success, const QString& rawTex
     const quint64 id = m_utteranceIds.isEmpty() ? 0 : m_utteranceIds.dequeue();
     const int gapMs = m_utteranceGaps.isEmpty() ? 0 : m_utteranceGaps.dequeue();
     const Audio audio = m_utteranceAudio.isEmpty() ? Audio{} : m_utteranceAudio.dequeue();
+    // 已经结算过的这一句，下面不再结算
+    const quint64 row = m_settledEarly.remove(id) ? 0 : id;
+    emit utteranceRecognized(id, success ? rawText : QString());
     emit utteranceFinished(success ? finalText : QString(), id);
     if (dumpUtterancesEnabled())
         LOG_DEBUG(QString("Utterance #%1 raw=\"%2\" final=\"%3\"").arg(id).arg(rawText, finalText));
@@ -268,10 +274,10 @@ void WorkflowManager::onUtteranceTranscribed(bool success, const QString& rawTex
     if (success) {
         if (!finalText.isEmpty()) {
             LOG_DEBUG(QString("Transcription success (%1 chars)").arg(finalText.size()));
-            if (!tryHold(rawText, finalText, audio, gapMs, id)) {
+            if (!tryHold(rawText, finalText, audio, gapMs, row)) {
                 deliver(finalText, gapMs);
                 settle(audio.heldId);
-                settle(id);
+                settle(row);
             }
             transitionTo(WorkflowState::Processing, WorkflowEvent::UtteranceTranscribed);
         }
@@ -279,13 +285,13 @@ void WorkflowManager::onUtteranceTranscribed(bool success, const QString& rawTex
             LOG_WARN(QString("Transcription returned empty text (raw %1 chars)").arg(rawText.size()));
             if (!audio.heldText.isEmpty()) deliver(audio.heldText, gapMs);
             settle(audio.heldId);
-            settle(id);
+            settle(row);
         }
     }
     else {
         if (!audio.heldText.isEmpty()) deliver(audio.heldText, gapMs);
         settle(audio.heldId);
-        settle(id);
+        settle(row);
         emit errorOccurred(tr("语音识别失败"), errorMsg);
         LOG_WARN("Transcription failed, see the entries above");
         transitionTo(WorkflowState::Processing, WorkflowEvent::UtteranceTranscribed);
@@ -308,6 +314,13 @@ void WorkflowManager::deliver(const QString& finalText, int gapMs) {
 
 void WorkflowManager::settle(quint64 id) {
     if (id != 0) emit utteranceSettled(id);
+}
+
+void WorkflowManager::settleSequence(quint64 seq) {
+    const quint64 id = m_sequenceIds.take(seq);
+    if (id == 0) return;
+    m_settledEarly.insert(id);
+    settle(id);
 }
 
 bool WorkflowManager::tryHold(const QString& rawText, const QString& finalText, const Audio& audio, int gapMs, quint64 id) {

@@ -142,10 +142,16 @@ void StreamingEngine::restart(quint64 epoch)
     m_streamBase = -1;
 }
 
-void StreamingEngine::cut(quint64 epoch, qint64 position)
+void StreamingEngine::cut(quint64 epoch, qint64 position, qint64 audioBegin)
 {
-    m_track.cut(epoch, position);
+    m_track.cut(epoch, position, audioBegin);
     publishChanges();   // 切点之后已经解出来的字挪给新句
+}
+
+void StreamingEngine::setFinalText(quint64 epoch, const QString &text)
+{
+    m_track.setFinalText(epoch, text);
+    publishChanges();
 }
 
 void StreamingEngine::publishChanges()

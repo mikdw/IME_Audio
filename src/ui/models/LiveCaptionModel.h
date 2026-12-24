@@ -77,7 +77,8 @@ private:
     void applyPartial(quint64 epoch, const QString &text);
     void updateUnrowed(quint64 epoch, const QString &text);
 
-    struct Unrowed { quint64 id = 0; quint64 epoch = 0; QString text; };   // id 0：正在说，还没切出
+    // id 0：正在说，还没切出；final：已是正式结果，不再跟着流式文字变
+    struct Unrowed { quint64 id = 0; quint64 epoch = 0; QString text; bool final = false; };
     QVector<Unrowed> m_unrowed;
     QVector<Sentence> m_sentences;
     quint64 m_epoch = 0;

@@ -2194,6 +2194,7 @@ void MainWin::onMouseHoldStarted() {
     if (QApplication::widgetAt(QCursor::pos())) return;
     if (!startDictation()) return;
     m_holdOwned = true;
+    m_recorderService->keepWholeRecording();
     // start() 失败时会同步退回 Idle，此时不该再亮浮标
     if (m_workflow->state() != WorkflowState::Idle) m_holdBadge->begin(QCursor::pos());
 }

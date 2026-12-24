@@ -367,3 +367,81 @@ TEST(SpeechSpanTracker, ResetDropsEverythingFromTheEarlierSession)
     EXPECT_FALSE(d.tracker.textLed());
     EXPECT_FALSE(d.tracker.finish());
 }
+
+// 切段残留还没交出：词隔得再远，也只能从切点接起
+TEST(SpeechSpanTracker, CarriedLeftoverMakesTheTextLedSpanStartAtTheCut)
+{
+    Driver d;
+    d.run(3000);
+    d.tracker.onEmitted(ms(2000), true);
+    d.run(10000);
+    d.word(9000);
+    d.word(9500);
+    d.stop();
+    ASSERT_EQ(d.spans.size(), 1u);
+    EXPECT_EQ(d.spans[0].begin, ms(2000));
+}
+
+TEST(SpeechSpanTracker, CarriedLeftoverIsNotExtendedBackwards)
+{
+    Driver d;
+    d.run(10000);
+    d.tracker.onEmitted(ms(5000), true);
+    d.word(8000);
+    d.run(12000, true);
+    d.segment(ms(9800), ms(11500));
+    EXPECT_EQ(d.extended, 0);
+}
+
+TEST(SpeechSpanTracker, AbsorbedSegmentPullsTheStartBack)
+{
+    Driver d;
+    d.run(10000);
+    d.word(9000);
+    d.word(9500);
+    ASSERT_TRUE(d.tracker.textLed());
+    d.run(11000, true);
+    d.segment(ms(6000), ms(10800));
+    d.stop();
+    ASSERT_EQ(d.spans.size(), 1u);
+    EXPECT_EQ(d.spans[0].begin, ms(6000 - 300));
+}
+
+TEST(SpeechSpanTracker, WordsJustAfterTheSegmentAreCoveredAndLaterOnesAreNot)
+{
+    Driver d;
+    d.run(1000);
+    d.run(4700, true);
+    d.segment(ms(1000), ms(4500));
+    d.run(5800);
+    d.word(5000);   // 段尾 600 ms 之内
+    d.word(5050);
+    EXPECT_FALSE(d.tracker.textLed());
+    d.word(5500);
+    d.word(5700);
+    EXPECT_TRUE(d.tracker.textLed());
+}
+
+TEST(SpeechSpanTracker, MissedWordBeforeAnEmittedSentenceIsForgotten)
+{
+    Driver d;
+    d.run(3000);
+    d.word(2000);
+    d.tracker.onEmitted(ms(3000), false);
+    d.run(5000);
+    d.word(4500);
+    EXPECT_FALSE(d.tracker.textLed());
+}
+
+TEST(SpeechSpanTracker, StalledEngineDoesNotMakeTheNextOnsetTextLed)
+{
+    Driver d;
+    d.run(10000);
+    d.word(9000);
+    d.word(9500);
+    d.run(13000);
+    ASSERT_EQ(d.spans.size(), 1u);
+    d.run(20000, false, false);
+    d.run(21000, true, false);
+    EXPECT_FALSE(d.tracker.textLed());
+}

@@ -305,3 +305,33 @@ TEST(CaptionText, SeparatorNoSpaceAroundCjk) {
     EXPECT_EQ(LiveCaptionModel::separatorBetween("hello", "world"), " ");
     EXPECT_EQ(LiveCaptionModel::separatorBetween("", "world"), "");
 }
+
+TEST_F(LiveCaptionModelTest, CutMovingAllWordsAwayClearsTheFinishedSentence) {
+    speak("next words");
+    cut();
+    model.setPartial(0, "");
+    model.setPartial(1, "next words");
+    EXPECT_EQ(model.liveText(), "next words");
+}
+
+TEST_F(LiveCaptionModelTest, WithdrawnTextOfTheSentenceBeingSpokenIsKept) {
+    speak("still speaking");
+    speak("");
+    EXPECT_EQ(model.liveText(), "still speaking");
+}
+
+TEST_F(LiveCaptionModelTest, FinalTextStaysWhateverTheStreamSaysLater) {
+    speak("streamed");
+    const quint64 id = cut();
+    model.onTranscribed(id, "Final.");
+    model.setPartial(0, "");
+    model.setPartial(0, "streamed again");
+    EXPECT_EQ(model.liveText(), "Final.");
+}
+
+TEST_F(LiveCaptionModelTest, DroppingLiveTextAlsoEndsSpeaking) {
+    speak("words");
+    model.dropLiveText();
+    speak("noise words");
+    EXPECT_EQ(model.liveText(), "");
+}

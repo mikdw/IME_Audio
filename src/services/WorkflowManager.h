@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QString>
 #include <QQueue>
+#include <QSet>
 #include <QTimer>
 #include <functional>
 #include <optional>
@@ -81,6 +82,8 @@ signals:
     // 这一句已经作为一行交给界面（或确定不会有行）：实时转录页的“正在说的话”随之撤掉它。
     // 紧跟在让界面加行的信号之后同步发出，两处之间不会重绘
     void utteranceSettled(quint64 id);
+    // 这一句识别出的原文（翻译、后处理之前），实时字幕用它认领迟到的末字。同一句可能发两次
+    void utteranceRecognized(quint64 id, const QString &rawText);
     void errorOccurred(const QString &title, const QString &cause = {});
     void injectFailed(const QString &text);
     // 缺系统权限单独报，不走 errorOccurred：界面要给常驻的提示窗。每次录音最多各一次
@@ -151,8 +154,9 @@ private:
     void releaseHeld();
     void deliver(const QString& finalText, int gapMs);
     void settle(quint64 id);
-    void settleSequence(quint64 seq) { settle(m_sequenceIds.take(seq)); }
+    void settleSequence(quint64 seq);
     QHash<quint64, quint64> m_sequenceIds;   // 识别序号 → 句子 id
+    QSet<quint64> m_settledEarly;            // 先于识别结果就结算了的句子；结果回来即移除
     std::function<float(const QString&)> m_completionScorer;
     QQueue<Audio> m_utteranceAudio;
     std::optional<Held> m_held;

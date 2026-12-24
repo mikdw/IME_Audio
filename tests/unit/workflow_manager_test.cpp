@@ -36,6 +36,10 @@ class FakeTranscription : public ITranscription {
 public:
     explicit FakeTranscription(QObject* parent = nullptr) : ITranscription(parent) {}
     void transcribe(const QByteArray&, int, int, int) override { ++transcribeCalls; }
+    std::optional<quint64> nextSequence() const override { return sequence; }
+    std::optional<quint64> sequence;
+    void emitPending(quint64 seq) { emit transcriptionPending(seq, "source"); }
+    void emitTranslated(quint64 seq) { emit transcriptionTranslated(seq, "source", "done"); }
     void emitFinished(bool ok, const QString& finalText = "txt") {
         emit transcriptionFinished(ok, ok ? "raw" : "err", finalText, ok ? "" : "boom");
     }
@@ -599,4 +603,92 @@ TEST_F(WorkflowManagerTest, CaptionSignals_DroppedUtteranceIsNotAccepted) {
     QObject::connect(wf, &WorkflowManager::utteranceAccepted, wf, [&]() { ++accepted; });
     rec->emitUtteranceReady();         // Idle 态：被丢弃，不能让字幕多出一个永远等不到结果的位置
     EXPECT_EQ(accepted, 0);
+}
+
+// ---- 每一句只结算一次 ----
+
+class WorkflowSettleTest : public WorkflowManagerTest {
+protected:
+    void SetUp() override {
+        WorkflowManagerTest::SetUp();
+        config.continuousMode = true;
+        config.polish.translateEnabled = false;
+        sherpa->reloadReturns = false;
+        QObject::connect(wf, &WorkflowManager::utteranceAccepted, wf, [this](quint64 id) { accepted << id; });
+        QObject::connect(wf, &WorkflowManager::utteranceSettled, wf, [this](quint64 id) {
+            settled << id;
+            events << QString("settled %1").arg(id);
+        });
+        QObject::connect(wf, &WorkflowManager::transcriptionResultReady, wf,
+                         [this](const QString& text) { events << "row " + text; });
+    }
+    QList<quint64> accepted, settled;
+    QStringList events;
+};
+
+TEST_F(WorkflowSettleTest, TranslatedSentenceIsSettledOnce) {
+    config.polish.translateEnabled = true;
+    wf->start();
+    trans->sequence = 5;
+    rec->emitUtteranceReady();
+    trans->sequence = 6;
+    rec->emitUtteranceReady();
+    trans->emitPending(5);
+    EXPECT_EQ(settled, (QList<quint64>{ accepted[0] }));
+    trans->emitTranslated(5);
+    trans->emitFinished(true);
+    trans->emitTranslated(6);
+    trans->emitFinished(false);
+    EXPECT_EQ(settled, accepted);
+}
+
+TEST_F(WorkflowSettleTest, RowIsDeliveredBeforeTheSentenceIsSettled) {
+    wf->start();
+    rec->emitUtteranceReady();
+    trans->emitFinished(true, "hello");
+    EXPECT_EQ(events, (QStringList{ "row hello", QString("settled %1").arg(accepted[0]) }));
+}
+
+TEST_F(WorkflowSettleTest, FailedAndEmptySentencesAreSettled) {
+    wf->start();
+    rec->emitUtteranceReady();
+    rec->emitUtteranceReady();
+    trans->emitFinished(false);
+    trans->emitFinished(true, "");
+    EXPECT_EQ(settled, accepted);
+}
+
+TEST_F(WorkflowSettleTest, HeldSentenceIsSettledAfterTheMerge) {
+    wf->setCompletionScorer([](const QString&) { return 0.1f; });
+    wf->start();
+    rec->emitUtteranceReady();
+    trans->emitFinished(true, "and then");
+    EXPECT_TRUE(settled.isEmpty());
+    rec->emitUtteranceReady();
+    trans->emitFinished(true, "and then we left.");
+    EXPECT_EQ(settled, accepted);
+}
+
+TEST_F(WorkflowSettleTest, SequenceNumbersFromTheEarlierSessionAreForgotten) {
+    wf->start();
+    trans->sequence = 5;
+    rec->emitUtteranceReady();
+    trans->emitFinished(true);
+    wf->stop();
+    settled.clear();
+    wf->start();
+    trans->emitPending(5);
+    EXPECT_TRUE(settled.isEmpty());
+}
+
+TEST_F(WorkflowSettleTest, RecognizedTextCarriesTheSentenceId) {
+    QList<std::pair<quint64, QString>> recognized;
+    QObject::connect(wf, &WorkflowManager::utteranceRecognized, wf,
+                     [&](quint64 id, const QString& text) { recognized.append({ id, text }); });
+    wf->start();
+    trans->sequence = 5;
+    rec->emitUtteranceReady();
+    trans->emitPending(5);   // 要翻译的句子：原文先到
+    trans->emitFinished(true);
+    EXPECT_EQ(recognized, (QList<std::pair<quint64, QString>>{ { accepted[0], "source" }, { accepted[0], "raw" } }));
 }

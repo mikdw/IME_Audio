@@ -304,7 +304,7 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/docs/DocsBridge.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/docs/DocsBridge.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/extension.qrc
-    # 图标：悬浮窗按钮的测试要看画出来的是哪个
+    # 图标（悬浮窗按钮的测试要看画出来的是哪个）和内置拼音表（迟到末字按读音认领）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/res.qrc
     # 人声分离的 STFT / ISTFT（纯 DSP，用 kissfft）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/audio/separation/MdxDsp.cpp
