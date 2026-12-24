@@ -17,6 +17,7 @@
 #include "services/WorkflowManager.h"
 #include "utils/DownloadText.h"
 #include "ui/controls/ModelComboBox.h"
+#include "ui/controls/PermissionNotice.h"
 
 
 class UpdateManager;
@@ -144,6 +145,7 @@ private:
 
     enum class NotifyLevel { Info, Success, Warning, Error };
     void notify(NotifyLevel level, const QString& titleCN, const QString& causeCN = {});
+    void showPermissionNotice(PermissionNotice::Permission permission);
 
     void registerSettings();
     void applySettings(unsigned effects);
@@ -271,6 +273,7 @@ private:
     MouseHook* m_mouseHook = nullptr;
     MouseHoldGesture* m_holdGesture = nullptr;
     HoldRecordingBadge* m_holdBadge = nullptr;
+    PermissionNotice* m_permissionNotice = nullptr;   // 首次缺权限时才建；独立顶层窗口，析构时手动删
     bool m_holdOwned = false;   // 这次录音由长按手势发起：只有它发起的，松开时才替它停
     QElapsedTimer m_injectWarnTimer;
     QElapsedTimer m_docsWarnTimer;

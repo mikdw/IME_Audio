@@ -22,6 +22,12 @@ public:
     explicit PermissionGuideDialog(QWidget* parent = nullptr);
     static bool isNeeded();
 
+    // 以下三项与录音中的 PermissionNotice 共用
+    static constexpr int kPollMs = 1000;   // 授权在系统弹框 / 系统设置里异步完成，没有回调可等，只能轮询
+    static bool isReady(PlatformPermissions::Status status);
+    static QString staleEntryHint();
+    static void setStatus(QLabel* label, PlatformPermissions::Status status);
+
 private:
     struct Row {
         QLabel* status = nullptr;
@@ -33,7 +39,6 @@ private:
     void refresh();
     void onMicrophoneClicked();
     void onAccessibilityClicked();
-    void setStatus(QLabel* label, PlatformPermissions::Status status);
 
     Row m_mic;
     Row m_accessibility;

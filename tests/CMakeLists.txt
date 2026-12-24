@@ -112,6 +112,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/mouse_hold_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/ui_font_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/ui_font_pages_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/permission_notice_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/infor_bar_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/window_font_fitter_test.cpp
 )
@@ -307,6 +308,11 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/UiFont.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/WindowFontFitter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/WindowFontFitter.h
+    # 缺权限提示窗与启动授权引导（Q_OBJECT，.h 交给 AUTOMOC）
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/PermissionNotice.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/PermissionNotice.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/PermissionGuideDialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/PermissionGuideDialog.h
     # 浮动提示条与叠放管理（Q_OBJECT，.h 交给 AUTOMOC）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/infobar/inforbar.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/infobar/inforbar.h

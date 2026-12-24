@@ -26,6 +26,7 @@ ListenChannel::ListenChannel(QNetworkAccessManager* networkManager, TextPolishSe
     connect(m_workflow, &WorkflowManager::utteranceTranslated, this, &ListenChannel::translated);
     connect(m_workflow, &WorkflowManager::transcriptionResultReady, this, &ListenChannel::resultReady);
     connect(m_workflow, &WorkflowManager::errorOccurred, this, &ListenChannel::errorOccurred);
+    connect(m_workflow, &WorkflowManager::microphoneDenied, this, &ListenChannel::microphoneDenied);
     connect(m_sherpa, &SherpaManager::loadFailed, this, &ListenChannel::errorOccurred);
     connect(m_workflow, &WorkflowManager::stateChanged, this,
             [this](WorkflowState state) { emit activeChanged(state != WorkflowState::Idle); });

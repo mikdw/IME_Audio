@@ -148,11 +148,9 @@ bool AudioRecorderService::ensureMicrophonePermission()
         return false;
     }
 
-    // 已被拒绝：系统不会再弹框，唯一的出路是用户自己去隐私面板打开，直接带他过去。
+    // 已被拒绝：系统不会再弹框。交给界面弹常驻提示窗，由用户决定是否去系统设置
     LOG_ERROR("Microphone permission denied");
-    PlatformPermissions::openMicrophoneSettings();
-    emit errorOccurred(tr("录音启动失败"),
-                       tr("麦克风权限已被拒绝，请在「系统设置 → 隐私与安全性 → 麦克风」中允许本应用后重试"));
+    emit microphoneDenied();
     return false;
 }
 

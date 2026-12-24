@@ -30,6 +30,8 @@ signals:
     void resultReady(const QString& text);
     void activeChanged(bool active);
     void errorOccurred(const QString& title, const QString& cause);
+    // “仅收听”时只有这条通道在录音，麦克风被拒要从这里报出去
+    void microphoneDenied();
 
 private:
     static AppConfig makeConfig(const AppConfig& base, const QString& device);

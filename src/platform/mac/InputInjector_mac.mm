@@ -96,9 +96,7 @@ bool ensureAccessibilityTrusted() {
         return true;
     }
 
-    static const bool s_prompted = PlatformPermissions::requestAccessibility(true);
-    (void)s_prompted;
-
+    // 这里不弹系统授权框：听写时由界面的 PermissionNotice 提示，两个窗口不该同时出现
     LOG_ERROR("InputInjector(mac): Accessibility permission missing, synthesized key events will be dropped; "
               "enable this app in System Settings > Privacy & Security > Accessibility and restart");
     return false;

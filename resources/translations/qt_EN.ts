@@ -139,11 +139,6 @@
         <translation>Please allow microphone access in the system prompt, then start recording again</translation>
     </message>
     <message>
-        <location filename="../../src/services/RecorderService.cpp" line="155"/>
-        <source>麦克风权限已被拒绝，请在「系统设置 → 隐私与安全性 → 麦克风」中允许本应用后重试</source>
-        <translation>Microphone access was denied. Allow this app in System Settings → Privacy &amp; Security → Microphone, then try again</translation>
-    </message>
-    <message>
         <location filename="../../src/services/RecorderService.cpp" line="203"/>
         <source>录音中断</source>
         <translation>Recording interrupted</translation>
@@ -3328,6 +3323,53 @@ May output empty or wrong-language text</translation>
     </message>
 </context>
 <context>
+    <name>PermissionNotice</name>
+    <message>
+        <source>Permission Required</source>
+        <translation>Permission Required</translation>
+    </message>
+    <message>
+        <source>ImeAudio is missing a system permission:</source>
+        <translation>ImeAudio is missing a system permission:</translation>
+    </message>
+    <message>
+        <source>Accessibility</source>
+        <translation>Accessibility</translation>
+    </message>
+    <message>
+        <source>Without it the text cannot be typed into other apps. Transcription continues and the text is on the Live Transcript page; the latest sentence is also left on the clipboard.</source>
+        <translation>Without it the text cannot be typed into other apps. Transcription continues and the text is on the Live Transcript page; the latest sentence is also left on the clipboard.</translation>
+    </message>
+    <message>
+        <source>Microphone</source>
+        <translation>Microphone</translation>
+    </message>
+    <message>
+        <source>Without it no sound can be recorded, so nothing is transcribed.</source>
+        <translation>Without it no sound can be recorded, so nothing is transcribed.</translation>
+    </message>
+    <message>
+        <source>All set. Restart ImeAudio to apply the permissions.</source>
+        <translation>All set. Restart ImeAudio to apply the permissions.</translation>
+    </message>
+    <message>
+        <source>Only view the transcript, don&apos;t type into other apps</source>
+        <translation>Only view the transcript, don&apos;t type into other apps</translation>
+    </message>
+    <message>
+        <source>Restart Now</source>
+        <translation>Restart Now</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>Open System Settings</source>
+        <translation>Open System Settings</translation>
+    </message>
+</context>
+<context>
     <name>PermissionGuideDialog</name>
     <message>
         <location filename="../../src/ui/controls/PermissionGuideDialog.cpp" line="29"/>
@@ -4681,16 +4723,6 @@ May output empty or wrong-language text</translation>
         <location filename="../../src/services/WorkflowManager.cpp" line="268"/>
         <source>语音识别失败</source>
         <translation>Speech recognition failed</translation>
-    </message>
-    <message>
-        <location filename="../../src/services/WorkflowManager.cpp" line="351"/>
-        <source>文本注入失败</source>
-        <translation>Text injection failed</translation>
-    </message>
-    <message>
-        <location filename="../../src/services/WorkflowManager.cpp" line="352"/>
-        <source>请在「系统设置 → 隐私与安全性 → 辅助功能」中允许本应用；转录文本已留在剪贴板，可直接 ⌘V 粘贴</source>
-        <translation>Allow this app in System Settings → Privacy &amp; Security → Accessibility. The transcript is on the clipboard; press ⌘V to paste</translation>
     </message>
 </context>
 <context>

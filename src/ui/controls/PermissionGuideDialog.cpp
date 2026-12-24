@@ -14,13 +14,18 @@ namespace {
 
 using Status = PlatformPermissions::Status;
 
-constexpr int kPollMs = 1000;   // 授权在系统弹框 / 系统设置里异步完成，没有回调可等，只能轮询
+}
 
-bool isReady(Status s)
+bool PermissionGuideDialog::isReady(Status s)
 {
     return s == Status::Granted || s == Status::NotRequired;
 }
 
+// 签名变化（如旧版本是 ad-hoc 签名）后，系统设置里的勾还在但已失效，这是最常见的卡点
+QString PermissionGuideDialog::staleEntryHint()
+{
+    return tr("Already ticked but still shown as not granted? Select ImeAudio in the list, "
+              "remove it with \"−\", add it again with \"+\", then restart ImeAudio.");
 }
 
 PermissionGuideDialog::PermissionGuideDialog(QWidget* parent)
@@ -62,9 +67,7 @@ void PermissionGuideDialog::setupUi()
     m_accessibility = addRow(grid, 2, tr("Accessibility"), tr("Type the transcribed text into the active window."));
     layout->addLayout(grid);
 
-    // 签名变化（如旧版本是 ad-hoc 签名）后，系统设置里的勾还在但已失效，这是最常见的卡点
-    m_accessibilityHint = new QLabel(tr("Already ticked but still shown as not granted? Select ImeAudio in the list, "
-                                 "remove it with \"−\", add it again with \"+\", then restart ImeAudio."), this);
+    m_accessibilityHint = new QLabel(staleEntryHint(), this);
     m_accessibilityHint->setWordWrap(true);
     m_accessibilityHint->setForegroundRole(QPalette::PlaceholderText);
     grid->addWidget(m_accessibilityHint, 4, 0, 1, 3);

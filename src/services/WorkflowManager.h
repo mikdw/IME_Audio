@@ -9,6 +9,7 @@
 #include <functional>
 #include <optional>
 #include "config/AppConfig.h"
+#include "utils/PlatformPermissions.h"
 #include "interfaces/workflow_interfaces.h"
 #include "UtteranceJoiner.h"
 
@@ -57,6 +58,10 @@ public:
     void setInjectEnabled(bool enabled) { m_injectEnabled = enabled; }
     bool injectEnabled() const { return m_injectEnabled; }
 
+    // 默认是真实的注入与权限查询；测试换掉，免得往前台窗口打字、结果随本机授权而变
+    void setInjector(std::function<bool(const QString&)> injector) { m_injector = std::move(injector); }
+    void setAccessibilityProbe(std::function<PlatformPermissions::Status()> probe) { m_accessibilityProbe = std::move(probe); }
+
     // 断句判断：返回文字说完的概率（0..1，< 0 表示不可用）；未设置（模型缺失）就不扣段
     void setCompletionScorer(std::function<float(const QString&)> scorer) { m_completionScorer = std::move(scorer); }
     static constexpr float kHoldBelow = 0.3f;
@@ -73,6 +78,9 @@ signals:
     void utteranceFinished(const QString &finalText, quint64 id);
     void errorOccurred(const QString &title, const QString &cause = {});
     void injectFailed(const QString &text);
+    // 缺系统权限单独报，不走 errorOccurred：界面要给常驻的提示窗。每次录音最多各一次
+    void accessibilityDenied();
+    void microphoneDenied();
 
 private slots:
     void onUtteranceReady(const QByteArray& pcmData, int sampleRate);
@@ -95,6 +103,9 @@ private:
     QQueue<QString> m_injectQueue;
     bool m_injecting = false;
     void processInjectQueue();
+    std::function<bool(const QString&)> m_injector;
+    std::function<PlatformPermissions::Status()> m_accessibilityProbe = &PlatformPermissions::accessibilityStatus;
+    bool m_accessibilityReported = false;
 
     IRecorder *m_recorder = nullptr;
     ISherpaModel* m_sherpaManager = nullptr;

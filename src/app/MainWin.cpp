@@ -758,6 +758,10 @@ void MainWin::setupUiConnections(){
         notify(NotifyLevel::Error, QStringLiteral("文本注入失败"),
                QStringLiteral("无法输入到当前窗口，文字已复制到剪贴板，可手动粘贴"));
     });
+    connect(m_workflow, &WorkflowManager::accessibilityDenied, this,
+            [this]() { showPermissionNotice(PermissionNotice::Accessibility); });
+    connect(m_workflow, &WorkflowManager::microphoneDenied, this,
+            [this]() { showPermissionNotice(PermissionNotice::Microphone); });
     connect(m_recorderService, &AudioRecorderService::deviceLost, this, [this]() { stopDictation(); });
 
     connect(m_recorderService, &AudioRecorderService::levelUpdated, m_liveOverlay, &LiveOverlay::setLevel);
@@ -955,6 +959,7 @@ MainWin::~MainWin() {
   delete m_captionEngine;
   m_captionEngine = nullptr;
   delete m_suggestBar;
+  delete m_permissionNotice;
   delete m_searchPopup;
   delete m_panel;              // 连同稿子页、词典页和文件转录页；稿子控件析构时会把还没写盘的内容写掉
   delete m_controlBar;         // 面板是横条的子窗口，必须先删面板
@@ -1698,6 +1703,8 @@ void MainWin::setupListenChannel() {
     connect(m_listen, &ListenChannel::pending, m_transcriptWidget, &LiveTranscriptWidget::appendListenPending);
     connect(m_listen, &ListenChannel::translated, m_transcriptWidget, &LiveTranscriptWidget::completeListenPending);
     connect(m_listen, &ListenChannel::resultReady, m_transcriptWidget, &LiveTranscriptWidget::appendListenResult);
+    connect(m_listen, &ListenChannel::microphoneDenied, this,
+            [this]() { showPermissionNotice(PermissionNotice::Microphone); });
     connect(m_listen, &ListenChannel::errorOccurred, this,
             [this](const QString& title, const QString& cause) { notify(NotifyLevel::Error, title, cause); });
     connect(m_listen, &ListenChannel::activeChanged, this, [this](bool active) {
@@ -2377,6 +2384,17 @@ void MainWin::notify(NotifyLevel level, const QString& titleCN, const QString& c
         InforBar::error("", text, InforBarPosition::I_BOTTOM_RIGHT, this);
         break;
     }
+}
+
+void MainWin::showPermissionNotice(PermissionNotice::Permission permission)
+{
+    if (!m_permissionNotice) {
+        // 不挂在主窗口下：主窗口收进托盘或处于横条模式时它也要看得见
+        m_permissionNotice = new PermissionNotice();
+        m_permissionNotice->setInjectSwitch(ui->inject_checkbox);
+        m_permissionNotice->setGuideHost(this);
+    }
+    m_permissionNotice->report(permission);
 }
 
 void MainWin::onUpdateFound(const QString& version, const QString& downloadUrl, const QString& notes) {

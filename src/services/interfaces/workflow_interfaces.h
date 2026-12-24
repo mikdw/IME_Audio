@@ -27,6 +27,8 @@ signals:
     void voiceStarted();
     void voiceStopped();
     void errorOccurred(const QString& title, const QString& cause = {});
+    // 麦克风权限已被拒绝，startListening 因此返回 false（不再另发 errorOccurred）
+    void microphoneDenied();
 };
 
 // 转写层依赖接口：WorkflowManager 只通过此接口发起转写、接收结果上行。

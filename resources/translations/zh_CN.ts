@@ -139,11 +139,6 @@
         <translation>请在系统弹出的授权框中允许使用麦克风，然后重新开始录音</translation>
     </message>
     <message>
-        <location filename="../../src/services/RecorderService.cpp" line="155"/>
-        <source>麦克风权限已被拒绝，请在「系统设置 → 隐私与安全性 → 麦克风」中允许本应用后重试</source>
-        <translation>麦克风权限已被拒绝，请在「系统设置 → 隐私与安全性 → 麦克风」中允许本应用后重试</translation>
-    </message>
-    <message>
         <location filename="../../src/services/RecorderService.cpp" line="203"/>
         <source>录音中断</source>
         <translation>录音中断</translation>
@@ -3328,6 +3323,53 @@ May output empty or wrong-language text</source>
     </message>
 </context>
 <context>
+    <name>PermissionNotice</name>
+    <message>
+        <source>Permission Required</source>
+        <translation>缺少系统权限</translation>
+    </message>
+    <message>
+        <source>ImeAudio is missing a system permission:</source>
+        <translation>ImeAudio 缺少下面的系统权限：</translation>
+    </message>
+    <message>
+        <source>Accessibility</source>
+        <translation>辅助功能</translation>
+    </message>
+    <message>
+        <source>Without it the text cannot be typed into other apps. Transcription continues and the text is on the Live Transcript page; the latest sentence is also left on the clipboard.</source>
+        <translation>没有它，识别出的文字无法输入到其他软件。转录照常进行，文字在「实时转录」页面上；最近一句也留在剪贴板里。</translation>
+    </message>
+    <message>
+        <source>Microphone</source>
+        <translation>麦克风</translation>
+    </message>
+    <message>
+        <source>Without it no sound can be recorded, so nothing is transcribed.</source>
+        <translation>没有它录不到声音，也就无法转录。</translation>
+    </message>
+    <message>
+        <source>All set. Restart ImeAudio to apply the permissions.</source>
+        <translation>授权已完成，重启 ImeAudio 后生效。</translation>
+    </message>
+    <message>
+        <source>Only view the transcript, don&apos;t type into other apps</source>
+        <translation>只看转录，不输入到其他软件</translation>
+    </message>
+    <message>
+        <source>Restart Now</source>
+        <translation>立即重启</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Open System Settings</source>
+        <translation>打开系统设置</translation>
+    </message>
+</context>
+<context>
     <name>PermissionGuideDialog</name>
     <message>
         <location filename="../../src/ui/controls/PermissionGuideDialog.cpp" line="29"/>
@@ -4681,16 +4723,6 @@ May output empty or wrong-language text</source>
         <location filename="../../src/services/WorkflowManager.cpp" line="268"/>
         <source>语音识别失败</source>
         <translation>语音识别失败</translation>
-    </message>
-    <message>
-        <location filename="../../src/services/WorkflowManager.cpp" line="351"/>
-        <source>文本注入失败</source>
-        <translation>文本注入失败</translation>
-    </message>
-    <message>
-        <location filename="../../src/services/WorkflowManager.cpp" line="352"/>
-        <source>请在「系统设置 → 隐私与安全性 → 辅助功能」中允许本应用；转录文本已留在剪贴板，可直接 ⌘V 粘贴</source>
-        <translation>请在「系统设置 → 隐私与安全性 → 辅助功能」中允许本应用；转录文本已留在剪贴板，可直接 ⌘V 粘贴</translation>
     </message>
 </context>
 <context>

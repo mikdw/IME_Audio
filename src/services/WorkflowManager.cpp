@@ -68,6 +68,7 @@ void WorkflowManager::initialize(IRecorder *recorder,
 
     connect(m_sherpaManager, &ISherpaModel::modelLoadFinished, this, &WorkflowManager::onModelLoadFinished);
     connect(m_recorder, &IRecorder::errorOccurred, this, &WorkflowManager::onRecorderError);
+    connect(m_recorder, &IRecorder::microphoneDenied, this, &WorkflowManager::microphoneDenied);
     connect(m_recorder, &IRecorder::utteranceReady, this, &WorkflowManager::onUtteranceReady);
     connect(m_transcription, &ITranscription::transcriptionFinished, this, &WorkflowManager::onUtteranceTranscribed);
     connect(m_transcription, &ITranscription::transcriptionPending, this, &WorkflowManager::utterancePending);
@@ -123,6 +124,7 @@ void WorkflowManager::startRecording() {
     if (m_currentState != WorkflowState::Idle) return;
     LOG_DEBUG("Start Recording");
     m_stopRequested = false;
+    m_accessibilityReported = false;
     m_joiner.reset();
     m_utteranceGaps.clear();
     m_utteranceAudio.clear();
@@ -344,12 +346,15 @@ void WorkflowManager::processInjectQueue() {
     m_injecting = true;
     QString text = m_injectQueue.dequeue();
 
-    bool ok = InputInjector::inject(text, InputInjector::defaultMode());
+    const bool ok = m_injector ? m_injector(text) : InputInjector::inject(text, InputInjector::defaultMode());
     if (!ok) {
         LOG_WARN(QString("InputInjector failed (%1 chars)").arg(text.size()));
-        if (PlatformPermissions::accessibilityStatus() == PlatformPermissions::Status::Denied) {
-            emit errorOccurred(tr("文本注入失败"),
-                               tr("请在「系统设置 → 隐私与安全性 → 辅助功能」中允许本应用；转录文本已留在剪贴板，可直接 ⌘V 粘贴"));
+        if (m_accessibilityProbe() == PlatformPermissions::Status::Denied) {
+            // 连续听写时每句都会失败，只报第一次；文字已由注入层留在剪贴板
+            if (!m_accessibilityReported) {
+                m_accessibilityReported = true;
+                emit accessibilityDenied();
+            }
         } else {
             emit injectFailed(text);
         }
