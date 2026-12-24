@@ -522,6 +522,22 @@ TEST_F(WorkflowManagerTest, AlreadyLoaded_StartGoesStraightToRecording) {
 }
 
 
+// 扣下的上一段拼上本段重识别时要标出来：那一句的流式文字只有后半段，不能顶替识别结果
+TEST_F(WorkflowManagerTest, CaptionSignals_MergedUtteranceIsMarked) {
+    config.continuousMode = true;
+    config.polish.translateEnabled = false;
+    wf->setCompletionScorer([](const QString&) { return 0.1f; });
+    QList<bool> merged;
+    QObject::connect(wf, &WorkflowManager::utteranceAccepted, wf, [&](quint64, bool m) { merged << m; });
+
+    sherpa->reloadReturns = false;
+    wf->start();
+    rec->emitUtteranceReady();
+    trans->emitFinished(true, "and then");   // 没说完：扣下
+    rec->emitUtteranceReady();
+    EXPECT_EQ(merged, (QList<bool>{false, true}));
+}
+
 // 实时字幕依赖：每接收一句发一次 accepted，每句结束发一次 finished，两者成对
 
 TEST_F(WorkflowManagerTest, CaptionSignals_AcceptedAndFinishedStayPaired) {

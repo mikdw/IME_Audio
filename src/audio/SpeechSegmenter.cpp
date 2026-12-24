@@ -12,8 +12,14 @@
 
 SpeechSegmenter::SpeechSegmenter(const AppConfig& config, int sampleRate, QObject* parent)
     : QObject(parent), m_config(config), m_sampleRate(sampleRate),
-      m_history(static_cast<int64_t>(kHistoryMs) * sampleRate / 1000)
+      m_history(static_cast<int64_t>(config.audio.maxSegmentMs + SpeechSpanTracker::kHistoryMarginMs) * sampleRate / 1000),
+      m_tracker(trackerSettings())
 {}
+
+SpeechSpanTracker::Settings SpeechSegmenter::trackerSettings() const
+{
+    return { m_sampleRate, m_config.audio.silenceTimeoutMs, m_config.audio.maxSegmentMs, m_config.audio.minRecordMs };
+}
 
 void SpeechSegmenter::reloadDetector()
 {
@@ -60,17 +66,21 @@ void SpeechSegmenter::reloadDetector()
     m_speechSamples = 0;
     m_leftover.clear();
     clearPadding();
+    m_history = PcmHistory(static_cast<int64_t>(segmentLimitMs + SpeechSpanTracker::kHistoryMarginMs) * m_sampleRate / 1000);
+    m_tracker = SpeechSpanTracker(trackerSettings());
+    updateSpeaking();
     LOG_DEBUG(QString("VAD Model update successful (threshold=%1, silence=%2ms, sampleRate=%3)")
                   .arg(vadConfig.silero_vad.threshold).arg(m_config.audio.silenceTimeoutMs).arg(m_config.audio.sampleRate));
 }
 
-void SpeechSegmenter::processChunk(const QByteArray chunk)
+void SpeechSegmenter::processChunk(const QByteArray chunk, qint64 position)
 {
     if (!m_vad) return;
     const int count = chunk.size() / 2;
+    rebase(position);
 
     feedDetector(chunk);
-    reportSpeakingChange();
+    reportSpeakingChange(position + count);
     emitFinishedSentences();
 
     m_samplesSinceCut += count;
@@ -78,6 +88,65 @@ void SpeechSegmenter::processChunk(const QByteArray chunk)
 
     m_speechSamples = m_isSpeaking ? m_speechSamples + count : 0;
     cutIfTooLong();
+    pollTracker();
+}
+
+// VAD 复位后下标从 0 开始；记住它对应的绝对位置。位置接不上（中途有音频没送进来）时同样重新起算
+void SpeechSegmenter::rebase(qint64 position)
+{
+    if (m_history.total() > 0 && position == m_base + m_history.total()) return;
+    if (m_history.total() > 0) resetState();
+    m_base = position;
+    m_tracker.reset(position);
+}
+
+void SpeechSegmenter::onStreamProgress(const QList<StreamWord>& words, qint64 front)
+{
+    if (!m_vad || m_history.total() == 0) return;
+    for (const StreamWord& word : words) m_tracker.onWord(word);
+    m_tracker.onFront(front);
+    pollTracker();
+}
+
+void SpeechSegmenter::pollTracker()
+{
+    m_tracker.applyWords();
+    if (m_tracker.textLed() && !m_leftover.empty()) m_leftover.clear();   // 已含在文字主导段里
+    updateSpeaking();   // 词可能让本句刚转入文字主导：先报开口，再看是否已经说完
+
+    const auto done = m_tracker.takeFinishedSpan();
+    updateSpeaking();   // 与 VAD 断句同序：先报说完，再交出句子
+    if (done) {
+        emitSpan(*done);
+        return;
+    }
+    if (const auto range = m_tracker.overLimit()) {
+        const std::vector<float> all = takeSpan(*range);
+        const size_t searchLen = static_cast<size_t>(m_tracker.cutSearchSamples());
+        const size_t cut = findQuietCut(all, all.size() > searchLen ? all.size() - searchLen : 0);
+        LOG_DEBUG(QString("VAD | text-led segment over limit, cut at %1 s").arg(double(cut) / m_sampleRate, 0, 'f', 1));
+        emitSpan(m_tracker.cutAt(range->begin + static_cast<int64_t>(cut)));
+    }
+}
+
+std::vector<float> SpeechSegmenter::takeSpan(const SpeechSpanTracker::Span& span)
+{
+    return m_history.slice(span.begin - m_base, span.end - m_base);
+}
+
+void SpeechSegmenter::emitSpan(const SpeechSpanTracker::Span& span)
+{
+    m_paddedEnd = std::max<int64_t>(m_paddedEnd, span.end - m_base);
+    emitSentence(takeSpan(span), span.end);
+}
+
+void SpeechSegmenter::updateSpeaking()
+{
+    const bool speaking = m_isSpeaking || m_tracker.textLed();
+    if (speaking == m_reportedSpeaking) return;
+    m_reportedSpeaking = speaking;
+    if (speaking) emit speechStarted();
+    else emit speechEnded();
 }
 
 void SpeechSegmenter::feedDetector(const QByteArray& chunk)
@@ -93,45 +162,69 @@ void SpeechSegmenter::feedDetector(const QByteArray& chunk)
     m_vad->AcceptWaveform(floatSamples.data(), count);
 }
 
-void SpeechSegmenter::reportSpeakingChange()
+void SpeechSegmenter::reportSpeakingChange(qint64 now)
 {
     const bool speaking = m_vad->IsDetected();
     if (speaking && !m_isSpeaking) {
         m_preRoll = PreRoll::capture(m_history, static_cast<int64_t>(kPreRollLookbackMs) * m_sampleRate / 1000);
-        emit speechStarted();
-    } else if (!speaking && m_isSpeaking) {
-        emit speechEnded();
     }
     m_isSpeaking = speaking;
+    m_tracker.onAudio(now, speaking);
+    updateSpeaking();
 }
 
 
 void SpeechSegmenter::emitFinishedSentences()
 {
     while (!m_vad->IsEmpty()) {
-        emitSentence(padFinished(m_vad->Front(), !m_leftover.empty()));
+        const auto segment = m_vad->Front();
+        const int64_t start = m_base + segment.start;
+        const auto verdict = m_tracker.onVadSegment(start, start + static_cast<int64_t>(segment.samples.size()));
+        if (verdict.absorbed) {
+            m_preRoll = PreRoll();
+        } else {
+            std::vector<float> samples = padFinished(segment, !m_leftover.empty());
+            extendHead(samples, verdict.extendFrom, m_paddedEnd - static_cast<int64_t>(samples.size()));
+            const qint64 end = m_base + m_paddedEnd;
+            m_tracker.onEmitted(end, false);
+            emitSentence(samples, end);
+        }
         m_vad->Pop();
     }
+}
+
+void SpeechSegmenter::extendHead(std::vector<float>& samples, int64_t extendFrom, int64_t head) const
+{
+    if (extendFrom < 0) return;
+    const std::vector<float> prefix = m_history.slice(extendFrom - m_base, head);
+    samples.insert(samples.begin(), prefix.begin(), prefix.end());
 }
 
 // 切点之后语音没有延续（刚好停在切点附近），切段残留单独成句，避免丢字。
 // 等 0.1 秒是为了让 VAD 至少处理过一个窗口，否则 IsDetected 还没来得及恢复
 void SpeechSegmenter::emitLeftoverAfterCut()
 {
-    if (!m_leftover.empty() && !m_isSpeaking && m_samplesSinceCut >= m_sampleRate / 10) {
-        emitSentence(m_leftover);
+    if (!m_leftover.empty() && !m_isSpeaking && !m_tracker.textLed() && m_samplesSinceCut >= m_sampleRate / 10) {
+        m_tracker.onEmitted(m_leftoverEnd, false);
+        emitSentence(m_leftover, m_leftoverEnd);
         m_leftover.clear();
     }
 }
 
 void SpeechSegmenter::cutIfTooLong()
 {
-    if (!m_isSpeaking) return;
+    if (!m_isSpeaking || m_tracker.textLed()) return;   // 文字主导时由 m_tracker 控制长度
     if (static_cast<int64_t>(m_leftover.size()) + m_speechSamples < segmentLimitSamples()) return;
 
     m_vad->Flush();
     while (!m_vad->IsEmpty()) {
-        cutAtPause(m_vad->Front().samples);
+        const auto segment = m_vad->Front();
+        const int64_t start = m_base + segment.start;
+        const auto verdict = m_tracker.onVadSegment(start, start + static_cast<int64_t>(segment.samples.size()));
+        std::vector<float> samples = segment.samples;
+        if (m_leftover.empty()) extendHead(samples, verdict.extendFrom, segment.start);
+        m_leftoverEnd = start + static_cast<int64_t>(segment.samples.size());
+        cutAtPause(samples);
         m_vad->Pop();
     }
 }
@@ -159,7 +252,9 @@ void SpeechSegmenter::cutAtPause(const std::vector<float>& segment)
     LOG_DEBUG(QString("VAD | no pause within limit, cut at %1 s, carry %2 s")
                   .arg(double(cut) / m_sampleRate, 0, 'f', 1)
                   .arg(double(m_leftover.size()) / m_sampleRate, 0, 'f', 1));
-    emitSentence(all, static_cast<int64_t>(m_leftover.size()));
+    const qint64 end = m_leftoverEnd - static_cast<qint64>(m_leftover.size());
+    m_tracker.onEmitted(end, !m_leftover.empty());
+    emitSentence(all, end);
 }
 
 size_t SpeechSegmenter::findPauseCut(const std::vector<float>& samples, size_t searchFrom)
@@ -248,19 +343,37 @@ size_t SpeechSegmenter::findQuietCut(const std::vector<float>& samples, size_t s
     return (bestFrame + kWinFrames / 2) * frame;
 }
 
-QList<QByteArray> SpeechSegmenter::finishSession()
+QList<QByteArray> SpeechSegmenter::finishSession(QList<qint64>* ends)
 {
     QList<QByteArray> out;
     if (!m_vad) return out;
 
+    const auto append = [this, &out, ends](const std::vector<float>& samples, qint64 end) {
+        out.append(toPcm16(samples));
+        if (ends) ends->append(end);
+    };
+
     // Flush 把正在检测的语音（含还没等够的断句静音）作为一段交出来
     m_vad->Flush();
     while (!m_vad->IsEmpty()) {
-        out.append(toPcm16(padFinished(m_vad->Front(), !m_leftover.empty())));
+        const auto segment = m_vad->Front();
+        const int64_t start = m_base + segment.start;
+        const auto verdict = m_tracker.onVadSegment(start, start + static_cast<int64_t>(segment.samples.size()));
+        if (!verdict.absorbed) {
+            std::vector<float> samples = padFinished(segment, !m_leftover.empty());
+            extendHead(samples, verdict.extendFrom, m_paddedEnd - static_cast<int64_t>(samples.size()));
+            const qint64 end = m_base + m_paddedEnd;
+            m_tracker.onEmitted(end, false);
+            append(samples, end);
+        }
         m_vad->Pop();
     }
-    if (!m_leftover.empty()) {
-        out.append(toPcm16(m_leftover));
+    if (!m_leftover.empty() && !m_tracker.textLed()) {
+        m_tracker.onEmitted(m_leftoverEnd, false);
+        append(m_leftover, m_leftoverEnd);
+    }
+    if (const auto rest = m_tracker.finish()) {
+        append(takeSpan(*rest), rest->end);
     }
 
     qint64 totalBytes = 0;
@@ -279,10 +392,9 @@ void SpeechSegmenter::resetState()
     clearPadding();
     m_speechSamples = 0;
     m_samplesSinceCut = 0;
-    if (m_isSpeaking) {
-        m_isSpeaking = false;
-        emit speechEnded();
-    }
+    m_isSpeaking = false;
+    m_tracker.reset(m_base);
+    updateSpeaking();
 }
 
 std::vector<float> SpeechSegmenter::takeWithLeftover(const std::vector<float>& segment)
@@ -322,10 +434,10 @@ void SpeechSegmenter::clearPadding()
     m_paddedEnd = 0;
 }
 
-void SpeechSegmenter::emitSentence(const std::vector<float>& samples, int64_t carrySamples)
+void SpeechSegmenter::emitSentence(const std::vector<float>& samples, qint64 end)
 {
     if (samples.empty()) return;
     LOG_DEBUG(QString("VAD | segment %1 s").arg(double(samples.size()) / m_sampleRate, 0, 'f', 1));
-    emit carryOver(static_cast<int>(carrySamples * 1000 / m_sampleRate));
+    emit sentenceEnd(end);
     emit sentenceReady(toPcm16(samples), m_sampleRate);
 }

@@ -49,7 +49,7 @@ AudioRecorderService::AudioRecorderService(const AppConfig& config, QObject* par
     connect(m_segmenterThread, &QThread::finished, m_segmenter, &QObject::deleteLater);
     connect(m_segmenter, &SpeechSegmenter::speechStarted, this, &AudioRecorderService::onSpeechStarted);
     connect(m_segmenter, &SpeechSegmenter::speechEnded, this, &AudioRecorderService::onSpeechEnded);
-    connect(m_segmenter, &SpeechSegmenter::carryOver, this, &AudioRecorderService::onCarryOver);
+    connect(m_segmenter, &SpeechSegmenter::sentenceEnd, this, &AudioRecorderService::onSentenceEnd);
     connect(m_segmenter, &SpeechSegmenter::sentenceReady, this, &AudioRecorderService::onSentenceReady);
     connect(m_segmenter, &SpeechSegmenter::errorOccurred, this, &AudioRecorderService::errorOccurred);
     m_segmenterThread->start();
@@ -245,13 +245,16 @@ void AudioRecorderService::readAndDispatch()
     QMetaObject::invokeMethod(m_spectrumWorker, "processChunk", Qt::QueuedConnection,
         Q_ARG(QByteArray, chunk));
 
+    const qint64 position = m_position;
+    m_position += chunk.size() / 2;
+
     if (m_audioTap.load()) {
-        emit audioChunk(chunk);
+        emit audioChunk(chunk, position);
     }
 
     if (m_config.continuousMode.load()) {
         QMetaObject::invokeMethod(m_segmenter, "processChunk", Qt::QueuedConnection,
-            Q_ARG(QByteArray, chunk));
+            Q_ARG(QByteArray, chunk), Q_ARG(qint64, position));
     } else {
         m_singleUtterance.append(chunk);
     }
@@ -279,6 +282,7 @@ void AudioRecorderService::onSentenceReady(const QByteArray& pcmData, int sample
 void AudioRecorderService::emitSingleUtterance()
 {
     if (m_singleUtterance.isEmpty()) return;
+    m_lastSentenceEnd = m_position;
     emit utteranceReady(m_singleUtterance, m_config.audio.sampleRate);
     emit voiceStopped();
     m_singleUtterance.clear();
@@ -287,14 +291,17 @@ void AudioRecorderService::emitSingleUtterance()
 void AudioRecorderService::emitUnfinishedSentences()
 {
     QList<QByteArray> unfinished;
-    QMetaObject::invokeMethod(m_segmenter, [this, &unfinished]() { unfinished = m_segmenter->finishSession(); },
+    QList<qint64> ends;
+    QMetaObject::invokeMethod(m_segmenter, [this, &unfinished, &ends]() { unfinished = m_segmenter->finishSession(&ends); },
                               Qt::BlockingQueuedConnection);
 
     // 断句器之前已经发出、还排在主线程队列里的句子先送出，否则句子顺序会颠倒
     QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
 
-    for (const QByteArray& pcm : unfinished) {
+    for (int i = 0; i < unfinished.size(); ++i) {
+        const QByteArray& pcm = unfinished[i];
         if (!pcm.isEmpty()) {
+            m_lastSentenceEnd = ends.value(i);
             emit utteranceReady(pcm, m_config.audio.sampleRate);
         }
     }

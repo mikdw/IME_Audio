@@ -239,7 +239,7 @@ void WorkflowManager::onUtteranceReady(const QByteArray& pcmData, int sampleRate
     m_utteranceIds.enqueue(id);
     m_utteranceGaps.enqueue(gapMs);
     m_utteranceAudio.enqueue(audio);
-    emit utteranceAccepted(id);
+    emit utteranceAccepted(id, audio.merged);
     if (dumpUtterancesEnabled()) dumpUtterance(id, audio.pcm, sampleRate, m_config.audio.channels, m_config.audio.bitsPerSample);
     transitionTo(WorkflowState::Transcribing, WorkflowEvent::UtteranceCaptured);
     m_transcription->transcribe(audio.pcm, sampleRate, m_config.audio.channels, m_config.audio.bitsPerSample);

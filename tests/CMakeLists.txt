@@ -86,6 +86,9 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/eou_tokenizer_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/audio_normalizer_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/segment_padding_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/speech_span_tracker_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/caption_token_track_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/stream_fallback_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/transcript_line_model_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/transcript_store_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/file_task_model_test.cpp
@@ -161,6 +164,9 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/TtsVoices.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/call/VirtualCable.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/audio/AudioNormalizer.cpp
+    # 断句判定与流式 token 分句（纯逻辑）
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/audio/SpeechSpanTracker.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/sherpa/CaptionTokenTrack.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/ExtractTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/AppPaths.cpp
     # SingleInstanceGuard 是 Q_OBJECT，.h 也要交给 AUTOMOC

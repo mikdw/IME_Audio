@@ -74,7 +74,8 @@ signals:
     void utterancePending(quint64 seq, const QString &sourceText);
     void utteranceTranslated(quint64 seq, const QString &sourceText, const QString &finalText);
     // id 供实时字幕把正式结果对回原来那一句；对不上号的结果 id 为 0
-    void utteranceAccepted(quint64 id);
+    // merged：这一句是扣下的上一段拼上本段重识别的
+    void utteranceAccepted(quint64 id, bool merged);
     void utteranceFinished(const QString &finalText, quint64 id);
     void errorOccurred(const QString &title, const QString &cause = {});
     void injectFailed(const QString &text);

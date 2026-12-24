@@ -14,6 +14,7 @@
 #include "sherpa/HotwordPrompt.h"
 #include "textpolish/AiStagePlan.h"
 #include "textpolish/GeminiProvider.h"
+#include "StreamFallback.h"
 #include "textpolish/TextPolishPrompts.h"
 #include "TermsLibraryManager.h"
 #include "sherpa/LanguageCatalog.h"
@@ -58,7 +59,8 @@ TranscriptionService::TranscriptionService(
 }
 
 void TranscriptionService::transcribe(const QByteArray& rawPcm, int sampleRate, int channels, int bitsPerSample){
-    const Ticket t{ m_results.reserve(), m_fileMode };
+    Ticket t{ m_results.reserve(), m_fileMode };
+    if (m_streamText && StreamFallback::allowed(m_config.backend, m_fileMode)) t.streamText = m_streamText();
     // 每个序号都必须有结果，否则会挡住后面所有结果；SherpaManager 对空音频不入队也不回结果
     if (rawPcm.isEmpty()) {
         LOG_WARN("Transcription failed: empty audio");
@@ -144,7 +146,15 @@ void TranscriptionService::onSherpaTranscribed(bool ok, const QString& text, con
     runAiStages(t, text);
 }
 
-void TranscriptionService::runAiStages(const Ticket& t, const QString& text) {
+void TranscriptionService::runAiStages(const Ticket& t, const QString& recognized) {
+    QString text = recognized;
+    if (t.streamText && !StreamFallback::hasContent(recognized)) {
+        const QString stream = t.streamText();
+        if (StreamFallback::usable(stream)) {
+            LOG_INFO(QString("Recognizer returned nothing, using the live caption text (%1 chars)").arg(stream.size()));
+            text = stream;
+        }
+    }
     const PolishConfig& pc = m_config.polish;
     // 没配置好的引擎直接用原文，不当作失败：否则听写时每句都弹一次"润色失败"；本地翻译在 finish 里做
     if (text.isEmpty() || pc.usesLocalTranslation() || !pc.cloudEngineConfigured()) {

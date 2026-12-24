@@ -47,6 +47,9 @@ public:
     void setGlossaryProvider(std::function<QList<QPair<QString, QString>>(const QString&)> provider) { m_glossaryProvider = std::move(provider); }
     void setHotwordHintProvider(std::function<QString()> provider) { m_hotwordHint = std::move(provider); }
 
+    // 识别器对一句话返回空时用实时字幕的流式文字顶上：transcribe 时向 provider 取「这一句」的取值函数，结果回来时再取
+    void setStreamTextProvider(std::function<std::function<QString()>()> provider) { m_streamText = std::move(provider); }
+
     void setFileMode(bool on) { m_fileMode = on; }
     bool fileMode() const { return m_fileMode; }
 
@@ -78,6 +81,7 @@ private:
     struct Ticket {
         quint64 seq = 0;
         bool fileMode = false;
+        std::function<QString()> streamText;   // 空：这一句不用流式文字兜底
     };
     struct Result {
         bool success = false;
@@ -129,6 +133,7 @@ private:
     HotwordSelector m_hotwordSelector;
     HomophoneMatcher m_homophones;
     std::function<QString()> m_hotwordHint;
+    std::function<std::function<QString()>()> m_streamText;
     std::function<QList<QPair<QString, QString>>(const QString&)> m_glossaryProvider;
 
     // 云端 AI 阶段进行中的句子：回调与超时兜底谁先 take 谁收尾，迟到的一方直接忽略

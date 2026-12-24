@@ -58,8 +58,7 @@ void StreamingEngine::loadModel(const QString &repoId, int numThreads)
         QMutexLocker lock(&m_repoMutex);
         m_repoId = repoId;
     }
-    m_lastText.clear();
-    m_recent.clear();
+    m_streamBase = -1;
     m_ready = true;
     LOG_INFO(QString("Live caption model ready: %1").arg(repoId));
     emit modelReady(repoId, true);
@@ -70,8 +69,7 @@ void StreamingEngine::unloadModel()
     const bool wasReady = m_ready.exchange(false);
     m_stream.reset();
     m_recognizer.reset();
-    m_lastText.clear();
-    m_recent.clear();
+    m_streamBase = -1;
     {
         QMutexLocker lock(&m_repoMutex);
         m_repoId.clear();
@@ -79,58 +77,78 @@ void StreamingEngine::unloadModel()
     if (wasReady) LOG_DEBUG("Live caption model unloaded");
 }
 
-void StreamingEngine::acceptAudio(const QByteArray &pcm)
+void StreamingEngine::acceptAudio(const QByteArray &pcm, qint64 position)
 {
     if (!m_ready.load() || !m_recognizer || !m_stream || pcm.isEmpty()) return;
 
-    m_recent.append(pcm);
-    const qsizetype maxBytes = static_cast<qsizetype>(kReplayMaxMs) * 32;   // 16 kHz * 2 字节 = 32 字节/毫秒
-    if (m_recent.size() > maxBytes) m_recent.remove(0, m_recent.size() - maxBytes);
-    feed(pcm);
-}
-
-void StreamingEngine::feed(const QByteArray &pcm)
-{
     const auto *raw = reinterpret_cast<const int16_t *>(pcm.constData());
     const int count = static_cast<int>(pcm.size() / 2);
+    // 音频接不上（新会话、中途没送进来）时时间戳会错位，换新流
+    if ((m_streamBase < 0 || position != m_nextPosition) && !startStream(position)) return;
+    m_nextPosition = position + count;
+
     std::vector<float> samples(count);
     for (int i = 0; i < count; ++i) samples[i] = raw[i] / 32768.0f;
 
     try {
-        m_stream->AcceptWaveform(16000, samples.data(), count);
+        m_stream->AcceptWaveform(kSampleRate, samples.data(), count);
+        bool decoded = false;
         while (m_recognizer->IsReady(m_stream.get())) {
             m_recognizer->Decode(m_stream.get());
+            decoded = true;
         }
-        const QString text = QString::fromStdString(m_recognizer->GetResult(m_stream.get()).text);
-        if (text != m_lastText) {
-            m_lastText = text;
-            emit partialText(m_epoch, text);
-        }
-    } catch (const std::exception &e) {
-        LOG_WARN(QString("Live caption decode failed, disabled: %1").arg(QString::fromLocal8Bit(e.what())));
-        m_ready = false;
-        emit modelReady(loadedRepoId(), false);
-    }
-}
+        if (!decoded) return;
 
-void StreamingEngine::resetStream(quint64 epoch, int replayMs)
-{
-    m_epoch = epoch;
-    m_lastText.clear();
-    if (!m_ready.load() || !m_recognizer) return;
-    try {
-        // 换新流而不是 Reset()，不带上一句的解码状态
-        m_stream = std::make_unique<sherpa_onnx::cxx::OnlineStream>(m_recognizer->CreateStream());
+        const auto result = m_recognizer->GetResult(m_stream.get());
+        const QList<StreamWord> words = m_track.update(result.tokens, result.timestamps,
+                                                       m_streamBase, m_decoded, m_nextPosition, kSampleRate);
+        m_decoded = m_nextPosition;
+        if (!words.isEmpty()) m_lastWordAt = m_decoded;
+        publishChanges();
+        emit progressed(words, m_decoded - kUndecided);
     } catch (const std::exception &e) {
-        LOG_WARN(QString("Live caption reset failed, disabled: %1").arg(QString::fromLocal8Bit(e.what())));
-        m_ready = false;
-        emit modelReady(loadedRepoId(), false);
+        fail("decode", QString::fromLocal8Bit(e.what()));
         return;
     }
 
-    if (replayMs <= 0 || m_recent.isEmpty()) return;
-    // 切点落在停顿里，多补喂的那一小段是静音，不会混进上一句的字
-    const qsizetype bytes = qMin<qsizetype>(m_recent.size(), static_cast<qsizetype>(replayMs + kReplaySlopMs) * 32);
-    LOG_DEBUG(QString("Live caption replay %1 ms into new stream").arg(bytes / 32));
-    feed(m_recent.right(bytes));
+    // 只在安静时换流：新流在噪声里要几秒才重新出字
+    if (m_decoded - m_streamBase >= kRestartAfter && m_decoded - m_lastWordAt >= kQuietBeforeRestart) m_streamBase = -1;
+}
+
+bool StreamingEngine::startStream(qint64 position)
+{
+    try {
+        // 换新流而不是 Reset()，不带之前的解码状态
+        m_stream = std::make_unique<sherpa_onnx::cxx::OnlineStream>(m_recognizer->CreateStream());
+    } catch (const std::exception &e) {
+        fail("stream creation", QString::fromLocal8Bit(e.what()));
+        return false;
+    }
+    m_track.newStream();
+    m_streamBase = m_nextPosition = m_decoded = m_lastWordAt = position;
+    return true;
+}
+
+void StreamingEngine::fail(const char *what, const QString &detail)
+{
+    LOG_WARN(QString("Live caption %1 failed, disabled: %2").arg(QLatin1String(what), detail));
+    m_ready = false;
+    emit modelReady(loadedRepoId(), false);
+}
+
+void StreamingEngine::restart(quint64 epoch)
+{
+    m_track.reset(epoch);
+    m_streamBase = -1;
+}
+
+void StreamingEngine::cut(quint64 epoch, qint64 position)
+{
+    m_track.cut(epoch, position);
+    publishChanges();   // 切点之后已经解出来的字挪给新句
+}
+
+void StreamingEngine::publishChanges()
+{
+    for (const auto &[epoch, text] : m_track.takeChanges()) emit partialText(epoch, text);
 }

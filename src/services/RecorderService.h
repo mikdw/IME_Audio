@@ -5,7 +5,6 @@
 #include <QObject>
 #include <QPointer>
 #include <atomic>
-#include <utility>
 
 #include "config/AppConfig.h"
 #include "interfaces/workflow_interfaces.h"
@@ -39,14 +38,16 @@ public:
 
     // 实时字幕的音频抽头，默认关闭；开启后每块 16k/单声道/Int16 数据通过 audioChunk 发出
     void setAudioTapEnabled(bool enabled) { m_audioTap = enabled; }
-    // 最近一次交出的句子若是强制切段切出来的，返回切点之后留给下一句的毫秒数（取走后清零，否则为 0）。
-    // 实时字幕换新流时据此补喂音频
-    int takeCarryMs() { return std::exchange(m_carryMs, 0); }
+    // 最近一次交出的那一句音频结束处的绝对采样位置：实时字幕按它把词分到各句
+    qint64 lastSentenceEnd() const { return m_lastSentenceEnd; }
+    // 断句器（在 VAD 线程），流式识别的进度直接送给它
+    SpeechSegmenter* segmenter() const { return m_segmenter; }
 
     static QStringList availableMicrophones();
 
 signals:
-    void audioChunk(const QByteArray& pcm);
+    // position：这一块第一个采样的绝对位置
+    void audioChunk(const QByteArray& pcm, qint64 position);
     void deviceLost();
 
 private slots:
@@ -54,7 +55,7 @@ private slots:
     void onSpeechStarted();
     void onSpeechEnded();
     void onSentenceReady(const QByteArray& pcmData, int sampleRate);
-    void onCarryOver(int carryMs) { m_carryMs = carryMs; }
+    void onSentenceEnd(qint64 position) { m_lastSentenceEnd = position; }
 
 private:
     QString m_deviceOverride;
@@ -78,8 +79,8 @@ private:
     std::atomic<bool> m_audioTap{ false };
 
     QByteArray m_singleUtterance;
-    int m_carryMs = 0;
-
+    qint64 m_position = 0;          // 已分发的采样总数，跨会话不归零，迟到的上一会话事件对不上号
+    qint64 m_lastSentenceEnd = 0;
     SpectrumWorker* m_spectrumWorker = nullptr;
     QThread* m_spectrumThread = nullptr;
     SpeechSegmenter* m_segmenter = nullptr;

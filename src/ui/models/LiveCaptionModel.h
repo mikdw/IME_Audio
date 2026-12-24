@@ -1,4 +1,5 @@
 #pragma once
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -41,6 +42,12 @@ public:
     bool expire(qint64 nowMs = -1);
     void clear();
 
+    // 某一句的流式文字（不经文字过滤器），保留到它出正式结果为止，即使显示上已经换到下一句。
+    // 识别器对这一句返回空时用它顶上。取走后即删除
+    QString takeStreamText(quint64 id);
+    // 这一句是两段音频合并重识别的，流式文字只有后半段，不能顶替
+    void discardStreamText(quint64 id) { m_streamTexts.remove(id); }
+
     QVector<Segment> segments() const;
     QString plainText() const;
     // 刚切出、正送去转录的那一句的流式文字；没有（字幕没开、流式模型没出字）返回空。供按读音挑热词用
@@ -65,6 +72,8 @@ private:
     bool m_speaking = false;
     struct Held { quint64 epoch = 0; QString text; };
     Held m_held;
+    QHash<quint64, Held> m_streamTexts;   // id → 这一句的流式文字
+    QHash<quint64, QString> m_rawPartials; // epoch → 还没切句时的流式文字
     std::function<QString(const QString &)> m_filter;
     QTimer *m_expireTimer = nullptr;
 };

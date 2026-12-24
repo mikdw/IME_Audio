@@ -44,12 +44,12 @@ class ModelDownloadTracker;
 class TermWidget;
 class FileTranscribeWidget;
 class LiveCaptionModel;
+class LiveCaptionPipeline;
 class SnippetStore;
 class SnippetPaster;
 class SnippetSuggestBar;
 class SnippetSearchPopup;
 class PrefixWatcher;
-class StreamingEngine;
 class TextPolishService;
 class TranslationService;
 class TranslationModelInstaller;
@@ -221,7 +221,7 @@ private:
     QSet<QString> m_handledSnippetIds;   
     SnippetSearchPopup* m_searchPopup = nullptr;
     PrefixWatcher* m_prefixWatcher = nullptr; 
-    StreamingEngine* m_captionEngine = nullptr;
+    LiveCaptionPipeline* m_liveCaption = nullptr;
     bool m_liveCaptionFailNotified = false;
 
     TextPolishService* m_textPolishService = nullptr;

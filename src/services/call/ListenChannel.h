@@ -5,6 +5,8 @@
 #include "config/AppConfig.h"
 
 class AudioRecorderService;
+class LiveCaptionModel;
+class LiveCaptionPipeline;
 class QNetworkAccessManager;
 class SherpaManager;
 class TextPolishService;
@@ -23,6 +25,11 @@ public:
     bool start(const AppConfig& base, const QString& device);
     void stop();
     bool isActive() const;
+    // 对方说话的实时字幕（流式模型装着时才有内容），供界面显示
+    LiveCaptionModel* captionModel() const;
+    // 删除模型前：查这条通道占着哪个流式模型，并让它放掉文件（通道继续听，断句只靠 VAD）
+    QString streamingRepoId() const;
+    void releaseStreamingModel();
 
 signals:
     void pending(quint64 seq, const QString& sourceText);
@@ -41,4 +48,5 @@ private:
     AudioRecorderService* m_recorder = nullptr;
     TranscriptionService* m_transcription = nullptr;
     WorkflowManager* m_workflow = nullptr;
+    LiveCaptionPipeline* m_caption = nullptr;
 };

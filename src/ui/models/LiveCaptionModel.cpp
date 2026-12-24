@@ -69,6 +69,14 @@ void LiveCaptionModel::setPartial(quint64 epoch, const QString &text)
 void LiveCaptionModel::applyPartial(quint64 epoch, const QString &text)
 {
     QString t = normalizePartial(text);
+    // 空串也要记：切句时字会挪到下一句
+    bool cutAlready = false;
+    for (Held &held : m_streamTexts) {
+        if (held.epoch != epoch) continue;
+        held.text = t;
+        cutAlready = true;
+    }
+    if (!cutAlready && epoch == m_epoch) m_rawPartials[epoch] = t;
     if (m_filter && !t.isEmpty()) t = m_filter(t);
 
     // 流式解码落后于切句：句尾几个字常在切句之后才解出来，按 epoch 找回那一句继续更新
@@ -102,6 +110,7 @@ void LiveCaptionModel::onUtteranceReady(quint64 id, qint64 nowMs)
     } else {
         m_sentences.append({QString(), State::Pending, now, m_epoch, id});
     }
+    m_streamTexts.insert(id, { m_epoch, m_rawPartials.take(m_epoch) });
     ++m_epoch;
     m_held = {};
     emit epochChanged(m_epoch);
@@ -112,6 +121,7 @@ void LiveCaptionModel::onTranscribed(quint64 id, const QString &finalText, qint6
 {
     const qint64 now = resolveNow(nowMs);
     const QString t = finalText.trimmed();
+    m_streamTexts.remove(id);
 
     for (int i = 0; i < m_sentences.size(); ++i) {
         if (m_sentences[i].state != State::Pending || m_sentences[i].id != id) continue;
@@ -152,9 +162,16 @@ void LiveCaptionModel::clear()
     m_speaking = false;
     ++m_epoch;
     m_held = {};
+    m_streamTexts.clear();
+    m_rawPartials.clear();
     emit epochChanged(m_epoch);
     if (had) touch();
     else m_expireTimer->stop();
+}
+
+QString LiveCaptionModel::takeStreamText(quint64 id)
+{
+    return m_streamTexts.take(id).text;
 }
 
 QString LiveCaptionModel::separatorBetween(const QString &prev, const QString &next)

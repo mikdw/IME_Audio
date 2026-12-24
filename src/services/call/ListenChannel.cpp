@@ -1,5 +1,6 @@
 #include "ListenChannel.h"
 
+#include "services/LiveCaptionPipeline.h"
 #include "services/RecorderService.h"
 #include "services/TranscriptionService.h"
 #include "services/WorkflowManager.h"
@@ -21,6 +22,7 @@ ListenChannel::ListenChannel(QNetworkAccessManager* networkManager, TextPolishSe
     m_workflow = new WorkflowManager(m_config, this);
     m_workflow->initialize(m_recorder, m_transcription, m_sherpa);
     m_workflow->setInjectEnabled(false);
+    m_caption = new LiveCaptionPipeline(m_recorder, m_workflow, m_transcription, this);
 
     connect(m_workflow, &WorkflowManager::utterancePending, this, &ListenChannel::pending);
     connect(m_workflow, &WorkflowManager::utteranceTranslated, this, &ListenChannel::translated);
@@ -29,7 +31,10 @@ ListenChannel::ListenChannel(QNetworkAccessManager* networkManager, TextPolishSe
     connect(m_workflow, &WorkflowManager::microphoneDenied, this, &ListenChannel::microphoneDenied);
     connect(m_sherpa, &SherpaManager::loadFailed, this, &ListenChannel::errorOccurred);
     connect(m_workflow, &WorkflowManager::stateChanged, this,
-            [this](WorkflowState state) { emit activeChanged(state != WorkflowState::Idle); });
+            [this](WorkflowState state) {
+                if (state == WorkflowState::Idle) m_caption->unload();
+                emit activeChanged(state != WorkflowState::Idle);
+            });
 }
 
 AppConfig ListenChannel::makeConfig(const AppConfig& base, const QString& device)
@@ -90,8 +95,27 @@ bool ListenChannel::start(const AppConfig& base, const QString& device)
 
     m_config = config;
     m_workflow->applyRecorderConfig();
+    // 识别对方语言的流式模型：装了才用（不在这里下载），没有时断句只靠 VAD
+    m_caption->clear();
+    const QString streaming = ModelRegistry::StreamingModelFor(config.sherpa.languageModel);
+    if (!streaming.isEmpty() && SherpaInstaller::isInstalled(streaming)) m_caption->load(streaming, 1);
     m_workflow->start();
     return isActive();
+}
+
+LiveCaptionModel* ListenChannel::captionModel() const
+{
+    return m_caption->model();
+}
+
+QString ListenChannel::streamingRepoId() const
+{
+    return m_caption->loadedRepoId();
+}
+
+void ListenChannel::releaseStreamingModel()
+{
+    m_caption->unload(true);
 }
 
 void ListenChannel::stop()

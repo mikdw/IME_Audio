@@ -63,7 +63,7 @@
 #include "sherpa/GpuRuntime.h"
 #include "installers/CudaInstaller.h"
 #include "sherpa/LanguageCatalog.h"
-#include "sherpa/StreamingEngine.h"
+#include "services/LiveCaptionPipeline.h"
 #include "ui/controls/LiveOverlay.h"
 #include "ui/controls/ControlBar.h"
 #include "ui/controls/ToggleLink.h"
@@ -258,10 +258,9 @@ void MainWin::initialize() {
     ui->tabWidget->setCornerWidget(m_formSwitchBtn, Qt::TopRightCorner);
     connect(m_formSwitchBtn, &QToolButton::clicked, this, &MainWin::switchToBar);
     m_panel->attachTo(m_controlBar);
-    m_captionModel = new LiveCaptionModel(this);
+    m_liveCaption = new LiveCaptionPipeline(m_recorderService, m_workflow, m_transcriptionService, this);
+    m_captionModel = m_liveCaption->model();
     m_history = new DictationHistoryModel(this);
-    m_captionEngine = new StreamingEngine();
-    m_liveOverlay->setCaptionModel(m_captionModel);
     m_captionModel->setTextFilter([](const QString& text) {
         return TermsLibraryManager::applyReplaceRules(text, ConfigManager::instance().config().replaceRules);
     });
@@ -769,41 +768,19 @@ void MainWin::setupUiConnections(){
     connect(m_recorderService, &AudioRecorderService::voiceStopped, m_liveOverlay, &LiveOverlay::onVoiceStopped);
     connect(m_recorderService, &AudioRecorderService::voiceStarted, m_liveOverlay, &LiveOverlay::onVoiceStarted);
 
-    connect(m_recorderService, &AudioRecorderService::audioChunk, m_captionEngine, &StreamingEngine::acceptAudio);
-    connect(m_captionEngine, &StreamingEngine::partialText, m_captionModel, &LiveCaptionModel::setPartial);
-    // 强制切段时切点在过去，换新流要把切点之后已经喂给旧流的音频补喂回去，否则下一句字幕开头会丢
-    connect(m_captionModel, &LiveCaptionModel::epochChanged, m_captionEngine, [this](quint64 epoch) {
-        const int replayMs = m_recorderService->takeCarryMs();
-        QMetaObject::invokeMethod(m_captionEngine, [engine = m_captionEngine, epoch, replayMs]() {
-            engine->resetStream(epoch, replayMs);
-        }, Qt::QueuedConnection);
-    });
-    connect(m_captionEngine, &StreamingEngine::modelReady, this, [this](const QString&, bool ok) {
-        m_recorderService->setAudioTapEnabled(ok && ConfigManager::instance().config().liveCaptionEnabled.load());
+    connect(m_liveCaption, &LiveCaptionPipeline::modelReady, this, [this](const QString&, bool ok) {
         // 每次开始录音都会重试装载，只提示一次，免得每次录音都弹窗
         if (!ok && !m_liveCaptionFailNotified) {
             m_liveCaptionFailNotified = true;
             notify(NotifyLevel::Warning, tr("实时字幕不可用"), tr("流式识别模型加载或解码失败，听写不受影响"));
         }
     });
-    connect(m_recorderService, &AudioRecorderService::voiceStarted, m_captionModel, [this]() { m_captionModel->setSpeaking(true); });
-    connect(m_recorderService, &AudioRecorderService::voiceStopped, m_captionModel, [this]() { m_captionModel->setSpeaking(false); });
-    // utteranceAccepted 先于 transcribe 触发，此时这句已是 Pending
     m_transcriptionService->setGlossaryProvider([this](const QString& stored) {
         return m_dictionaries->translationGlossary(LanguageCatalog::codeOf(currentLanguageKey()), languageCodeForStored(stored));
     });
-    m_transcriptionService->setHotwordHintProvider([this]() { return m_captionModel->pendingText(); });
-    // 勾选框管着悬浮条上的所有文字：关掉后只剩状态胶囊，正式结果也不再往悬浮条上放（它已经注入到前台窗口了）
-    connect(m_workflow, &WorkflowManager::utteranceAccepted, m_captionModel, [this](quint64 id) {
-        if (ConfigManager::instance().config().liveCaptionEnabled.load()) m_captionModel->onUtteranceReady(id);
-    });
-    connect(m_workflow, &WorkflowManager::utteranceFinished, m_captionModel, [this](const QString& text, quint64 id) {
-        if (ConfigManager::instance().config().liveCaptionEnabled.load()) m_captionModel->onTranscribed(id, text);
-    });
     connect(m_sherpaInstaller, &SherpaInstaller::streamingModelReady, this, &MainWin::syncLiveCaption);
     connect(m_sherpaManager, &SherpaManager::idleUnloaded, this, [this]() {
-        m_recorderService->setAudioTapEnabled(false);
-        QMetaObject::invokeMethod(m_captionEngine, &StreamingEngine::unloadModel, Qt::QueuedConnection);
+        m_liveCaption->unload();
     });
 
     connect(m_sherpaInstaller, &SherpaInstaller::loadModel,
@@ -940,6 +917,8 @@ void MainWin::setupUiConnections(){
     connect(m_suggestBar, &SnippetSuggestBar::closed, this,
             [this](const QStringList& ids) { m_handledSnippetIds.unite(QSet<QString>(ids.begin(), ids.end())); });
     connect(m_captionModel, &LiveCaptionModel::changed, this, [this]() {
+        // 字幕关着时模型照常更新，但屏幕上看不到的字不该弹出话术建议
+        if (!ConfigManager::instance().config().liveCaptionEnabled.load()) return;
         const QString text = m_captionModel->plainText();
         if (text.isEmpty()) m_handledSnippetIds.clear();
         updateSnippetSuggestions(text);
@@ -956,8 +935,8 @@ MainWin::~MainWin() {
   // 先摘钩子：钩子线程的回调会排队到本对象，必须在对象析构前停掉线程
   m_mouseHook->stop();
   delete m_holdBadge;
-  delete m_captionEngine;
-  m_captionEngine = nullptr;
+  delete m_liveCaption;        // 连同字幕模型和流式引擎
+  m_liveCaption = nullptr;
   delete m_suggestBar;
   delete m_permissionNotice;
   delete m_searchPopup;
@@ -990,25 +969,20 @@ void MainWin::updateSnippetSuggestions(const QString& spokenText) {
 
 void MainWin::syncLiveCaption()
 {
-    if (!m_captionEngine) return;
+    if (!m_liveCaption) return;
     const AppConfig& cfg = ConfigManager::instance().config();
     m_liveOverlay->setCaptionFontSize(cfg.liveCaptionFontSize);
     m_liveOverlay->setPlacement(QPointF(cfg.liveCaptionX, cfg.liveCaptionY));
+    // 勾选框只管悬浮条上显不显示文字；流式模型装着就一直运行，断句要靠它
+    m_liveOverlay->setCaptionModel(cfg.liveCaptionEnabled.load() ? m_captionModel : nullptr);
 
     const QString repoId = ModelRegistry::StreamingModelFor(cfg.sherpa.languageModel);
-    const bool on = cfg.liveCaptionEnabled.load() && !repoId.isEmpty()
-        && SherpaInstaller::isInstalled(repoId) && !m_sherpaInstaller->isInstalling(repoId);
-
-    if (on) {
+    if (!repoId.isEmpty() && SherpaInstaller::isInstalled(repoId) && !m_sherpaInstaller->isInstalling(repoId)) {
         // 主模型优先：字幕最多用一半线程，且不超过 2
-        const int threads = std::clamp(cfg.sherpa.threads / 2, 1, 2);
-        QMetaObject::invokeMethod(m_captionEngine, [engine = m_captionEngine, repoId, threads]() {
-            engine->loadModel(repoId, threads);
-        }, Qt::QueuedConnection);
+        m_liveCaption->load(repoId, std::clamp(cfg.sherpa.threads / 2, 1, 2));
     } else {
-        m_recorderService->setAudioTapEnabled(false);
-        QMetaObject::invokeMethod(m_captionEngine, &StreamingEngine::unloadModel, Qt::QueuedConnection);
-        m_captionModel->clear();
+        m_liveCaption->unload();
+        m_liveCaption->clear();
     }
 }
 
@@ -1127,12 +1101,12 @@ void MainWin::releaseRecognizersFor(const QStringList& repoIds)
     if (affects(m_sherpaManager->loadedRepoId())) {
         m_sherpaManager->unloadModel();
     }
-    if (affects(m_captionEngine->loadedRepoId())) {
+    if (affects(m_liveCaption->loadedRepoId())) {
         // 字幕引擎在自己的线程里；阻塞等它放掉文件再删，否则删除会因占用失败
-        QMetaObject::invokeMethod(m_captionEngine, &StreamingEngine::unloadModel, Qt::BlockingQueuedConnection);
-        m_recorderService->setAudioTapEnabled(false);
-        m_captionModel->clear();
+        m_liveCaption->unload(true);
+        m_liveCaption->clear();
     }
+    if (m_listen && affects(m_listen->streamingRepoId())) m_listen->releaseStreamingModel();
 }
 
 void MainWin::onModelUninstallRequested(const QString& repoId)
@@ -2263,7 +2237,7 @@ void MainWin::onStateChanged(WorkflowState state)
         // 新一轮录音：旧按钮对应的是上一句话，留着容易误点
         m_suggestBar->dismiss();
         m_handledSnippetIds.clear();
-        m_captionModel->clear();
+        m_liveCaption->clear();
         syncLiveCaption(); 
         m_liveOverlay->setLoading();
         m_liveOverlay->showOnScreen();
