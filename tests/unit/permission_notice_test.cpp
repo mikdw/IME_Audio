@@ -3,8 +3,10 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QLabel>
+#include <QLayout>
 #include <QPushButton>
 #include <QTemporaryDir>
+#include <QTranslator>
 
 #include "config/ConfigManager.h"
 #include "services/WorkflowManager.h"
@@ -210,6 +212,51 @@ TEST(PermissionNotice, SecondReportJoinsTheOpenWindow) {
     EXPECT_FALSE(n.isVisible());
     n.report(PermissionNotice::Accessibility);
     EXPECT_FALSE(shown(n, "microphone_section"));
+}
+
+// 每句前面加一个标记，看得出哪些文字跟着换了语言
+class MarkTranslator : public QTranslator {
+public:
+    bool isEmpty() const override { return false; }
+    QString translate(const char*, const char* source, const char*, int) const override {
+        return QStringLiteral("@") + QString::fromUtf8(source);
+    }
+};
+
+TEST(PermissionNotice, TextFollowsTheLanguageWhileOpenAndWhenReopened) {
+    FakeSystem sys;
+    PermissionNotice n(nullptr, sys.hooks());
+    n.report(PermissionNotice::Accessibility);
+    child<QPushButton>(n, "accessibility_settings_btn")->click();
+    ASSERT_EQ(sys.prompts, 1);
+    const QSize english = n.size();
+
+    MarkTranslator mark;
+    qApp->installTranslator(&mark);
+    QCoreApplication::sendPostedEvents();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(n.windowTitle(), "@Permission Required");
+    EXPECT_TRUE(n.isVisible());
+    EXPECT_TRUE(shown(n, "accessibility_section"));
+    EXPECT_FALSE(shown(n, "microphone_section"));   // 仍然只列缺的那一项
+    EXPECT_FALSE(shown(n, "restart_btn"));
+    for (QPushButton* b : n.findChildren<QPushButton*>()) EXPECT_TRUE(b->text().startsWith("@")) << b->text().toStdString();
+    for (QLabel* l : n.findChildren<QLabel*>()) {
+        if (l->isVisible()) EXPECT_TRUE(l->text().contains("@")) << l->text().toStdString();
+    }
+    for (const char* name : { "accessibility_hint", "view_only_btn", "close_btn" }) EXPECT_TRUE(shown(n, name)) << name;
+    EXPECT_GE(n.height(), n.layout()->totalHeightForWidth(n.width()));   // 重建后控件都算进了窗口高度
+    child<QPushButton>(n, "accessibility_settings_btn")->click();
+    EXPECT_EQ(sys.prompts, 1);                      // 系统提示框仍然每个进程只弹一次
+
+    child<QPushButton>(n, "close_btn")->click();
+    EXPECT_FALSE(n.isVisible());
+    qApp->removeTranslator(&mark);                  // 关着的时候换语言，再弹出来也要是新的
+    QCoreApplication::sendPostedEvents();
+    n.report(PermissionNotice::Accessibility);
+    EXPECT_EQ(n.windowTitle(), "Permission Required");
+    EXPECT_FALSE(allText(n).contains("@"));
+    EXPECT_EQ(n.size(), english);                   // 控件都占了位置，窗口没有缩成一条
 }
 
 TEST(PermissionNotice, NothingToShowWhenNotRequiredOrGranted) {

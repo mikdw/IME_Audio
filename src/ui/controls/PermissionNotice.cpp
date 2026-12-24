@@ -36,7 +36,6 @@ PermissionNotice::PermissionNotice(QWidget* parent, System system)
     : QDialog(parent), m_system(std::move(system))
 {
     setObjectName(QStringLiteral("permission_notice"));
-    setWindowTitle(tr("Permission Required"));
     // 弹出时用户正在别的软件里打字：置顶但不接受焦点，点按钮也不把焦点抢过来
     setWindowFlags(Qt::Tool | Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowCloseButtonHint
                    | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus);
@@ -56,6 +55,7 @@ PermissionNotice::PermissionNotice(QWidget* parent, System system)
 
 void PermissionNotice::setupUi()
 {
+    setWindowTitle(tr("Permission Required"));
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(20, 20, 20, 20);
     layout->setSpacing(14);
@@ -219,6 +219,20 @@ void PermissionNotice::centerOnCurrentScreen()
     if (!target) return;
     const QRect area = target->availableGeometry();
     move(area.center() - QPoint(width() / 2, height() / 2));
+}
+
+// 本窗口建好后一直复用，换语言时要重写文字；内容都是静态的，整个重建比逐个改写更不容易漏
+void PermissionNotice::changeEvent(QEvent* event)
+{
+    if (event->type() == QEvent::LanguageChange) {
+        qDeleteAll(findChildren<QWidget*>(Qt::FindDirectChildrenOnly));
+        delete layout();
+        setupUi();
+        // 窗口开着时新加的控件要等下一轮事件才显示，而算窗口大小时隐藏的控件不占位置
+        for (QWidget* w : findChildren<QWidget*>()) w->show();
+        refresh();
+    }
+    QDialog::changeEvent(event);
 }
 
 void PermissionNotice::hideEvent(QHideEvent* event)
