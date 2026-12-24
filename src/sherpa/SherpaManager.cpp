@@ -390,7 +390,10 @@ bool SherpaManager::transcribeLong(const std::vector<float>& samples, int sample
         if (!transcribeOffline(piece, sampleRate, hotwords, text, outError, m_decodeLimit.maxTokens)) return false;
         // 与连续听写一致：先逐段加标点再拼。反过来会在拼接补的逗号、句号旁边再加一个
         *text = m_punctuator->punctuate(*text);
-        LOG_DEBUG(QString("Long recording | %1: %2 chars").arg(seconds(range)).arg(text->size()));
+        const QString entry = QString("Long recording | %1: %2 chars").arg(seconds(range)).arg(text->size());
+        // 只空一段时整次结果照样有字，界面上看不出中间少了什么，只能靠日志查
+        if (text->isEmpty()) LOG_WARN(entry);
+        else LOG_DEBUG(entry);
         return true;
     };
     steps.hearsFaintSpeech = [&](const SampleRange& range) {

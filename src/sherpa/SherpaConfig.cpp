@@ -1739,10 +1739,11 @@ DecodeLimit ModelRegistry::DecodeLimitOf(ModelArch arch)
     case ModelArch::Qwen3Asr:
     case ModelArch::FunasrNano:
         return { kWindowSec, 15.0, 256 };
-    // SenseVoice、CTC、Transducer、Paraformer 逐帧输出，不丢内容，但内存按长度的平方涨：
-    // 实测 SenseVoice 3 分钟 1.3 GB、7.5 分钟 3.7 GB，再长会把内存吃光
+    // SenseVoice、CTC、Transducer、Paraformer 逐帧输出，不丢内容，但不能无限长：内存按长度的平方涨，
+    // 实测 SenseVoice 3 分钟 1.3 GB、7.5 分钟 3.7 GB；WeNet、NeMo 类模型的位置编码只有 5000 帧，按源码推算 200 秒就用完。
+    // 一次识别的中途不能叫停，取 2 分钟也让退出程序时不必久等
     default:
-        return { 300.0, 120.0 };
+        return { 120.0, 120.0 };
     }
 }
 

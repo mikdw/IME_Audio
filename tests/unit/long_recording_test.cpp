@@ -13,7 +13,7 @@ namespace {
 constexpr int kRate = 16000;
 constexpr DecodeLimit kWhisper{ 29.5, 29.5 };
 constexpr DecodeLimit kLlm{ 29.5, 15.0 };
-constexpr DecodeLimit kLoose{ 300.0, 120.0 };
+constexpr DecodeLimit kLoose{ 120.0, 120.0 };
 
 int64_t at(double sec) { return static_cast<int64_t>(sec * kRate); }
 SampleRange sec(double begin, double end) { return { at(begin), at(end) }; }
