@@ -30,6 +30,8 @@
         <file alias="lang_swap">../resources/icons/lang_swap.svg</file>
         <file alias="overlay_hide">../resources/icons/overlay_hide.svg</file>
         <file alias="overlay_drag">../resources/icons/overlay_drag.svg</file>
+        <file alias="overlay_pause">../resources/icons/overlay_pause.svg</file>
+        <file alias="overlay_play">../resources/icons/overlay_play.svg</file>
         <file alias="tool_compact">../resources/icons/tool_compact.svg</file>
         <file alias="tool_full">../resources/icons/tool_full.svg</file>
         <file alias="info_close">../resources/icons/info_close.svg</file>    

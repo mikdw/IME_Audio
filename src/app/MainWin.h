@@ -193,6 +193,7 @@ private:
     void rebuildTrayMenu();
 
     void syncLiveCaption();
+    void placeSuggestBar();   // 指令条摆到悬浮窗卡片旁边
     void updateSnippetSuggestions(const QString& spokenText);
 
     Ui::MainWin *ui;

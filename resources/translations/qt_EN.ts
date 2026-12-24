@@ -1911,6 +1911,17 @@
     </message>
 </context>
 <context>
+    <name>LiveOverlay</name>
+    <message>
+        <source>Pause</source>
+        <translation>Pause</translation>
+    </message>
+    <message>
+        <source>Resume</source>
+        <translation>Resume</translation>
+    </message>
+</context>
+<context>
     <name>LiveTranscriptWidget</name>
     <message>
         <source>Auto listen</source>

@@ -159,6 +159,14 @@ void saveSize(const QString& group, const QSize& size)
     s.setValue(QStringLiteral("h"), size.height());
 }
 
+void clearSize(const QString& group)
+{
+    QSettings s = openSettings();
+    s.beginGroup(group);
+    s.remove(QStringLiteral("w"));
+    s.remove(QStringLiteral("h"));
+}
+
 void restore(QWidget* window, const QString& group)
 {
     window->move(place(loadPosition(group), window->size(), availableScreens(), primaryScreenArea()));

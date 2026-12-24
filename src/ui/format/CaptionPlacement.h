@@ -76,6 +76,15 @@ inline QPointF fromCardCenter(const QRect& geo, const QSize& card, const QPointF
     return clamped(QPointF(x, y));
 }
 
+// 指令条放在卡片上方还是下方：优先 preferBelow 那一侧，那一侧放不下而另一侧放得下才换边，免得夹回屏幕内时盖住卡片
+inline bool anchorBelow(const QRect& geo, const QRect& anchor, int height, int gap, bool preferBelow)
+{
+    const bool fitsBelow = anchor.bottom() + gap + height <= geo.bottom();
+    const bool fitsAbove = anchor.top() - gap - height >= geo.top();
+    if (preferBelow) return fitsBelow || !fitsAbove;
+    return !fitsAbove && fitsBelow;
+}
+
 // 老版本拖动记下的绝对锚点（卡片中线 × 贴边那条线）换成比例坐标；用一个常见大小的卡片估算中心
 inline QPointF fromLegacyAnchor(const QRect& geo, bool wasAtTop, const QPoint& anchor)
 {

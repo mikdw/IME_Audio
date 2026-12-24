@@ -3,6 +3,7 @@
 #include <QEasingCurve>
 #include <QFontMetrics>
 #include "UiFont.h"
+#include "ui/format/CaptionPlacement.h"
 #include <QGuiApplication>
 #include <QHelpEvent>
 #include <QMouseEvent>
@@ -125,13 +126,19 @@ void SnippetSuggestBar::placeNear(const QRect& anchor, bool below) {
 // 窗口固定为展开尺寸，动画只在 paintEvent 里画：逐帧改原生窗口几何会与内容刷新不同步而抖；只在收起且静止时调用，同时设回遮罩。
 void SnippetSuggestBar::applyPlacement() {
     if (m_full.isEmpty()) return;
-    const bool flipped = m_below != m_anchorBelow;
-    m_below = m_anchorBelow;
-    QRect target(pos(), m_full);
+    bool below = m_anchorBelow;
+    QRect area;
     if (!m_anchor.isNull()) {
         QScreen* screen = QGuiApplication::screenAt(m_anchor.center());
         if (!screen) screen = QGuiApplication::primaryScreen();
-        const QRect area = screen->availableGeometry();
+        area = screen->availableGeometry();
+        // 放大后的悬浮窗可能在首选那一侧没有空位了
+        below = CaptionPlacement::anchorBelow(area, m_anchor, m_full.height(), kGapToAnchor, m_anchorBelow);
+    }
+    const bool flipped = m_below != below;
+    m_below = below;
+    QRect target(pos(), m_full);
+    if (!m_anchor.isNull()) {
         const int w = m_full.width();
         const int h = m_full.height();
         const int x = m_anchor.center().x() - w / 2;

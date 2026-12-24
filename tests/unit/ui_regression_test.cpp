@@ -13,7 +13,9 @@
 #include <QListView>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
+#include <QPainter>
 #include <QPushButton>
+#include <QWheelEvent>
 #include <QRegion>
 #include <QThread>
 #include <QSettings>
@@ -32,6 +34,7 @@
 #include "ui/models/TranscriptLineModel.h"
 #include "ui/controls/ExpandPanel.h"
 #include "ui/controls/LiveOverlay.h"
+#include "ui/controls/UiFont.h"
 #include "ui/format/CaptionPlacement.h"
 #include "ui/delegates/TranscriptLineDelegate.h"
 #include "ui/models/LiveCaptionModel.h"
@@ -671,15 +674,15 @@ struct OverlayFixture {
 };
 } // namespace
 
-TEST(OverlayButtons, CardStaysCenteredAndClickingItTogglesPause) {
+TEST(OverlayButtons, CardStaysCenteredAndClickingItDoesNotPause) {
     OverlayFixture f;
     // 窗口左右边对齐到 8 的倍数，窗口本身不一定居中；卡片要居中的是屏幕
     const QScreen* screen = f.ov.screen();
     ASSERT_NE(screen, nullptr);
     EXPECT_NEAR(f.ov.mapToGlobal(f.ov.cardRect().center().toPoint()).x(), screen->availableGeometry().center().x() + 0.5, 1.5);
-    SignalCount spy(&f.ov, &LiveOverlay::sphereClicked);
+    SignalCount spy(&f.ov, &LiveOverlay::pauseClicked);
     click(&f.ov, f.ov.cardRect().center());
-    EXPECT_EQ(spy.count(), 1);
+    EXPECT_EQ(spy.count(), 0);
 }
 
 TEST(OverlayButtons, ButtonsAreInertUntilHovered) {
@@ -886,6 +889,418 @@ TEST(OverlayButtons, DraggingAcrossTheMidlineFlipsWhichEdgeIsPinned) {
     mouse(&f.ov, QEvent::MouseButtonRelease, grab, Qt::LeftButton, {}, QPointF(g0.x(), geo.top() + 100));
     EXPECT_TRUE(f.ov.atTop());
     EXPECT_LT(f.ov.placement().y(), 0.5);
+}
+
+// ---------- 悬浮窗：拖边角放大、完整历史 ----------
+namespace {
+// 从卡片内侧的一点按下、拖出 delta 再松手
+void dragCard(LiveOverlay& ov, const QPointF& from, const QPointF& delta, bool release = true) {
+    const QPointF g0 = ov.mapToGlobal(from);
+    mouse(&ov, QEvent::MouseButtonPress, from, Qt::LeftButton, {}, g0);
+    mouse(&ov, QEvent::MouseMove, ov.mapFromGlobal(g0 + delta), Qt::LeftButton, {}, g0 + delta);
+    if (release) mouse(&ov, QEvent::MouseButtonRelease, ov.mapFromGlobal(g0 + delta), Qt::LeftButton, {}, g0 + delta);
+}
+QRectF globalCard(const LiveOverlay& ov) { return ov.cardRect().translated(ov.pos()); }
+
+struct HistoryFixture : OverlayFixture {
+    TranscriptLineModel model;
+    explicit HistoryFixture(int rows = 40, const QSize& size = QSize(420, 320)) {
+        for (int i = 0; i < rows; ++i) model.add(QStringLiteral("sentence number %1 said by somebody").arg(i), QTime(10, 0), QStringLiteral("译文 %1").arg(i));
+        ov.setHistoryModel(&model);
+        ov.setUserSize(size);
+        pump(60);
+    }
+    QListView* list() { return ov.findChild<QListView*>(QStringLiteral("overlay_history_list")); }
+    QScrollBar* bar() { return list()->verticalScrollBar(); }
+    // 视口顶上那一行和它顶边的位置
+    QPair<QString, int> top() {
+        const QModelIndex i = list()->indexAt(QPoint(list()->viewport()->width() / 2, 0));
+        return { i.data().toString(), list()->visualRect(i).top() };
+    }
+    bool atBottom() { return bar()->value() >= bar()->maximum(); }
+};
+} // namespace
+
+TEST(OverlayResize, DraggingAnEdgeKeepsTheOppositeEdgeAndReportsSizeAndPlacement) {
+    struct Case { const char* name; double fx, fy; QPointF delta; };
+    // 依次拖左、右、上、下边（卡片摆在屏幕正中，四个方向都有余量）
+    for (const Case& c : { Case{ "left", 0.0, 0.5, { -60, 0 } }, Case{ "right", 1.0, 0.5, { 60, 0 } },
+                           Case{ "top", 0.5, 0.0, { 0, -50 } }, Case{ "bottom", 0.5, 1.0, { 0, 50 } },
+                           Case{ "top-left", 0.0, 0.0, { -60, -50 } }, Case{ "bottom-right", 1.0, 1.0, { 60, 50 } } }) {
+        SCOPED_TRACE(c.name);
+        OverlayFixture f;
+        f.ov.setPlacement(QPointF(0.5, 0.5));
+        f.ov.setUserSize(QSize(400, 300));
+        pump(60);
+        f.hover();
+        SignalCount sized(&f.ov, &LiveOverlay::userSizeChanged);
+        SignalCount placed(&f.ov, &LiveOverlay::placementChanged);
+        const QRectF before = globalCard(f.ov);
+        const QRectF card = f.ov.cardRect();
+        const QPointF grab(card.left() + 2 + c.fx * (card.width() - 4), card.top() + 2 + c.fy * (card.height() - 4));
+        dragCard(f.ov, grab, c.delta, false);
+        const QRectF mid = globalCard(f.ov);
+        EXPECT_NEAR(mid.width(), 400 + std::abs(c.delta.x()), 1) << "拖的过程中不做动画，直接跟手";
+        EXPECT_NEAR(mid.height(), 300 + std::abs(c.delta.y()), 1);
+        if (c.delta.x() < 0) EXPECT_NEAR(mid.right(), before.right(), 1.0);
+        else EXPECT_NEAR(mid.left(), before.left(), 1.0);
+        if (c.delta.y() < 0) EXPECT_NEAR(mid.bottom(), before.bottom(), 1.0);
+        else if (c.delta.y() > 0) EXPECT_NEAR(mid.top(), before.top(), 1.0);
+        EXPECT_EQ(sized.count(), 0) << "松手才存";
+        const QPointF g = f.ov.mapToGlobal(grab) ;
+        mouse(&f.ov, QEvent::MouseButtonRelease, grab, Qt::LeftButton, {}, g);
+        ASSERT_EQ(sized.count(), 1);
+        ASSERT_EQ(placed.count(), 1);
+        EXPECT_EQ(f.ov.userSize(), mid.size().toSize());
+        pump(80);   // 松手后窗口收紧、按位置比例重新落位，卡片不能挪
+        const QRectF after = globalCard(f.ov);
+        EXPECT_NEAR(after.left(), mid.left(), 1.0);
+        EXPECT_NEAR(after.top(), mid.top(), 1.0);
+        EXPECT_NEAR(after.width(), mid.width(), 0.5);
+        const QRect geo = f.ov.screen()->availableGeometry();
+        const QPointF expected = CaptionPlacement::fromCardCenter(geo, f.ov.userSize(), mid.center());
+        EXPECT_NEAR(f.ov.placement().x(), expected.x(), 0.01);
+        EXPECT_NEAR(f.ov.placement().y(), expected.y(), 0.01);
+    }
+}
+
+TEST(OverlayResize, TheSmallCardCanBeEnlargedByDraggingASingleEdge) {
+    OverlayFixture f;
+    f.hover();
+    const QRectF pill = globalCard(f.ov);
+    dragCard(f.ov, QPointF(f.ov.cardRect().center().x(), f.ov.cardRect().bottom() - 30 * 0.7 - 15), QPointF(0, -200));   // 胶囊缩小画着时内侧的上边
+    ASSERT_FALSE(f.ov.isEnlarged()) << "按在胶囊中间不是拖边";
+    const double s = 0.7;
+    const QPointF topEdge(f.ov.cardRect().center().x(), f.ov.cardRect().center().y() - f.ov.cardRect().height() * s / 2 + 2);
+    dragCard(f.ov, topEdge, QPointF(0, -220));
+    ASSERT_TRUE(f.ov.isEnlarged());
+    EXPECT_EQ(f.ov.userSize().height(), 280);
+    EXPECT_GE(f.ov.userSize().width(), LiveOverlay::kMinEnlargedW);
+    EXPECT_NEAR(globalCard(f.ov).bottom(), pill.bottom(), 1.0);
+}
+
+TEST(OverlayResize, ShrinkingBelowTheMinimumSnapsBackToTheAutomaticCard) {
+    OverlayFixture f;
+    f.ov.setUserSize(QSize(420, 320));
+    pump(60);
+    f.hover();
+    SignalCount sized(&f.ov, &LiveOverlay::userSizeChanged);
+    SignalCount placed(&f.ov, &LiveOverlay::placementChanged);
+    const QRectF c = f.ov.cardRect();
+    dragCard(f.ov, QPointF(c.left() + 2, c.center().y()), QPointF(150, 0));   // 270 < 320
+    EXPECT_FALSE(f.ov.isEnlarged());
+    EXPECT_EQ(f.ov.userSize(), QSize());
+    EXPECT_EQ(sized.count(), 1);
+    EXPECT_EQ(placed.count(), 0) << "弹回时位置不改";
+    EXPECT_NEAR(f.ov.cardRect().width(), 120, 0.5);
+    EXPECT_NEAR(f.ov.cardRect().height(), 60, 0.5);
+}
+
+TEST(OverlayResize, ClickingAnEdgeWithoutDraggingChangesNothing) {
+    OverlayFixture f;
+    f.ov.setUserSize(QSize(420, 320));
+    pump(60);
+    f.hover();
+    SignalCount sized(&f.ov, &LiveOverlay::userSizeChanged);
+    const QRectF before = globalCard(f.ov);
+    click(&f.ov, QPointF(f.ov.cardRect().left() + 2, f.ov.cardRect().center().y()));
+    EXPECT_EQ(sized.count(), 0);
+    EXPECT_EQ(globalCard(f.ov), before);
+}
+
+TEST(OverlayResize, DoubleClickOnTheGripOrAnEdgeReturnsToTheAutomaticSize) {
+    for (const bool onGrip : { true, false }) {
+        OverlayFixture f;
+        f.ov.setUserSize(QSize(420, 320));
+        pump(60);
+        f.hover();
+        SignalCount sized(&f.ov, &LiveOverlay::userSizeChanged);
+        const QPointF at = onGrip ? f.ov.dragButtonRect().center()
+                                  : QPointF(f.ov.cardRect().left() + 2, f.ov.cardRect().center().y());
+        mouse(&f.ov, QEvent::MouseButtonDblClick, at, Qt::LeftButton, {}, f.ov.mapToGlobal(at));
+        EXPECT_FALSE(f.ov.isEnlarged()) << onGrip;
+        EXPECT_EQ(sized.count(), 1) << onGrip;
+    }
+}
+
+TEST(OverlayResize, SavedSizeIsRestoredAndClampedToTheScreen) {
+    TempConfig cfg;
+    FloatingWindow::saveSize(QStringLiteral("LiveOverlay"), QSize(5000, 5000));
+    ASSERT_EQ(FloatingWindow::loadSize(QStringLiteral("LiveOverlay")), QSize(5000, 5000));
+    LiveOverlay ov;
+    ov.setUserSize(*FloatingWindow::loadSize(QStringLiteral("LiveOverlay")));
+    ov.setListening();
+    ov.showOnScreen();
+    pump(80);
+    const QRect geo = ov.screen()->availableGeometry();
+    const QRectF card = globalCard(ov);
+    EXPECT_TRUE(QRectF(geo).contains(card));
+    EXPECT_GT(card.width(), geo.width() * 0.8);
+    EXPECT_EQ(ov.userSize(), QSize(5000, 5000)) << "换回大屏幕时还是原来想要的大小";
+    FloatingWindow::clearSize(QStringLiteral("LiveOverlay"));
+    EXPECT_FALSE(FloatingWindow::loadSize(QStringLiteral("LiveOverlay")));
+    ov.setUserSize(QSize(100, 100));
+    EXPECT_FALSE(ov.isEnlarged());
+}
+
+TEST(OverlayResize, TheResizeZoneIsInsideTheInputMask) {
+    OverlayFixture f;
+    f.ov.setUserSize(QSize(420, 320));
+    pump(80);
+    f.hover();
+    const QRect c = f.ov.cardRect().toRect();
+    for (const QPoint& p : { c.topLeft() + QPoint(2, 2), c.bottomRight() - QPoint(2, 2), QPoint(c.left() + 2, c.center().y()) })
+        EXPECT_TRUE(f.ov.mask().contains(p)) << p.x() << "," << p.y();
+}
+
+TEST(OverlayResize, DraggingTheEnlargedCardByItsGripMovesItAndKeepsTheSize) {
+    OverlayFixture f;
+    f.ov.setPlacement(QPointF(0.5, 0.5));
+    f.ov.setUserSize(QSize(420, 320));
+    pump(80);
+    f.hover();
+    SignalCount placed(&f.ov, &LiveOverlay::placementChanged);
+    const QRectF before = globalCard(f.ov);
+    dragCard(f.ov, f.ov.dragButtonRect().center(), QPointF(-40, -30));
+    pump(60);
+    EXPECT_EQ(placed.count(), 1);
+    EXPECT_NEAR(globalCard(f.ov).left(), before.left() - 40, 2);
+    EXPECT_NEAR(globalCard(f.ov).top(), before.top() - 30, 2);
+    EXPECT_EQ(globalCard(f.ov).size(), before.size());
+}
+
+TEST(OverlayHistory, ListsTheSameRowsAsThePageModelAndFollowsAtTheBottom) {
+    HistoryFixture f;
+    ASSERT_NE(f.list(), nullptr);
+    EXPECT_TRUE(f.list()->isVisible());
+    EXPECT_EQ(f.list()->model(), &f.model);
+    EXPECT_TRUE(f.ov.cardRect().toAlignedRect().contains(f.list()->geometry()));
+    ASSERT_GT(f.bar()->maximum(), 0);
+    EXPECT_TRUE(f.atBottom());
+    f.model.addPending(1000, QStringLiteral("a new sentence that is still waiting"));
+    pump(30);
+    EXPECT_TRUE(f.atBottom());
+    f.model.completePending(1000, QStringLiteral("a new sentence that is still waiting"),
+                            QStringLiteral("很长的译文很长的译文很长的译文很长的译文很长的译文很长的译文很长的译文很长的译文很长的译文很长的译文很长的译文很长的译文"));
+    pump(30);
+    EXPECT_TRUE(f.atBottom()) << "译文让行变高后仍贴底";
+    EXPECT_EQ(f.list()->model()->rowCount(), 41);
+    const QModelIndex last = f.model.index(40);
+    EXPECT_LE(f.list()->visualRect(last).bottom(), f.list()->viewport()->height());
+}
+
+TEST(OverlayHistory, ScrolledUpItStaysExactlyThere) {
+    HistoryFixture f(0);
+    for (int i = 0; i < 40; ++i) f.model.addPending(quint64(i), QStringLiteral("sentence %1 waiting for its translation").arg(i));
+    pump(30);
+    f.bar()->setValue(f.bar()->maximum() / 2);
+    pump(30);
+    const auto before = f.top();
+    const QString longText(120, QChar(0x8bd1));
+    // 眼前这一行上面的句子补上了长译文：滚动值得跟着变，看到的内容不动
+    for (int i = 0; i < 8; ++i) f.model.completePending(quint64(i), {}, longText);
+    pump(30);
+    EXPECT_EQ(f.top(), before) << "上面的行变高";
+    for (int i = 30; i < 40; ++i) f.model.completePending(quint64(i), {}, longText);
+    f.model.add(QStringLiteral("another one"));
+    pump(30);
+    EXPECT_EQ(f.top(), before) << "下面来新句子";
+    // 改宽度：顶上还是那一行
+    f.ov.setUserSize(QSize(560, 320));
+    pump(60);
+    EXPECT_EQ(f.top().first, before.first);
+    EXPECT_EQ(f.top().second, before.second);
+    f.ov.setUserSize(QSize(420, 420));
+    pump(60);
+    EXPECT_EQ(f.top().first, before.first);
+}
+
+TEST(OverlayHistory, RowsArrivingWhileHiddenDoNotMoveTheReadingPosition) {
+    HistoryFixture f;
+    f.bar()->setValue(f.bar()->maximum() / 2);
+    pump(30);
+    const auto before = f.top();
+    f.ov.hide();
+    for (int i = 0; i < 5; ++i) f.model.add(QStringLiteral("while hidden %1").arg(i));
+    f.ov.showOnScreen();
+    pump(60);
+    EXPECT_EQ(f.top(), before);
+    f.bar()->setValue(f.bar()->maximum());
+    f.ov.hide();
+    for (int i = 0; i < 5; ++i) f.model.add(QStringLiteral("hidden again %1").arg(i));
+    f.ov.showOnScreen();
+    pump(60);
+    EXPECT_TRUE(f.atBottom());
+}
+
+TEST(OverlayHistory, WheelScrollsAndClickingARowDoesNotJump) {
+    HistoryFixture f;
+    const int bottom = f.bar()->value();
+    QWheelEvent wheel(QPointF(50, 50), f.list()->viewport()->mapToGlobal(QPointF(50, 50)), QPoint(), QPoint(0, 240),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(f.list()->viewport(), &wheel);
+    pump(30);
+    EXPECT_LT(f.bar()->value(), bottom);
+    const int here = f.bar()->value();
+    click(f.list()->viewport(), QPointF(40, 1));   // 半露出来的那一行
+    pump(30);
+    EXPECT_EQ(f.bar()->value(), here);
+    f.model.add(QStringLiteral("new"));
+    pump(30);
+    EXPECT_EQ(f.bar()->value(), here);
+}
+
+TEST(OverlayHistory, ShrinkingBackDetachesTheListAndAModelSwapFollowsTheBottom) {
+    HistoryFixture f;
+    f.ov.setUserSize(QSize());
+    EXPECT_FALSE(f.list()->isVisible());
+    EXPECT_EQ(f.list()->model(), nullptr);
+    f.ov.setUserSize(QSize(420, 320));
+    pump(60);
+    f.bar()->setValue(0);
+    TranscriptLineModel other;
+    for (int i = 0; i < 30; ++i) other.add(QStringLiteral("other %1").arg(i));
+    f.ov.setHistoryModel(&other);
+    pump(30);
+    EXPECT_EQ(f.list()->model(), &other);
+    EXPECT_TRUE(f.atBottom());
+    other.clear();
+    other.add(QStringLiteral("after clear"));
+    pump(30);
+    EXPECT_EQ(f.list()->model()->rowCount(), 1);
+}
+
+TEST(OverlayHistory, ListRowsAreAsTallAsTheirCaptionSizedText) {
+    HistoryFixture f(3);
+    const int small = f.list()->visualRect(f.model.index(0)).height();
+    f.ov.setCaptionFontSize(24);
+    pump(60);
+    EXPECT_GT(f.list()->visualRect(f.model.index(0)).height(), small * 3 / 2);
+    EXPECT_NEAR(f.list()->font().pointSizeF(), 24, 0.1);
+}
+
+// 紧凑样式自己断行：量出的高度要和 Qt 的自动换行对得上，画出来的字不能出行
+TEST(OverlayHistory, CompactRowsMatchQtWrappingAndStayInsideTheirRect) {
+    QListView view;
+    TranscriptLineModel model;
+    const QStringList samples = {
+        "short", "We found that the overlay could not be resized, so long conversations were lost as soon as the next sentence arrived.",
+        QString::fromUtf8("我们发现悬浮窗不能调整大小，所以下一句一到，前面很长的对话就看不到了。"),
+        "https://example.com/a/very/long/address/without/any/space/in/it/that/must/be/cut/somewhere/because/it/never/fits",
+        QString::fromUtf8("mixed 中英混排 text with CJK 字符 and English words together, twice over 中英混排") };
+    for (const QString& s : samples) model.add(s);
+    auto* delegate = new TranscriptLineDelegate(&view);
+    delegate->setStacked(true);
+    QPalette palette;
+    palette.setColor(QPalette::Text, Qt::black);
+    palette.setColor(QPalette::PlaceholderText, Qt::transparent);   // 分隔线不画，只看字
+    delegate->setCompact(palette);
+    view.setModel(&model);
+    const QFontMetrics fm = view.fontMetrics();
+    for (const int width : { 180, 320, 517, 900 }) {
+        view.setFixedSize(width + view.frameWidth() * 2, 400);
+        view.viewport()->resize(width, 400);
+        for (int row = 0; row < samples.size(); ++row) {
+            SCOPED_TRACE(QString("width %1 row %2").arg(width).arg(row).toStdString());
+            QStyleOptionViewItem opt;
+            opt.rect = QRect(QPoint(0, 0), delegate->sizeHint(opt, model.index(row)));
+            const QRect text = delegate->sideRect(opt.rect, false, model.index(row));
+            const int flags = Qt::TextWordWrap | (samples[row].startsWith("http") ? int(Qt::TextWrapAnywhere) : 0);
+            const int qt = fm.boundingRect(QRect(0, 0, text.width(), INT_MAX), flags, samples[row]).height();
+            EXPECT_GE(text.height(), qt - 2) << "行太矮会盖到下一句";
+            EXPECT_LE(text.height(), qt + fm.height() + 6);
+            QImage image(opt.rect.width() + 60, opt.rect.height() + 60, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::white);
+            QPainter painter(&image);
+            delegate->paint(&painter, opt, model.index(row));
+            painter.end();
+            int outside = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    if (!opt.rect.contains(x, y) && image.pixelColor(x, y).lightness() < 200) ++outside;
+            EXPECT_EQ(outside, 0);
+        }
+    }
+}
+
+TEST(OverlayHistory, EnlargedOverlayIgnoresEveryHideRequestExceptTheHideButton) {
+    OverlayFixture f;
+    f.ov.setUserSize(QSize(420, 320));
+    pump(60);
+    f.ov.hideOverlay();                 // Idle / Error 走的都是这里
+    EXPECT_TRUE(f.ov.isVisible());
+    f.ov.setHideHeld(true);
+    f.ov.hideOverlay();
+    f.ov.setHideHeld(false);
+    pump(50);
+    EXPECT_TRUE(f.ov.isVisible());
+    f.ov.hideTimerStart();
+    pump(4300);                         // 闲置倒计时 4 秒
+    EXPECT_TRUE(f.ov.isVisible());
+    // 回到小卡片后按平常的倒计时收起
+    f.ov.setUserSize(QSize());
+    EXPECT_TRUE(f.ov.isVisible());
+    pumpUntil([&] { return !f.ov.isVisible(); }, 5000);
+    EXPECT_FALSE(f.ov.isVisible());
+    f.ov.setUserSize(QSize(420, 320));
+    f.ov.showOnScreen();
+    pump(60);
+    f.hover();
+    click(&f.ov, f.ov.hideButtonRect().center());
+    EXPECT_FALSE(f.ov.isVisible());
+}
+
+TEST(OverlayButtons, PauseButtonPausesAndSitsAfterHideAndGrip) {
+    for (const bool enlarged : { false, true }) {
+        OverlayFixture f;
+        if (enlarged) f.ov.setUserSize(QSize(420, 320));
+        pump(60);
+        f.hover();
+        SignalCount spy(&f.ov, &LiveOverlay::pauseClicked);
+        const QRectF hide = f.ov.hideButtonRect(), drag = f.ov.dragButtonRect(), pause = f.ov.pauseButtonRect();
+        EXPECT_GE(pause.top(), hide.bottom()) << enlarged;
+        if (enlarged) EXPECT_GE(pause.top(), drag.bottom());
+        EXPECT_TRUE(f.ov.mask().contains(pause.toAlignedRect()));
+        click(&f.ov, pause.center());
+        EXPECT_EQ(spy.count(), 1) << enlarged;
+        click(&f.ov, f.ov.cardRect().center());
+        EXPECT_EQ(spy.count(), 1) << "点卡片不再暂停";
+        f.ov.setPauseEnabled(false);
+        click(&f.ov, f.ov.pauseButtonRect().center());
+        EXPECT_EQ(spy.count(), 1) << "没在录音时点了没反应";
+    }
+}
+
+TEST(OverlayButtons, NothingInTheOverlayCanTakeFocus) {
+    HistoryFixture f;
+    EXPECT_TRUE(f.ov.windowFlags() & Qt::WindowDoesNotAcceptFocus);
+    EXPECT_TRUE(f.ov.testAttribute(Qt::WA_ShowWithoutActivating));
+    EXPECT_EQ(f.ov.focusPolicy(), Qt::NoFocus);
+    for (QWidget* w : f.ov.findChildren<QWidget*>()) EXPECT_EQ(w->focusPolicy(), Qt::NoFocus) << w->metaObject()->className() << " " << w->objectName().toStdString();
+}
+
+TEST(OverlayResize, SnippetBarTakesTheOtherSideWhenThePreferredOneHasNoRoom) {
+    const QRect screen(0, 0, 1000, 800);
+    const QRect tallAtBottom(100, 100, 400, 675);   // 下面只剩 25
+    EXPECT_FALSE(CaptionPlacement::anchorBelow(screen, tallAtBottom, 44, 8, true));
+    const QRect tallAtTop(100, 25, 400, 675);
+    EXPECT_TRUE(CaptionPlacement::anchorBelow(screen, tallAtTop, 44, 8, false));
+    const QRect pill(400, 700, 120, 60);
+    EXPECT_FALSE(CaptionPlacement::anchorBelow(screen, pill, 44, 8, false));
+    EXPECT_TRUE(CaptionPlacement::anchorBelow(screen, QRect(400, 300, 120, 60), 44, 8, true));
+}
+
+TEST(OverlayResize, TallestCardAlwaysLeavesRoomForTheSnippetBarOnOneSide) {
+    for (const double y : { 0.0, 0.25, 0.5, 0.75, 1.0 }) {
+        OverlayFixture f;
+        f.ov.setPlacement(QPointF(0.5, y));
+        f.ov.setUserSize(QSize(600, 5000));
+        pump(60);
+        const QRect geo = f.ov.screen()->availableGeometry();
+        const QRect card = globalCard(f.ov).toAlignedRect();
+        const int need = UiFont::px(28) + 16 + 8;
+        EXPECT_TRUE(card.top() - geo.top() >= need || geo.bottom() - card.bottom() >= need) << y;
+    }
 }
 
 // ---------- 三个页面在横条面板与设置窗口之间来回借用 ----------

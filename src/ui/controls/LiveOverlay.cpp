@@ -1,9 +1,14 @@
 #include "LiveOverlay.h"
 #include "FloatingWindow.h"
+#include "OverlayHistoryView.h"
+#include "UiFont.h"
+#include "ui/models/TranscriptLineModel.h"
 #include "ui/format/CaptionPlacement.h"
 #include "ui/models/LiveCaptionModel.h"
 #include "ToolIcon.h"
 #include <QEnterEvent>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QRegion>
 #include <QFontMetricsF>
 #include <QCursor>
@@ -34,6 +39,10 @@ constexpr qreal kIconHoldSec = 1.5;
 constexpr int kSideGutter = 64;           // 卡片左右各留的空白，悬停按钮画在右侧；左右对称，卡片才保持居中
 constexpr qreal kBtnSize = 24.0, kBtnGap = 4.0, kBtnOffset = 8.0;
 constexpr qreal kBtnVerticalNeed = 2 * kBtnSize + kBtnGap + 16.0;
+constexpr qreal kEdgeHit = 6.0, kCornerHit = 14.0;   // 卡片内侧多宽算拖边、拖角
+constexpr qreal kResizeFloorW = 120.0, kResizeFloorH = 60.0;   // 拖动过程中最小画到胶囊大小
+constexpr int kDefaultEnlargedW = 440, kDefaultEnlargedH = 300;  // 从小卡片只拖一个方向时，另一个方向取这个
+constexpr qreal kHistoryLeft = 10.0, kHistoryRight = 8.0;    // 列表内缩：左边让文字和下面的字幕对齐，右边让开拖边区
 // 悬浮窗的 kEdgeInset 比卡片离屏幕边的距离多 5：窗口自己上下各探出屏幕边 5px
 static_assert(int(kEdgeInset) - 5 == CaptionPlacement::kEdgeMargin, "overlay inset must match CaptionPlacement::kEdgeMargin");
 
@@ -102,6 +111,16 @@ const OverlayStyle &styleFor(LiveOverlay::Theme theme)
     default: return dark;
     }
 }
+
+QString captionHtml(const LiveCaptionModel &caption, const OverlayStyle &st)
+{
+    QString html;
+    for (const auto &seg : caption.segments()) {
+        html += QStringLiteral("<span style=\"color:%1\">%2</span>")
+                    .arg((seg.isFinal ? st.finalText : st.pendingText).name(), seg.text.toHtmlEscaped());
+    }
+    return html;
+}
 }
 
 LiveOverlay::LiveOverlay(QWidget *parent)
@@ -109,11 +128,22 @@ LiveOverlay::LiveOverlay(QWidget *parent)
 {
     // 只做状态显示，不能成为焦点窗口，否则听写结果会注入到它自己身上
     FloatingWindow::applyToolWindowFlags(this);
-    setCursor(Qt::PointingHandCursor);
+    setCursor(Qt::ArrowCursor);
     setMouseTracking(true);
+    setFocusPolicy(Qt::NoFocus);
+    setAttribute(Qt::WA_AlwaysShowToolTips);   // 本程序永远不是前台应用
     resize(kBallSize + 2 * kSideGutter, kBallSize);
 
     m_barEnergy.fill(0.0, kBarCount);
+
+    m_history = new OverlayHistoryView(this);
+    m_history->hide();
+    applyStyle();
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, [this]() {
+        applyStyle();
+        relayoutCaption();
+        update();
+    });
 
     m_animTimer = new QTimer(this);
     m_animTimer->setInterval(16);
@@ -123,7 +153,7 @@ LiveOverlay::LiveOverlay(QWidget *parent)
     m_idleFadeTimer->setSingleShot(true);
     m_idleFadeTimer->setInterval(4000);
     connect(m_idleFadeTimer, &QTimer::timeout, this, [this]() {
-        if (m_hover || m_dragging) {
+        if (m_hover || m_dragging || m_resizing) {
             m_idleFadeTimer->start();
             return;
         }
@@ -145,6 +175,9 @@ void LiveOverlay::setSpectrumLevels(const QVector<float>& bands)
 
 void LiveOverlay::setState(State s)
 {
+    // 转录中不改暂停与否：暂停时排队的句子出结果，麦克风仍然是停着的
+    if (s == Paused) m_paused = true;
+    else if (s != Transcribe) m_paused = false;
     if (m_state == s) return;
     m_state = s;
     update();   // 暂停 / 转录中的圆点颜色是瞬时切换，不会触发动画量变化
@@ -157,6 +190,7 @@ void LiveOverlay::setPaused()    { setState(Paused); }
 void LiveOverlay::setTheme(Theme theme)
 {
     m_theme = theme;
+    applyStyle();
     relayoutCaption();
     update();
 }
@@ -175,14 +209,16 @@ void LiveOverlay::positionOnScreen()
     QScreen *screen = targetScreen();
     if (!screen) return;
     const QRect avail = screen->availableGeometry();
-    const QRectF cur = CaptionPlacement::cardRectF(avail, QSizeF(m_cardW, m_cardH), m_placement);
+    // 拖边角时卡片矩形由鼠标决定（对边不动），松手后才换算回位置比例
+    const QRectF cur = m_resizing ? m_resizeRect
+                                  : CaptionPlacement::cardRectF(avail, QSizeF(m_cardW, m_cardH), m_placement);
     m_cardAbs = cur;
 
     // 窗口只扩不缩，装得下「当前」「目标」和显示期间出现过的最大卡片。
     // 以前落定时一次性收回到目标大小：缩回胶囊的最后一刻整扇窗口突然变小，原生窗口改尺寸和重绘不同步，
     // 会有一帧错位，看上去就是缩小时抖一下。窗口外的区域本来就是透明的，输入又由 setMask 限制在卡片上，
     // 留着大窗口没有副作用；隐藏时再清空，下次显示按实际大小重算
-    QRectF need = CaptionPlacement::cardRectF(avail, QSizeF(m_targetW, m_targetH), m_placement);
+    QRectF need = m_resizing ? cur : CaptionPlacement::cardRectF(avail, QSizeF(m_targetW, m_targetH), m_placement);
     need = need.united(cur);
     if (!m_winCard.isNull()) need = need.united(m_winCard);
     m_winCard = need;
@@ -202,11 +238,15 @@ void LiveOverlay::positionOnScreen()
     const int h = std::max(int(kBallSize), int(std::ceil((need.height() + kEdgeInset + 4 + 4) / 8.0) * 8));
     const int y = m_atTop ? int(std::lround(need.top() - m_topInset)) : int(std::lround(need.bottom() - h + kEdgeInset));
     if (QRect(left, y, w, h) != geometry()) setGeometry(left, y, w, h);
+    syncHistoryView();
 }
 
 void LiveOverlay::setCaptionFontSize(int pt)
 {
-    m_fontPt = pt;
+    if (m_fontPt != pt) {
+        m_fontPt = pt;
+        applyStyle();
+    }
     relayoutCaption();
     update();
 }
@@ -240,7 +280,8 @@ void LiveOverlay::showOnScreen()
 
 void LiveOverlay::hideOverlay()
 {
-    if (m_hideHeld) {
+    // 放大后是拿来翻历史的，只有隐藏按钮能收起它；先记下，回到小卡片时再按平常的规矩收
+    if (m_hideHeld || enlargedLayout()) {
         m_hideDeferred = true;
         return;
     }
@@ -287,6 +328,8 @@ void LiveOverlay::hideEvent(QHideEvent *event)
     m_winCard = QRectF();
     m_hover = false;
     m_dragging = false;
+    m_resizing = false;
+    m_edges = {};
     m_hoverBtn = Btn::None;
     m_btnOpacity = 0.0;
 }
@@ -300,7 +343,7 @@ bool LiveOverlay::isSettled() const
 {
     return std::abs(m_cardW - m_targetW) < 1.0 && std::abs(m_cardH - m_targetH) < 1.0
         && std::abs(m_scroll - m_targetScroll) < 1.0
-        && std::abs(m_capT - (hasCaption() ? 1.0 : 0.0)) < 0.01;
+        && std::abs(m_capT - (hasCaption() || enlargedLayout() ? 1.0 : 0.0)) < 0.01;
 }
 
 void LiveOverlay::setCaptionModel(LiveCaptionModel *model)
@@ -320,6 +363,10 @@ bool LiveOverlay::hasCaption() const
 
 void LiveOverlay::relayoutCaption()
 {
+    if (enlargedLayout()) {
+        relayoutEnlarged();
+        return;
+    }
     // 尺寸没变时动画量不动、tick 不重绘，旧字幕会残留，所以内容一变就主动重绘
     update();
     if (!hasCaption()) {
@@ -335,15 +382,8 @@ void LiveOverlay::relayoutCaption()
     const qreal maxCardW = std::clamp(screenW * 0.26, 300.0, 440.0);
     const qreal maxInner = maxCardW - 2 * kPadH;
 
-    QFont font = QGuiApplication::font();
-    font.setPointSizeF(m_fontPt);
-
-    const OverlayStyle &st = styleFor(m_theme);
-    QString html;
-    for (const auto &seg : m_caption->segments()) {
-        html += QStringLiteral("<span style=\"color:%1\">%2</span>")
-                    .arg((seg.isFinal ? st.finalText : st.pendingText).name(), seg.text.toHtmlEscaped());
-    }
+    const QFont font = captionFont();
+    const QString html = captionHtml(*m_caption, styleFor(m_theme));
 
     m_doc.setDefaultFont(font);
     m_doc.setDocumentMargin(0);
@@ -395,10 +435,15 @@ void LiveOverlay::tick()
     step(m_transcribeOpacity, fade(m_transcribeOpacity, m_state == Transcribe, 0.10, dt));
     step(m_spectrumOpacity, fade(m_spectrumOpacity, m_state == Listening || m_state == Paused, 0.45, dt));
 
-    step(m_cardW, approach(m_cardW, m_targetW, 0.07, dt));
-    step(m_cardH, approach(m_cardH, m_targetH, 0.07, dt));
+    if (!enlargedLayout()) {
+        step(m_cardW, approach(m_cardW, m_targetW, 0.07, dt));
+        step(m_cardH, approach(m_cardH, m_targetH, 0.07, dt));
+        step(m_capT, fade(m_capT, hasCaption(), 0.22, dt));
+    } else if (!m_resizing && clampedUserSize() != QSize(qRound(m_targetW), qRound(m_targetH))) {
+        relayoutEnlarged();   // 屏幕分辨率变了
+        update();
+    }
     step(m_scroll, approach(m_scroll, m_targetScroll, 0.09, dt));
-    step(m_capT, fade(m_capT, hasCaption(), 0.22, dt));
 
     m_dotsMs = std::fmod(m_dotsMs + dt * 1000.0, kDotCycleMs);
     if (std::max(m_loadingOpacity, m_transcribeOpacity) * (1.0 - m_capT) > 0.01) moving = true;
@@ -408,19 +453,22 @@ void LiveOverlay::tick()
     }
     step(m_iconOpacity, fade(m_iconOpacity, m_iconHoldSec > 0, 0.3, dt));
 
+    const qreal btnBefore = m_btnOpacity;
     step(m_btnOpacity, fade(m_btnOpacity, m_hover || m_dragging, 0.15, dt));
 
     positionOnScreen();
     updateInputMask();
-    if (moving) update();
+    if (!moving) return;
+    // 放大后每帧在动的只有底部的电平和字幕，整张重画会连历史列表一起画
+    if (enlargedLayout() && btnBefore == m_btnOpacity) update(liveStripRect());
+    else update();
 }
 
 void LiveOverlay::updateInputMask()
 {
     QRect r = cardRect().toAlignedRect();
     if (m_hover || m_dragging || m_btnOpacity > 0.01) {
-        r = r.united(buttonRect(Btn::Drag).toAlignedRect());
-        if (m_hideButtonEnabled) r = r.united(buttonRect(Btn::Hide).toAlignedRect());
+        for (Btn btn : buttons()) r = r.united(buttonRect(btn).toAlignedRect());
         r.adjust(-2, -2, 2, 2);
     }
     r = r.intersected(rect());
@@ -429,30 +477,39 @@ void LiveOverlay::updateInputMask()
     setMask(QRegion(r));
 }
 
+QVector<LiveOverlay::Btn> LiveOverlay::buttons() const
+{
+    if (m_hideButtonEnabled) return { Btn::Hide, Btn::Drag, Btn::Pause };
+    return { Btn::Drag, Btn::Pause };
+}
+
 bool LiveOverlay::buttonsVertical() const
 {
     return cardRect().height() >= kBtnVerticalNeed;
 }
 
+// 高卡片排成一列；胶囊和单行卡片每行两个（第三个折到第二行）：右侧留白放不下三个横排，
+// 字幕靠右时横排也会伸出屏幕
 QRectF LiveOverlay::buttonRect(Btn b) const
 {
     const QRectF card = cardRect();
-    const int index = (b == Btn::Hide || !m_hideButtonEnabled) ? 0 : 1;
-    const int count = m_hideButtonEnabled ? 2 : 1;
-    const qreal span = count * kBtnSize + (count - 1) * kBtnGap;
-    const qreal x0 = card.right() + kBtnOffset;
-    if (buttonsVertical()) {
-        const qreal y0 = card.center().y() - span / 2.0;
-        return QRectF(x0, y0 + index * (kBtnSize + kBtnGap), kBtnSize, kBtnSize);
-    }
-    return QRectF(x0 + index * (kBtnSize + kBtnGap), card.center().y() - kBtnSize / 2.0, kBtnSize, kBtnSize);
+    const QVector<Btn> list = buttons();
+    const int index = std::max<int>(0, list.indexOf(b));
+    const bool vertical = buttonsVertical();
+    const int rows = vertical ? int(list.size()) : int(list.size() + 1) / 2;
+    const int row = vertical ? index : index / 2;
+    const int column = vertical ? 0 : index % 2;
+    const qreal y0 = card.center().y() - (rows * kBtnSize + (rows - 1) * kBtnGap) / 2.0;
+    return QRectF(card.right() + kBtnOffset + column * (kBtnSize + kBtnGap), y0 + row * (kBtnSize + kBtnGap),
+                  kBtnSize, kBtnSize);
 }
 
 LiveOverlay::Btn LiveOverlay::buttonAt(const QPointF &pos) const
 {
     if (m_btnOpacity < 0.3) return Btn::None;
-    if (m_hideButtonEnabled && buttonRect(Btn::Hide).contains(pos)) return Btn::Hide;
-    if (buttonRect(Btn::Drag).contains(pos)) return Btn::Drag;
+    for (Btn b : buttons()) {
+        if (buttonRect(b).contains(pos)) return b;
+    }
     return Btn::None;
 }
 
@@ -473,17 +530,42 @@ void LiveOverlay::leaveEvent(QEvent *event)
     QWidget::leaveEvent(event);
     m_hover = false;
     m_hoverBtn = Btn::None;
-    if (!m_dragging) setCursor(Qt::PointingHandCursor);
+    if (!m_dragging && !m_edges) setCursor(Qt::ArrowCursor);
     update();
+}
+
+void LiveOverlay::updateCursor(const QPointF &pos)
+{
+    Qt::CursorShape shape = Qt::ArrowCursor;
+    const Btn b = buttonAt(pos);
+    if (b == Btn::Drag) {
+        shape = Qt::SizeAllCursor;
+    } else if (b != Btn::None) {
+        if (b != Btn::Pause || m_pauseEnabled) shape = Qt::PointingHandCursor;
+    } else {
+        const Qt::Edges e = edgesAt(pos);
+        const bool h = e & (Qt::LeftEdge | Qt::RightEdge), v = e & (Qt::TopEdge | Qt::BottomEdge);
+        if (h && v) shape = bool(e & Qt::LeftEdge) == bool(e & Qt::TopEdge) ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor;
+        else if (h) shape = Qt::SizeHorCursor;
+        else if (v) shape = Qt::SizeVerCursor;
+    }
+    if (cursor().shape() != shape) setCursor(shape);
 }
 
 void LiveOverlay::mouseMoveEvent(QMouseEvent *event)
 {
+    if (m_edges) {
+        // 过了几个像素才算拖，免得点一下边缘就把卡片放大了
+        if (!m_resizing && (event->globalPosition() - m_resizePress).manhattanLength() >= 4) beginResize();
+        if (m_resizing) resizeTo(event->globalPosition());
+        return;
+    }
     if (m_dragging) {
         // 鼠标走到哪块屏幕，字幕就跟到哪块屏幕；比例坐标按那块屏幕的可用区域换算
         const QPoint center = m_dragStartCenter + (event->globalPosition().toPoint() - m_dragStartGlobal);
         if (QScreen *s = QGuiApplication::screenAt(center)) m_screen = s;
         if (QScreen *s = targetScreen()) {
+            if (enlargedLayout()) relayoutEnlarged();   // 换了屏幕要按它重新夹尺寸
             const QSize card(int(std::ceil(m_targetW)), int(std::ceil(m_targetH)));
             m_placement = CaptionPlacement::fromCardCenter(s->availableGeometry(), card, center);
             m_winCard = QRectF();
@@ -496,40 +578,67 @@ void LiveOverlay::mouseMoveEvent(QMouseEvent *event)
     const Btn b = buttonAt(event->position());
     if (b != m_hoverBtn) {
         m_hoverBtn = b;
-        setCursor(b == Btn::Drag ? Qt::SizeAllCursor : Qt::PointingHandCursor);
         update();
     }
+    updateCursor(event->position());
     QWidget::mouseMoveEvent(event);
 }
 
 void LiveOverlay::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (m_edges && event->button() == Qt::LeftButton) {
+        if (m_resizing) endResize();
+        m_edges = {};
+        return;
+    }
     if (m_dragging && event->button() == Qt::LeftButton) {
         m_dragging = false;
         emit placementChanged(m_placement);
-        setCursor(m_hoverBtn == Btn::Drag ? Qt::SizeAllCursor : Qt::PointingHandCursor);
+        setCursor(m_hoverBtn == Btn::Drag ? Qt::SizeAllCursor : Qt::ArrowCursor);
         return;
     }
-    if (event->button() == Qt::LeftButton && m_pressBtn == Btn::Hide && buttonAt(event->position()) == Btn::Hide) {
-        m_pressBtn = Btn::None;
-        m_userHidden = true;
-        m_hover = false;
-        m_btnOpacity = 0.0;
-        hide();
-        emit hiddenByUser();
-        return;
-    }
+    const Btn pressed = m_pressBtn;
     m_pressBtn = Btn::None;
+    if (event->button() == Qt::LeftButton && pressed != Btn::None && buttonAt(event->position()) == pressed) {
+        if (pressed == Btn::Hide) {
+            m_userHidden = true;
+            m_hover = false;
+            m_btnOpacity = 0.0;
+            hide();
+            emit hiddenByUser();
+            return;
+        }
+        if (pressed == Btn::Pause && m_pauseEnabled) {
+            emit pauseClicked();
+            update();
+            // 小卡片中央闪一下图标；放大后中央是历史文字，按钮自己换图标就够了
+            if (!enlargedLayout() && (m_state == Paused || m_state == Listening)) {
+                m_icon = m_state == Paused ? Icon::Pause : Icon::Play;
+                m_iconHoldSec = kIconHoldSec;
+            }
+            return;
+        }
+    }
     QWidget::mouseReleaseEvent(event);
 }
 
 void LiveOverlay::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton && buttonAt(event->position()) == Btn::Drag) {
-        m_dragging = false;
-        setPlacement(CaptionPlacement::defaultPlacement());
-        emit placementChanged(m_placement);
-        return;
+    if (event->button() == Qt::LeftButton) {
+        const Btn b = buttonAt(event->position());
+        const bool onGrip = b == Btn::Drag;
+        if ((onGrip || (b == Btn::None && edgesAt(event->position()))) && isEnlarged()) {
+            m_edges = {};
+            setUserSize(QSize());
+            emit userSizeChanged(m_userSize);
+            if (!onGrip) return;
+        }
+        if (onGrip) {
+            m_dragging = false;
+            setPlacement(CaptionPlacement::defaultPlacement());
+            emit placementChanged(m_placement);
+            return;
+        }
     }
     QWidget::mouseDoubleClickEvent(event);
 }
@@ -545,21 +654,280 @@ void LiveOverlay::mousePressEvent(QMouseEvent *event)
             setCursor(Qt::ClosedHandCursor);
             return;
         }
-        if (m_pressBtn == Btn::Hide) return;
+        if (m_pressBtn != Btn::None) return;
+        m_edges = edgesAt(event->position());
+        if (m_edges) {
+            m_resizePress = event->globalPosition();
+            return;
+        }
     }
-    if (event->button() != Qt::LeftButton || !cardRect().contains(event->position())) {
-        QWidget::mousePressEvent(event);
+    QWidget::mousePressEvent(event);
+}
+
+// 拖边角的命中区在卡片里面，输入遮罩不用另外扩。胶囊按实际画出来的大小算
+Qt::Edges LiveOverlay::edgesAt(const QPointF &pos) const
+{
+    const qreal s = lerp(m_scale, 1.0, m_capT);
+    const QRectF full = cardRect();
+    QRectF card(0, 0, full.width() * s, full.height() * s);
+    card.moveCenter(full.center());
+    if (!card.contains(pos)) return {};
+    const qreal left = pos.x() - card.left(), right = card.right() - pos.x();
+    const qreal top = pos.y() - card.top(), bottom = card.bottom() - pos.y();
+    const bool corner = std::min(left, right) < kCornerHit && std::min(top, bottom) < kCornerHit;
+    const qreal hit = corner ? kCornerHit : kEdgeHit;
+    Qt::Edges edges;
+    if (std::min(left, right) < hit) edges |= left < right ? Qt::LeftEdge : Qt::RightEdge;
+    if (std::min(top, bottom) < hit) edges |= top < bottom ? Qt::TopEdge : Qt::BottomEdge;
+    return edges;
+}
+
+QSize LiveOverlay::maxCardSize(const QScreen *screen) const
+{
+    const QRect geo = screen ? screen->availableGeometry() : QRect(0, 0, 1280, 720);
+    // 高度留出余地：卡片放在任何位置，上方或下方总有一侧放得下指令条，不会盖住历史
+    const int barRoom = UiFont::px(28) + 16 + 8;
+    const int reserve = std::max(0, 2 * (barRoom - CaptionPlacement::kEdgeMargin));
+    return QSize(std::max(kMinEnlargedW, geo.width() - 2 * CaptionPlacement::kSideMargin),
+                 std::max(kMinEnlargedH, geo.height() - 2 * CaptionPlacement::kEdgeMargin - reserve));
+}
+
+QSize LiveOverlay::clampedUserSize() const
+{
+    return m_userSize.boundedTo(maxCardSize(targetScreen()));
+}
+
+void LiveOverlay::beginResize()
+{
+    // 按整数尺寸起步，被固定的那条边保持原位（松手后存的就是整数尺寸）
+    const qreal w = qRound(m_cardW), h = qRound(m_cardH);
+    const bool keepTop = (m_edges & Qt::BottomEdge) || (!(m_edges & Qt::TopEdge) && m_atTop);
+    m_resizeStart = QRectF((m_edges & Qt::LeftEdge) ? m_cardAbs.right() - w : m_cardAbs.left(),
+                           keepTop ? m_cardAbs.top() : m_cardAbs.bottom() - h, w, h);
+    m_resizeRect = m_resizeStart;
+    m_resizing = true;
+    // 窗口一次扩到整个可用范围，拖动过程中不再动：原生窗口改位置和重绘不同步，不动的那条边会跟着抖
+    if (const QScreen *s = targetScreen()) {
+        m_winCard = m_resizeStart.united(QRectF(s->availableGeometry()).adjusted(
+            CaptionPlacement::kSideMargin, CaptionPlacement::kEdgeMargin,
+            -CaptionPlacement::kSideMargin, -CaptionPlacement::kEdgeMargin));
+    }
+}
+
+void LiveOverlay::resizeTo(const QPointF &global)
+{
+    const QScreen *screen = targetScreen();
+    if (!screen) return;
+    const QRectF area = QRectF(screen->availableGeometry()).adjusted(
+        CaptionPlacement::kSideMargin, CaptionPlacement::kEdgeMargin,
+        -CaptionPlacement::kSideMargin, -CaptionPlacement::kEdgeMargin);
+    const QSize most = maxCardSize(screen);
+    const QRectF start = m_resizeStart;
+    const QPointF d = global - m_resizePress;
+    const bool left = m_edges & Qt::LeftEdge, right = m_edges & Qt::RightEdge;
+    const bool top = m_edges & Qt::TopEdge, bottom = m_edges & Qt::BottomEdge;
+    const auto limited = [](qreal v, qreal lo, qreal hi) { return std::clamp(v, lo, std::max(lo, hi)); };
+
+    qreal w = start.width(), h = start.height();
+    if (left) w = limited(w - d.x(), kResizeFloorW, std::min<qreal>(most.width(), start.right() - area.left()));
+    if (right) w = limited(w + d.x(), kResizeFloorW, std::min<qreal>(most.width(), area.right() - start.left()));
+    if (top) h = limited(h - d.y(), kResizeFloorH, std::min<qreal>(most.height(), start.bottom() - area.top()));
+    if (bottom) h = limited(h + d.y(), kResizeFloorH, std::min<qreal>(most.height(), area.bottom() - start.top()));
+    // 从小卡片只拖一条边：另一个方向本来就小于下限，拖够了就一起放到默认大小，否则永远放不大
+    if (!isEnlarged()) {
+        if (!left && !right && h >= kMinEnlargedH) w = std::min(std::max<qreal>(w, kDefaultEnlargedW), qreal(most.width()));
+        if (!top && !bottom && w >= kMinEnlargedW) h = std::min(std::max<qreal>(h, kDefaultEnlargedH), qreal(most.height()));
+    }
+    w = std::round(w);
+    h = std::round(h);
+
+    qreal x = left ? start.right() - w : start.left();
+    if (!left && !right) x = limited(start.center().x() - w / 2.0, area.left(), area.right() - w);
+    const bool keepTop = bottom || (!top && m_atTop);
+    qreal y = keepTop ? start.top() : start.bottom() - h;
+    if (!top && !bottom) y = limited(y, area.top(), area.bottom() - h);
+
+    m_resizeRect = QRectF(x, y, w, h);
+    m_targetW = w;
+    m_targetH = h;
+    relayoutEnlarged();
+    positionOnScreen();
+    updateInputMask();
+    update();
+}
+
+void LiveOverlay::endResize()
+{
+    const QRectF r = m_resizeRect;
+    const QSize size = r.size().toSize();
+    const bool wasEnlarged = isEnlarged();
+    m_resizing = false;
+    if (size.width() < kMinEnlargedW || size.height() < kMinEnlargedH) {
+        m_userSize = QSize();
+        applySizeNow();
+        if (wasEnlarged) emit userSizeChanged(m_userSize);
         return;
     }
-    emit sphereClicked();
-    if (m_state == Paused) {
-        m_icon = Icon::Pause;
-    } else if (m_state == Listening) {
-        m_icon = Icon::Play;
+    m_userSize = size;
+    if (const QScreen *s = targetScreen()) {
+        m_placement = CaptionPlacement::fromCardCenter(s->availableGeometry(), size, r.center());
+        m_atTop = CaptionPlacement::atTop(m_placement);
+    }
+    applySizeNow();
+    emit userSizeChanged(m_userSize);
+    emit placementChanged(m_placement);
+}
+
+void LiveOverlay::setUserSize(const QSize& size)
+{
+    const bool big = size.width() >= kMinEnlargedW && size.height() >= kMinEnlargedH;
+    const QSize next = big ? size : QSize();
+    if (next == m_userSize) return;
+    m_userSize = next;
+    applySizeNow();
+}
+
+// 尺寸模式变了：不做动画直接到位
+void LiveOverlay::applySizeNow()
+{
+    relayoutCaption();
+    m_cardW = m_targetW;
+    m_cardH = m_targetH;
+    m_scroll = m_targetScroll;
+    m_capT = enlargedLayout() || hasCaption() ? 1.0 : 0.0;
+    m_winCard = QRectF();
+    if (isVisible()) {
+        positionOnScreen();
+        updateInputMask();
     } else {
+        syncHistoryView();
+    }
+    // 放大期间收到过隐藏请求：回到小卡片后按平常的倒计时收起
+    if (!enlargedLayout() && !m_hideHeld && m_hideDeferred) {
+        m_hideDeferred = false;
+        m_idleFadeTimer->start();
+    }
+    update();
+}
+
+void LiveOverlay::setPauseEnabled(bool enabled)
+{
+    if (m_pauseEnabled == enabled) return;
+    m_pauseEnabled = enabled;
+    update();
+}
+
+QFont LiveOverlay::captionFont() const
+{
+    QFont font = QGuiApplication::font();
+    font.setPointSizeF(m_fontPt);
+    return font;
+}
+
+void LiveOverlay::applyStyle()
+{
+    const OverlayStyle &st = styleFor(m_theme);
+    const QFont font = captionFont();
+    // 中文走后备字体，行高比西文字体大，预留两行时要按它量
+    QTextDocument probe;
+    probe.setDefaultFont(font);
+    probe.setDocumentMargin(0);
+    probe.setPlainText(QStringLiteral("Ag\u5b57"));
+    m_liveLineH = std::ceil(probe.size().height());
+
+    QColor handle = st.finalText;
+    handle.setAlpha(70);
+    m_history->setAppearance(font, st.finalText, st.pendingText, handle);
+}
+
+void LiveOverlay::setHistoryModel(TranscriptLineModel *model)
+{
+    if (m_historyModel == model) return;
+    m_historyModel = model;
+    syncHistoryView();
+}
+
+// 字幕开着时固定留两行（卡片矮时一行）：按内容伸缩的话历史列表会跟着一跳一跳
+qreal LiveOverlay::liveTextHeight(qreal cardHeight) const
+{
+    if (!m_caption) return 0.0;
+    const qreal room = cardHeight - kPadTop - kTextBarsGap - kBarsRowHeight - kPadBottom;
+    return m_liveLineH * 2 <= room / 2.0 ? m_liveLineH * 2 : std::min(m_liveLineH, std::max(0.0, room));
+}
+
+QRectF LiveOverlay::historyRect() const
+{
+    const QRectF card = cardRect();
+    const qreal live = liveTextHeight(card.height());
+    const qreal below = kPadBottom + kBarsRowHeight + kTextBarsGap + (live > 0 ? live + kTextBarsGap : 0.0);
+    return QRectF(card.left() + kHistoryLeft, card.top() + kPadTop, card.width() - kHistoryLeft - kHistoryRight,
+                  std::max(0.0, card.height() - kPadTop - below));
+}
+
+QRect LiveOverlay::liveStripRect() const
+{
+    const QRectF card = cardRect();
+    return QRectF(QPointF(card.left(), historyRect().bottom() + 1), card.bottomRight()).toAlignedRect();
+}
+
+void LiveOverlay::syncHistoryView()
+{
+    if (!enlargedLayout() || !m_historyModel) {
+        if (m_history->isHidden()) return;
+        m_history->hide();
+        m_history->setHistory(nullptr);   // 小卡片时不挂模型，长稿子不白白排版
         return;
     }
-    m_iconHoldSec = kIconHoldSec;
+    const QRect r = historyRect().toRect();
+    if (m_history->geometry() != r) m_history->setGeometry(r);
+    m_history->setHistory(m_historyModel);
+    if (m_history->isHidden()) m_history->show();
+}
+
+void LiveOverlay::relayoutEnlarged()
+{
+    if (!m_resizing) {
+        const QSize size = clampedUserSize();
+        m_targetW = size.width();
+        m_targetH = size.height();
+    }
+    const bool resized = m_cardW != m_targetW || m_cardH != m_targetH;
+    m_cardW = m_targetW;
+    m_cardH = m_targetH;
+    m_capT = 1.0;
+
+    m_targetScroll = 0;
+    if (hasCaption()) {
+        m_doc.setDefaultFont(captionFont());
+        m_doc.setDocumentMargin(0);
+        m_doc.setTextWidth(m_targetW - 2 * kPadH);
+        m_doc.setHtml(captionHtml(*m_caption, styleFor(m_theme)));
+        const qreal docH = m_doc.size().height();
+        qreal lineH = m_liveLineH;
+        if (QTextLayout *layout = m_doc.firstBlock().layout(); layout && layout->lineCount() > 0) {
+            lineH = layout->lineAt(0).height();
+        }
+        const int lines = liveTextHeight(m_targetH) > m_liveLineH ? 2 : 1;
+        m_targetScroll = std::min(docH, lineH * lines) - docH;
+    } else {
+        m_doc.clear();
+    }
+    if (resized) update();
+    else if (isVisible()) update(liveStripRect());
+}
+
+bool LiveOverlay::event(QEvent *event)
+{
+    if (event->type() == QEvent::ToolTip) {
+        const auto *help = static_cast<QHelpEvent *>(event);
+        if (buttonAt(help->pos()) == Btn::Pause && m_pauseEnabled) {
+            QToolTip::showText(help->globalPos(), m_paused ? tr("Resume") : tr("Pause"), this);
+        } else {
+            QToolTip::hideText();
+        }
+        return true;
+    }
+    return QWidget::event(event);
 }
 
 void LiveOverlay::paintEvent(QPaintEvent *)
@@ -580,7 +948,7 @@ void LiveOverlay::paintEvent(QPaintEvent *)
     const QPointF pillCenter(card.center().x(), (m_atTop ? card.top() : card.bottom() - kPillHeight) + kPillHeight / 2.0);
     paintDots(p, pillCenter, st.barLoading, m_loadingOpacity * (1.0 - t));
     paintDots(p, pillCenter, st.barTranscribe, m_transcribeOpacity * (1.0 - t));
-    if (m_iconOpacity > 0.01) {
+    if (m_iconOpacity > 0.01 && !enlargedLayout()) {
         paintIcon(p, card.center());
     }
     if (m_btnOpacity > 0.01) paintButtons(p);
@@ -588,7 +956,9 @@ void LiveOverlay::paintEvent(QPaintEvent *)
 
 QImage LiveOverlay::buttonIcon(Btn b, const QColor &color, int px) const
 {
-    const QString name = b == Btn::Hide ? QStringLiteral(":/overlay_hide") : QStringLiteral(":/overlay_drag");
+    const QString name = b == Btn::Hide ? QStringLiteral(":/overlay_hide")
+                       : b == Btn::Drag ? QStringLiteral(":/overlay_drag")
+                       : m_paused ? QStringLiteral(":/overlay_play") : QStringLiteral(":/overlay_pause");
     const QString key = name + color.name(QColor::HexArgb) + QString::number(px);
     auto it = m_iconCache.find(key);
     if (it == m_iconCache.end()) it = m_iconCache.insert(key, ToolIcon::render(name, color, px));
@@ -599,21 +969,21 @@ void LiveOverlay::paintButtons(QPainter &p) const
 {
     const OverlayStyle &st = styleFor(m_theme);
     const qreal dpr = devicePixelRatioF();
-    const Btn list[] = { Btn::Hide, Btn::Drag };
     p.save();
-    p.setOpacity(m_btnOpacity);
-    for (Btn b : list) {
-        if (b == Btn::Hide && !m_hideButtonEnabled) continue;
+    for (Btn b : buttons()) {
+        const bool usable = b != Btn::Pause || m_pauseEnabled;
         const QRectF r = buttonRect(b);
-        const bool hot = (m_hoverBtn == b) || (m_dragging && b == Btn::Drag);
+        const bool hot = usable && ((m_hoverBtn == b) || (m_dragging && b == Btn::Drag));
         QColor fill = st.bgTop;
         fill.setAlpha(255);
+        p.setOpacity(m_btnOpacity);
         p.setPen(QPen(st.border, 1));
         p.setBrush(hot ? mix(fill, st.finalText, 0.16) : fill);
         p.drawRoundedRect(r, 8, 8);
         const qreal icon = 14.0;
         const QImage img = buttonIcon(b, hot ? st.finalText : st.pendingText, int(std::ceil(icon * dpr)));
         if (img.isNull()) continue;
+        if (!usable) p.setOpacity(m_btnOpacity * 0.4);
         p.drawImage(QRectF(r.center().x() - icon / 2, r.center().y() - icon / 2, icon, icon), img);
     }
     p.restore();
@@ -682,9 +1052,21 @@ void LiveOverlay::paintCaptionContent(QPainter &p, const QRectF &card, qreal opa
     p.save();
     p.setOpacity(p.opacity() * opacity);
 
-    const qreal textH = card.height() - kPadTop - kTextBarsGap - kBarsRowHeight - kPadBottom;
+    qreal textH = card.height() - kPadTop - kTextBarsGap - kBarsRowHeight - kPadBottom;
+    qreal textTop = card.top() + kPadTop;
+    if (enlargedLayout()) {
+        // 历史列表是子控件自己画，这里只画下面正在说的字和分隔线
+        textH = liveTextHeight(card.height());
+        textTop = card.bottom() - kPadBottom - kBarsRowHeight - kTextBarsGap - textH;
+        if (textH > 0) {
+            p.setPen(QPen(styleFor(m_theme).border, 1));
+            const qreal y = textTop - kTextBarsGap / 2.0;
+            p.drawLine(QPointF(card.left() + kPadH, y), QPointF(card.right() - kPadH, y));
+        }
+        if (!hasCaption()) textH = 0;
+    }
     if (textH > 1) {
-        const QRectF textRect(card.left() + kPadH, card.top() + kPadTop, card.width() - 2 * kPadH, textH);
+        const QRectF textRect(card.left() + kPadH, textTop, card.width() - 2 * kPadH, textH);
         p.save();
         p.setClipRect(textRect);
         p.translate(textRect.left(), textRect.top() + m_scroll);
@@ -692,6 +1074,12 @@ void LiveOverlay::paintCaptionContent(QPainter &p, const QRectF &card, qreal opa
         p.restore();
     }
 
+    paintBarsRow(p, card);
+    p.restore();
+}
+
+void LiveOverlay::paintBarsRow(QPainter &p, const QRectF &card) const
+{
     const OverlayStyle &st = styleFor(m_theme);
     p.setPen(Qt::NoPen);
     constexpr qreal dotW = 4.0, gap = 3.5;
@@ -714,7 +1102,6 @@ void LiveOverlay::paintCaptionContent(QPainter &p, const QRectF &card, qreal opa
         p.setBrush(dot);
         p.drawRoundedRect(QRectF(rowLeft + i * (dotW + gap), cy - h / 2.0, dotW, h), dotW / 2.0, dotW / 2.0);
     }
-    p.restore();
 }
 
 void LiveOverlay::paintDots(QPainter &p, const QPointF &center, const QColor &color, qreal opacity) const

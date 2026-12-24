@@ -240,6 +240,7 @@ set(TEST_DEPS
     # 悬浮窗悬停按钮、实时转录页选择行为的界面回归（Q_OBJECT，.h 交给 AUTOMOC）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/LiveOverlay.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/LiveOverlay.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/OverlayHistoryView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/HoverMenuButton.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/HoverMenuButton.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/RevealHandle.cpp

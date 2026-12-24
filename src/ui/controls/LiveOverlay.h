@@ -13,8 +13,11 @@
 #include <optional>
 
 class LiveCaptionModel;
+class OverlayHistoryView;
+class TranscriptLineModel;
 
-// @brief 悬浮窗：置顶且不抢焦点。无字幕时是一颗频谱胶囊，说话时变形为字幕卡片
+// @brief 悬浮窗：置顶且不抢焦点。无字幕时是一颗频谱胶囊，说话时变形为字幕卡片；
+// 拖卡片的边或角放大后显示带滚动条的完整历史
 class LiveOverlay : public QWidget
 {
     Q_OBJECT
@@ -35,6 +38,17 @@ public:
 
     void setCaptionModel(LiveCaptionModel *model);
     bool hasCaption() const;
+    // 放大后列出的历史，和实时转录页是同一个模型
+    void setHistoryModel(TranscriptLineModel *model);
+
+    // 小于这个尺寸就回到自动大小的小卡片
+    static constexpr int kMinEnlargedW = 320, kMinEnlargedH = 180;
+    // 用户拖出来的卡片大小（逻辑像素），空 = 自动大小。显示时再按当前屏幕夹一遍，存的值不动
+    void setUserSize(const QSize& size);
+    QSize userSize() const { return m_userSize; }
+    bool isEnlarged() const { return !m_userSize.isEmpty(); }
+    // 没在录音时暂停按钮点了没用，画淡
+    void setPauseEnabled(bool enabled);
 
     QRectF cardRect() const;
     QSizeF targetCardSize() const { return QSizeF(m_targetW, m_targetH); }
@@ -46,6 +60,7 @@ public:
     void restoreFromUserHide();
     QRectF hideButtonRect() const { return buttonRect(Btn::Hide); }
     QRectF dragButtonRect() const { return buttonRect(Btn::Drag); }
+    QRectF pauseButtonRect() const { return buttonRect(Btn::Pause); }
     bool buttonsAreVertical() const { return buttonsVertical(); }
 
 public slots:
@@ -66,10 +81,13 @@ public slots:
 
 signals:
     void placementChanged(const QPointF& placement);
-    void sphereClicked();
+    // 用户拖边角改了大小，或双击回到自动大小（空）
+    void userSizeChanged(const QSize& size);
+    void pauseClicked();
     void hiddenByUser();
 
 protected:
+    bool event(QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
@@ -86,15 +104,34 @@ private:
     void setState(State s);
     void tick();
     void relayoutCaption();
+    void relayoutEnlarged();
+    // 放大状态（含正在拖边角）：卡片尺寸直接到位、不做动画，里面是历史列表
+    bool enlargedLayout() const { return m_resizing || isEnlarged(); }
+    void applySizeNow();
+    void applyStyle();
+    QFont captionFont() const;
+    QSize maxCardSize(const QScreen *screen) const;
+    QSize clampedUserSize() const;
+    qreal liveTextHeight(qreal cardHeight) const;
+    QRectF historyRect() const;
+    QRect liveStripRect() const;
+    void syncHistoryView();
+    Qt::Edges edgesAt(const QPointF &pos) const;
+    void beginResize();
+    void resizeTo(const QPointF &global);
+    void endResize();
+    void updateCursor(const QPointF &pos);
     void positionOnScreen();
     QScreen *targetScreen() const;
     void paintCard(QPainter &p, const QPointF &center, qreal opacity) const;
     void paintPillBars(QPainter &p, qreal opacity) const;
     void paintCaptionContent(QPainter &p, const QRectF &card, qreal opacity) const;
+    void paintBarsRow(QPainter &p, const QRectF &card) const;
     void paintDots(QPainter &p, const QPointF &center, const QColor &color, qreal opacity) const;
     void paintIcon(QPainter &p, const QPointF &center) const;
 
-    enum class Btn { None, Hide, Drag };
+    enum class Btn { None, Hide, Drag, Pause };
+    QVector<Btn> buttons() const;
     bool buttonsVertical() const;
     QRectF buttonRect(Btn b) const;
     Btn buttonAt(const QPointF &pos) const;
@@ -136,6 +173,16 @@ private:
     Btn m_pressBtn = Btn::None;
     bool m_dragging = false;
     QPoint m_dragStartGlobal, m_dragStartCenter;   // 起拖时的鼠标位置、卡片中心（都是屏幕坐标）
+    bool m_paused = false;
+    bool m_pauseEnabled = true;
+    QSize m_userSize;
+    Qt::Edges m_edges;               // 按在哪条边/角上
+    bool m_resizing = false;
+    QPointF m_resizePress;           // 按下时的鼠标位置（屏幕坐标）
+    QRectF m_resizeStart, m_resizeRect;   // 起拖时、拖动中的卡片矩形（屏幕坐标）
+    OverlayHistoryView *m_history = nullptr;
+    QPointer<TranscriptLineModel> m_historyModel;
+    qreal m_liveLineH = 20;
     bool m_userHidden = false;
     bool m_hideButtonEnabled = true;
     QRect m_lastMaskRect;

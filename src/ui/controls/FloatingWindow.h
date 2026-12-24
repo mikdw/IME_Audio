@@ -34,6 +34,7 @@ void savePosition(const QString& group, const QPoint& pos);
 void clearPosition(const QString& group);
 std::optional<QSize> loadSize(const QString& group);
 void saveSize(const QString& group, const QSize& size);
+void clearSize(const QString& group);
 
 void restore(QWidget* window, const QString& group);
 

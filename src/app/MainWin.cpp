@@ -236,6 +236,14 @@ void MainWin::initialize() {
         ui->caption_position_picker->setPlacement(p);
         applySettings(SettingsBinder::LiveCaption);
     });
+    m_liveOverlay->setPauseEnabled(false);   // 听写还没开始
+    // 拖出来的大小记在 ini 里（逻辑像素），双击回到自动大小时删掉
+    m_liveOverlay->setUserSize(FloatingWindow::loadSize(QStringLiteral("LiveOverlay")).value_or(QSize()));
+    connect(m_liveOverlay, &LiveOverlay::userSizeChanged, this, [this](const QSize& size) {
+        if (size.isEmpty()) FloatingWindow::clearSize(QStringLiteral("LiveOverlay"));
+        else FloatingWindow::saveSize(QStringLiteral("LiveOverlay"), size);
+        if (m_suggestBar->isVisible()) placeSuggestBar();
+    });
     // 没有托盘的桌面隐藏后没有地方能再叫出来，那就不给隐藏按钮
     m_liveOverlay->setHideButtonEnabled(QSystemTrayIcon::isSystemTrayAvailable());
     connect(m_liveOverlay, &LiveOverlay::hiddenByUser, this, [this]() {
@@ -791,7 +799,8 @@ void MainWin::setupUiConnections(){
             }
         });
 
-    connect(m_liveOverlay, &LiveOverlay::sphereClicked, this, [this]() {
+    connect(m_liveOverlay, &LiveOverlay::pauseClicked, this, [this]() {
+        if (m_workflow->state() == WorkflowState::Idle) return;   // 放大的悬浮窗停止听写后还留着
         m_workflow->togglePause();
         if (m_recorderService->isPaused()) {
             m_liveOverlay->setPaused();
@@ -935,6 +944,10 @@ MainWin::~MainWin() {
   // 先摘钩子：钩子线程的回调会排队到本对象，必须在对象析构前停掉线程
   m_mouseHook->stop();
   delete m_holdBadge;
+  // 悬浮窗没有父对象，要手动删；它挂着字幕模型和稿子模型，得排在两者之前
+  disconnect(m_captionModel, nullptr, this, nullptr);
+  delete m_liveOverlay;
+  m_liveOverlay = nullptr;
   delete m_liveCaption;        // 连同字幕模型和流式引擎
   m_liveCaption = nullptr;
   delete m_suggestBar;
@@ -961,10 +974,15 @@ void MainWin::updateSnippetSuggestions(const QString& spokenText) {
     if (suggestions.isEmpty()) return;
 
     // 先定位再设内容：setSuggestions 里会 show，反过来第一帧会出现在上一次的位置
+    placeSuggestBar();
+    m_suggestBar->setSuggestions(suggestions);
+}
+
+void MainWin::placeSuggestBar()
+{
     const QRectF card = m_liveOverlay->cardRect();
     const QPoint topLeft = m_liveOverlay->mapToGlobal(card.topLeft().toPoint());
     m_suggestBar->placeNear(QRect(topLeft, card.size().toSize()), m_liveOverlay->atTop());
-    m_suggestBar->setSuggestions(suggestions);
 }
 
 void MainWin::syncLiveCaption()
@@ -1715,9 +1733,11 @@ void MainWin::updateLiveMode() {
     using Mode = LiveTranscriptWidget::Mode;
     const Mode mode = !ui->translate_enabled_checkbox->isChecked() ? Mode::Single
                     : ui->voice_card->isActive() ? Mode::Dual : Mode::ListenOnly;
-    if (mode == m_transcriptWidget->mode()) return;
-    m_listen->stop();
-    m_transcriptWidget->setMode(mode);
+    if (mode != m_transcriptWidget->mode()) {
+        m_listen->stop();
+        m_transcriptWidget->setMode(mode);
+    }
+    m_liveOverlay->setHistoryModel(m_transcriptWidget->activeModel());
 }
 
 void MainWin::startLive() {
@@ -2242,6 +2262,7 @@ void MainWin::onStateChanged(WorkflowState state)
     setSettingsLocked(state != WorkflowState::Idle);
     m_transcriptWidget->setRecording(state != WorkflowState::Idle || (m_listen && m_listen->isActive()));
     m_controlBar->setWorkflowState(state);
+    m_liveOverlay->setPauseEnabled(state != WorkflowState::Idle && state != WorkflowState::Error);
 
     switch (state) {
     case WorkflowState::Loading:
@@ -2468,7 +2489,8 @@ void MainWin::rebuildTrayMenu()
     if (m_liveOverlay->userHidden()) {
         trayMenu->addAction(tr("Show dictation window"), this, [this]() {
             m_liveOverlay->restoreFromUserHide();
-            if (m_workflow->state() != WorkflowState::Idle) m_liveOverlay->showOnScreen();
+            // 放大着的悬浮窗没在听写时也叫得回来：里面是历史
+            if (m_workflow->state() != WorkflowState::Idle || m_liveOverlay->isEnlarged()) m_liveOverlay->showOnScreen();
         });
     }
     trayMenu->addAction(tr("退出"), this, &MainWin::onQuitApplication);

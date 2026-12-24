@@ -4,6 +4,9 @@
 #include <QCoreApplication>
 #include <QListView>
 #include <QPainter>
+#include <QTextBoundaryFinder>
+#include <QTextLayout>
+#include <QtMath>
 
 namespace {
 constexpr int kMinRowHeight = 28;
@@ -14,6 +17,7 @@ constexpr int kGutterWidth = 24;   // 不显示时间戳时选行栏的宽度
 constexpr int kColumnGap = 16;
 constexpr int kStackGap = 3;
 constexpr int kStackPadY = 10;    // 上下排列时句与句之间要比句内两行离得更开
+constexpr int kCompactPadY = 6;
 constexpr int kVoiceWidth = 84;
 
 QString voiceLabel(VoiceState state)
@@ -39,22 +43,24 @@ TranscriptLineDelegate::TranscriptLineDelegate(QListView* view)
 
 int TranscriptLineDelegate::padY() const
 {
+    if (m_compactPalette) return kCompactPadY;
     return m_stacked ? kStackPadY : kPadY;
 }
 
-static int textLeftOffset(bool showTime)
+int TranscriptLineDelegate::leftOffset() const
 {
-    return showTime ? kPadX + UiFont::px(kTimeWidth) + kPadX : kGutterWidth;
+    if (m_showTime) return kPadX + UiFont::px(kTimeWidth) + kPadX;
+    return m_compactPalette ? kPadX : kGutterWidth;
 }
 
 QRect TranscriptLineDelegate::gutterRect(const QRect& row) const
 {
-    return QRect(row.left(), row.top(), textLeftOffset(m_showTime), row.height());
+    return QRect(row.left(), row.top(), leftOffset(), row.height());
 }
 
 QRect TranscriptLineDelegate::textRect(const QRect& row) const
 {
-    const int left = row.left() + textLeftOffset(m_showTime);
+    const int left = row.left() + leftOffset();
     const int right = row.right() - kPadX - (m_showVoice ? UiFont::px(kVoiceWidth) : 0);
     return QRect(left, row.top() + padY(), qMax(1, right - left), row.height() - 2 * padY());
 }
@@ -85,7 +91,107 @@ QRect TranscriptLineDelegate::columnRect(const QRect& row, bool right) const
 
 int TranscriptLineDelegate::textHeight(int width, const QString& text) const
 {
-    return m_view->fontMetrics().boundingRect(QRect(0, 0, width, INT_MAX), kTextFlags, text).height();
+    if (!m_compactPalette) {
+        return m_view->fontMetrics().boundingRect(QRect(0, 0, width, INT_MAX), kTextFlags, text).height();
+    }
+    qreal height = 0;
+    for (const Line& line : wrap(text, width)) height += line.height;
+    return qCeil(height);
+}
+
+const QList<TranscriptLineDelegate::Piece>& TranscriptLineDelegate::pieces(const QString& text) const
+{
+    if (m_view->font() != m_measureFont) {
+        m_measureFont = m_view->font();
+        m_pieces.clear();
+        m_words.clear();
+    }
+    auto it = m_pieces.find(text);
+    if (it != m_pieces.end()) return *it;
+
+    const QFontMetricsF fm(m_measureFont);
+    const auto measured = [&](const QString& word) {
+        auto found = m_words.find(word);
+        if (found == m_words.end()) {
+            Piece piece;
+            piece.advance = fm.horizontalAdvance(word);
+            int end = word.size();
+            while (end > 0 && word.at(end - 1).isSpace()) --end;
+            piece.ink = end == word.size() ? piece.advance : fm.horizontalAdvance(word.left(end));
+            // 中文走后备字体，行高比西文字体大
+            // 行高和 Qt 自动换行用同一个来源（QTextLine），QFontMetrics 报的行距会偏小一点
+            QTextLayout layout(word, m_measureFont);
+            layout.beginLayout();
+            const QTextLine first = layout.createLine();
+            layout.endLayout();
+            piece.height = first.isValid() ? first.height() + qMax(0.0, first.leading()) : fm.lineSpacing();
+            found = m_words.insert(word, piece);
+        }
+        return *found;
+    };
+    QList<Piece> list;
+    QTextBoundaryFinder finder(QTextBoundaryFinder::Line, text);
+    int start = 0;
+    for (int end = finder.toNextBoundary(); end >= 0; end = finder.toNextBoundary()) {
+        Piece piece = measured(text.mid(start, end - start));
+        piece.start = start;
+        piece.length = end - start;
+        list.append(piece);
+        start = end;
+    }
+    return *m_pieces.insert(text, list);
+}
+
+QList<TranscriptLineDelegate::Line> TranscriptLineDelegate::wrap(const QString& text, int width) const
+{
+    QList<Line> lines;
+    Line line;
+    qreal used = 0;
+    const auto flush = [&]() {
+        if (line.length > 0) lines.append(line);
+        line = Line{ line.start + line.length, 0, 0 };
+        used = 0;
+    };
+    const auto take = [&](int length, qreal advance, qreal height) {
+        line.length += length;
+        used += advance;
+        line.height = qMax(line.height, height);
+    };
+    for (const Piece& piece : pieces(text)) {
+        if (used + piece.ink > width) flush();
+        if (piece.ink <= width) {
+            take(piece.length, piece.advance, piece.height);
+            continue;
+        }
+        // 一整段比一行还宽（长网址）：按字切
+        const QFontMetricsF fm(m_measureFont);
+        const QStringView word = QStringView(text).mid(piece.start, piece.length);
+        for (int i = 0; i < word.size();) {
+            const int n = word.at(i).isHighSurrogate() && i + 1 < word.size() ? 2 : 1;
+            const qreal advance = fm.horizontalAdvance(word.mid(i, n).toString());
+            if (line.length > 0 && used + advance > width) flush();
+            take(n, advance, piece.height);
+            i += n;
+        }
+    }
+    flush();
+    if (lines.isEmpty()) lines.append({ 0, 0, qreal(m_view->fontMetrics().height()) });
+    return lines;
+}
+
+void TranscriptLineDelegate::drawWrapped(QPainter* p, const QRect& rect, const QString& text) const
+{
+    if (!m_compactPalette) {
+        p->drawText(rect, kTextFlags, text);
+        return;
+    }
+    qreal y = rect.top();
+    for (const Line& line : wrap(text, rect.width())) {
+        // 多给几像素：逐段相加的宽度和整行排版可能差零点几像素
+        p->drawText(QRectF(rect.left(), y, rect.width() + 4, line.height),
+                    Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, text.mid(line.start, line.length));
+        y += line.height;
+    }
 }
 
 QRect TranscriptLineDelegate::originalRect(const QRect& row, const QModelIndex& index) const
@@ -120,16 +226,18 @@ QSize TranscriptLineDelegate::sizeHint(const QStyleOptionViewItem&, const QModel
         height = qMax(textHeight(columnRect(probe, false).width(), text),
                       textHeight(columnRect(probe, true).width(), translation));
     }
-    return QSize(width, qMax(UiFont::px(kMinRowHeight), height + 2 * padY()));
+    return QSize(width, qMax(m_compactPalette ? 0 : UiFont::px(kMinRowHeight), height + 2 * padY()));
 }
 
 void TranscriptLineDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, const QModelIndex& index) const
 {
-    const QPalette& pal = opt.palette;
-    const bool hovered = opt.state & QStyle::State_MouseOver;
+    const QPalette& pal = m_compactPalette ? *m_compactPalette : opt.palette;
+    const bool hovered = !m_compactPalette && (opt.state & QStyle::State_MouseOver);
     const bool selected = opt.state & QStyle::State_Selected;
     const QRect r = opt.rect;
     p->save();
+    // 视口会套上全局 QSS 的字体，量行高用的是视图字体，画也得用同一个
+    if (m_compactPalette) p->setFont(m_view->font());
     if (selected || hovered) {
         QColor bg = pal.color(QPalette::Highlight);
         bg.setAlpha(selected ? 70 : 40);
@@ -149,7 +257,7 @@ void TranscriptLineDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
     // 上下排列时原文压暗，让译文更醒目
     if (m_stacked && !translation.isEmpty()) original.setAlpha(140);
     p->setPen(original);
-    p->drawText(originalRect(r, index), kTextFlags, index.data().toString());
+    drawWrapped(p, originalRect(r, index), index.data().toString());
     if (m_stacked) {
         QColor separator = pal.color(QPalette::PlaceholderText);
         separator.setAlpha(90);
@@ -165,7 +273,7 @@ void TranscriptLineDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
         p->drawLine(x, r.top() + kPadY, x, r.bottom() - kPadY);
         p->setPen(pal.color(QPalette::Link));
     }
-    if (!translation.isEmpty()) p->drawText(translationRect(r, index), kTextFlags, translation);
+    if (!translation.isEmpty()) drawWrapped(p, translationRect(r, index), translation);
 
     if (m_showVoice) {
         const auto state = static_cast<VoiceState>(index.data(TranscriptLineModel::VoiceRole).toInt());
