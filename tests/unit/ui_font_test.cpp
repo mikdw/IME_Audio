@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 #include <QApplication>
-#include <QFile>
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QComboBox>
@@ -24,46 +23,17 @@
 #include "ui/delegates/TermCardDelegate.h"
 #include "ui/delegates/TranscriptLineDelegate.h"
 #include "ui/pages/LiveTranscriptWidget.h"
+#include "font_test_fixture.h"
+
+using uifont_test::UiFontTest;
+using uifont_test::metricsAtCurrentSize;
+using uifont_test::readTheme;
 
 namespace {
 
 const char* const kThemes[] = { "myblackstyle.qss", "mygraystyle.qss", "mywhitestyle.qss" };
 // Windows / Linux 上这两个平台参数的取值；写死在这里，好在任一平台上验证它们的行为
 constexpr int kWindowsBase = 9;
-
-QString readTheme(const char* name)
-{
-    QFile file(QStringLiteral(IME_AUDIO_RESOURCES_DIR "/style/") + QLatin1String(name));
-    EXPECT_TRUE(file.open(QFile::ReadOnly)) << name;
-    return QString::fromUtf8(file.readAll());
-}
-
-// 测试会改全局的字号、应用字体和样式表，结束时必须原样还回去，否则影响同一进程里的其它测试
-class UiFontTest : public ::testing::Test {
-protected:
-    void SetUp() override
-    {
-        oldStyleSheet = qApp->styleSheet();
-        oldFont = QApplication::font();
-        UiFont::setCurrent(QString(), kUiFontBaseSize);
-    }
-    void TearDown() override
-    {
-        UiFont::setCurrent(QString(), kUiFontBaseSize);
-        qApp->setStyleSheet(oldStyleSheet);
-        UiFont::refresh();
-        QApplication::setFont(oldFont);
-    }
-    // 和 MainWin 的应用顺序一致：先样式表，再 refresh
-    static void apply(const QString& family, int size, const char* theme = "myblackstyle.qss")
-    {
-        UiFont::setCurrent(family, size);
-        qApp->setStyleSheet(UiFont::styleSheet(readTheme(theme)));
-        UiFont::refresh();
-    }
-    QString oldStyleSheet;
-    QFont oldFont;
-};
 
 QString installedFamily()
 {
@@ -75,15 +45,6 @@ QString installedFamily()
             return family;
     }
     return {};
-}
-
-// 版面按"默认字号 = 12 像素文字"设计；直接用像素字号量，结果与测试平台的 DPI 无关
-QFontMetrics metricsAtCurrentSize(bool bold = false)
-{
-    QFont font = QApplication::font();
-    font.setPixelSize(qRound(12 * UiFont::scale()));
-    font.setBold(bold);
-    return QFontMetrics(font);
 }
 
 TEST_F(UiFontTest, WindowsDefaultsLeaveEveryThemeByteIdentical)
@@ -246,14 +207,15 @@ TEST_F(UiFontTest, ExpandPanelKeepsTheUsersSizeAcrossFontChanges)
     panel.show();
     QApplication::processEvents();
     const QSize shadow = panel.minimumSize() - QSize(480, 300);
-    const QSize chosen = QSize(500, 340) + shadow;
+    // 测试用的离屏屏幕只有 800 宽，Windows / Linux 最多放大 1.56 倍，再宽就会被屏幕限住
+    const QSize chosen = QSize(490, 340) + shadow;
     panel.resize(chosen);
     QApplication::processEvents();
 
     apply(QString(), kUiFontMaxSize);
     QApplication::processEvents();
     const double s = UiFont::scale();
-    EXPECT_EQ(panel.size(), QSize(qRound(500 * s), qRound(340 * s)) + shadow);
+    EXPECT_EQ(panel.size(), QSize(qRound(490 * s), qRound(340 * s)) + shadow);
     apply(QString(), kUiFontBaseSize);
     QApplication::processEvents();
     EXPECT_EQ(panel.size(), chosen);

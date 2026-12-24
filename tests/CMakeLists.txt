@@ -19,7 +19,7 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 
 # Inherit settings from the parent project
-include_directories(${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/third_party/rapidfuzz)
+include_directories(${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/third_party/rapidfuzz ${CMAKE_CURRENT_SOURCE_DIR}/support)
 
 # Ensure Qt headers are visible for IDE/IntelliSense (Qt6::Core link handles this
 # for the compiler, but some IDEs need explicit include dirs)
@@ -111,6 +111,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/mdx_dsp_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/mouse_hold_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/ui_font_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/ui_font_pages_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/infor_bar_test.cpp
 )
 
@@ -310,6 +311,25 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/infobar/inforbarmanager.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/infobar/inforposmanager.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/infobar/painttool.cpp
+    # 随字号缩放的页面与委托：文件任务卡片、话术树、话术设置页、表格导入窗口
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/delegates/FileTaskDelegate.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/delegates/FileTaskDelegate.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/delegates/SnippetTreeDelegate.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/delegates/SnippetTreeDelegate.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/models/SnippetTreeModel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/models/SnippetTreeModel.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/pages/SnippetWidget.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/pages/SnippetWidget.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/SnippetContextMenu.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/SnippetContextMenu.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/GoogleSheetsDialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/GoogleSheetsDialog.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/PrefixWatcher.h
+    # 模型列表控件本身用真代码；它的数据模型依赖 sherpa，用测试里的假实现顶替（见 fake_model_info_model.cpp）
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/pages/ModelListWidget.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/pages/ModelListWidget.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/models/ModelInfoModel.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_model_info_model.cpp
 )
 
 # 平台层实现按宿主平台选取，与主程序一致（ProcessManager.h 的 moc 代码引用
@@ -317,7 +337,7 @@ set(TEST_DEPS
 # 目录与扩展名来自 cmake/Platform.cmake，与 src/ 是同一份。
 set(_test_platform_root ${CMAKE_CURRENT_SOURCE_DIR}/../src/platform)
 # ForegroundWindow：横条右键菜单要记住并恢复前台窗口
-foreach(_mod InputInjector Elevation Permissions Firewall ForegroundWindow)
+foreach(_mod InputInjector Elevation Permissions Firewall ForegroundWindow PrefixWatcher)
     list(APPEND TEST_DEPS
         "${_test_platform_root}/${IMEAUDIO_PLATFORM_DIR}/${_mod}_${IMEAUDIO_PLATFORM_DIR}.${IMEAUDIO_PLATFORM_EXT}")
 endforeach()
