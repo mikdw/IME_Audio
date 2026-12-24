@@ -3,9 +3,9 @@
 #include <QFile>
 #include <QtGlobal>
 #include <algorithm>
-#include <cmath>
-#include <limits>
 
+#include "PauseCut.h"
+#include "SpeechScan.h"
 #include "utils/AppPaths.h"
 #include "utils/Diagnostics.h"
 #include "utils/Logger.h"
@@ -45,11 +45,11 @@ void SpeechSegmenter::reloadDetector()
 
     Diagnostics::logFileState("VAD | model", vadPath);
     sherpa_onnx::cxx::VadModelConfig pauseConfig = vadConfig;
-    pauseConfig.silero_vad.min_silence_duration = static_cast<float>(kPauseSilenceMs) / 1000;
-    pauseConfig.silero_vad.min_speech_duration = 0.1f;
+    pauseConfig.silero_vad.min_silence_duration = SpeechScan::kPauseSilenceSeconds;
+    pauseConfig.silero_vad.min_speech_duration = SpeechScan::kPauseSpeechSeconds;
     sherpa_onnx::cxx::VadModelConfig faintConfig = pauseConfig;
-    faintConfig.silero_vad.threshold = kFaintThreshold;
-    faintConfig.silero_vad.min_speech_duration = kFaintSpeechSeconds;
+    faintConfig.silero_vad.threshold = SpeechScan::kFaintThreshold;
+    faintConfig.silero_vad.min_speech_duration = SpeechScan::kFaintSpeechSeconds;
 
     std::unique_ptr<sherpa_onnx::cxx::VoiceActivityDetector> newVad;
     try {
@@ -128,7 +128,8 @@ void SpeechSegmenter::pollTracker()
     if (const auto range = m_tracker.overLimit()) {
         const std::vector<float> all = takeSpan(*range);
         const size_t searchLen = static_cast<size_t>(m_tracker.cutSearchSamples());
-        const size_t cut = findQuietCut(all, all.size() > searchLen ? all.size() - searchLen : 0);
+        const size_t cut = PauseCut::quietestPoint(all.data(), all.size(),
+                                                   all.size() > searchLen ? all.size() - searchLen : 0, m_sampleRate);
         LOG_DEBUG(QString("VAD | text-led segment over limit, cut at %1 s").arg(double(cut) / m_sampleRate, 0, 'f', 1));
         emitSpan(m_tracker.cutAt(range->begin + static_cast<int64_t>(cut)));
     }
@@ -266,86 +267,16 @@ size_t SpeechSegmenter::findPauseCut(const std::vector<float>& samples, size_t s
 {
     // 主 VAD 的静音门槛是用户设置的断句时长，看不到比它短的停顿；
     // 用一个短门槛的 VAD 重扫整段找停顿
-    if (!m_pauseVad) return findQuietCut(samples, searchFrom);
-
-    // Reset 会把内部环形缓冲的下标归零，段的 start 就是相对 samples 开头的下标
-    constexpr int kFeed = 512;
-    m_pauseVad->Reset();
-    for (size_t i = 0; i < samples.size(); i += kFeed) {
-        const int n = static_cast<int>(qMin<size_t>(kFeed, samples.size() - i));
-        m_pauseVad->AcceptWaveform(samples.data() + i, n);
-    }
-    m_pauseVad->Flush();
-
-    // 相邻两段之间的空隙就是停顿；取搜索范围内最长的，越靠后略加偏好（每秒折算 20 ms）
-    int64_t prevEnd = -1;
-    size_t bestCut = 0;
-    double bestScore = 0.0;
-    while (!m_pauseVad->IsEmpty()) {
-        const auto seg = m_pauseVad->Front();
-        const int64_t start = seg.start;
-        if (prevEnd >= 0 && start > prevEnd) {
-            const size_t mid = static_cast<size_t>((prevEnd + start) / 2);
-            if (mid >= searchFrom && mid < samples.size()) {
-                const double score = double(start - prevEnd) + 0.02 * double(mid - searchFrom);
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestCut = mid;
-                }
-            }
+    if (m_pauseVad) {
+        const auto pause = PauseCut::longestPause(scanSpeech(*m_pauseVad, samples.data(), samples.size()),
+                                                  searchFrom, samples.size());
+        if (pause) {
+            LOG_DEBUG(QString("VAD | pause at %1 s").arg(double(pause->middle()) / m_sampleRate, 0, 'f', 2));
+            return static_cast<size_t>(pause->middle());
         }
-        prevEnd = start + static_cast<int64_t>(seg.samples.size());
-        m_pauseVad->Pop();
-    }
-
-    if (bestCut == 0) {
         LOG_DEBUG("VAD | no pause found by VAD, falling back to energy");
-        return findQuietCut(samples, searchFrom);
     }
-    LOG_DEBUG(QString("VAD | pause at %1 s").arg(double(bestCut) / m_sampleRate, 0, 'f', 2));
-    return bestCut;
-}
-
-size_t SpeechSegmenter::findQuietCut(const std::vector<float>& samples, size_t searchFrom) const
-{
-    // 20 ms 一帧算能量，再用 200 ms 滑窗取平均，字与字之间的短暂间隙不会被当成停顿
-    const size_t frame = static_cast<size_t>(m_sampleRate / 50);
-    constexpr size_t kWinFrames = 10;
-    const size_t frames = samples.size() / frame;
-    const size_t first = searchFrom / frame;
-    if (frame == 0 || frames < first + kWinFrames) {
-        return samples.size();
-    }
-
-    std::vector<float> db(frames);
-    for (size_t f = 0; f < frames; ++f) {
-        double sumSq = 0.0;
-        for (size_t i = f * frame; i < (f + 1) * frame; ++i) {
-            sumSq += double(samples[i]) * samples[i];
-        }
-        db[f] = 10.0f * static_cast<float>(std::log10(std::max(sumSq / frame, 1e-12)));
-    }
-
-    float winSum = 0.0f;
-    for (size_t f = first; f < first + kWinFrames; ++f) {
-        winSum += db[f];
-    }
-    size_t bestFrame = first;
-    float bestScore = std::numeric_limits<float>::max();
-    for (size_t f = first; f + kWinFrames <= frames; ++f) {
-        if (f > first) {
-            winSum += db[f + kWinFrames - 1] - db[f - 1];
-        }
-        // 越靠后切，本段越完整，每秒给 0.5 dB 的偏好；
-        // 真正的停顿通常比语音低 20 dB 以上，这点偏好不会盖过它
-        const float seconds = float((f - first) * frame) / m_sampleRate;
-        const float score = winSum / kWinFrames - 0.5f * seconds;
-        if (score <= bestScore) {
-            bestScore = score;
-            bestFrame = f;
-        }
-    }
-    return (bestFrame + kWinFrames / 2) * frame;
+    return PauseCut::quietestPoint(samples.data(), samples.size(), searchFrom, m_sampleRate);
 }
 
 QList<QByteArray> SpeechSegmenter::finishSession(QList<qint64>* ends)

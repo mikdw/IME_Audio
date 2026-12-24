@@ -13,6 +13,8 @@
   裁剪好的 PCM 音频块。每个 SpeechSegment 代表一句话(utterance)。
 - **切段残留 (leftover)** — 连续说话超过分段上限被强制切开时，切点之后的那段音频。
   它会拼到下一句开头；停止录音时随最后半句一起交出，不会丢。
+- **长录音分段 (LongRecording)** — 手动模式下一次录音超过模型单次识别上限时，`SherpaManager` 按停顿切开、
+  逐段识别再拼回**一次**听写结果。≠ SpeechSegment：后者每段各出一个结果。
 - **PCM (Pulse-Code Modulation)** — 未压缩音频格式。本项目内部统一使用
   16-bit little-endian, 16kHz, mono。外部 API(Groq/Gladia) 需要 WAV 封装。
 

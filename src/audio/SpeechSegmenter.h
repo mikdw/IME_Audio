@@ -63,7 +63,6 @@ private:
     void cutAtPause(const std::vector<float>& segment);
     // 在 samples 末尾的一段范围内找切点：优先用短门槛 VAD 找停顿，找不到再找最安静处
     size_t findPauseCut(const std::vector<float>& samples, size_t searchFrom);
-    size_t findQuietCut(const std::vector<float>& samples, size_t searchFrom) const;
 
     std::vector<float> takeWithLeftover(const std::vector<float>& segment);
     QByteArray toPcm16(const std::vector<float>& samples) const;
@@ -73,12 +72,6 @@ private:
     void resetState();
 
     static constexpr int kCutSearchMs = 10000;
-    static constexpr int kPauseSilenceMs = 150;   // 找切点时，多长的静音算一次停顿
-    // hearsSpeech 用两组参数，任一组认得出就算有人声：这一组管被噪声盖住的话，m_pauseVad 管很短的单字（「不」「嗯」）。
-    // 实测按住 1.8 秒：噪声不大于人声时基本都认得出，大 7 dB 时约九成，再大就越来越靠不住；
-    // 只有噪声时，忽高忽低的噪声误报约 4%，平稳的噪声没有误报；背景音乐分不出来，会当成人声
-    static constexpr float kFaintThreshold = 0.15f;
-    static constexpr float kFaintSpeechSeconds = 0.2f;
     static constexpr int kPrePadMs = 300;
     static constexpr int kPostPadMs = 200;
     static constexpr int kPreRollLookbackMs = 1300;
@@ -88,6 +81,7 @@ private:
 
     std::unique_ptr<sherpa_onnx::cxx::VoiceActivityDetector> m_vad;
     std::unique_ptr<sherpa_onnx::cxx::VoiceActivityDetector> m_pauseVad;
+    // hearsSpeech 用两组参数，任一组认得出就算有人声：m_faintVad 管被噪声盖住的话，m_pauseVad 管很短的单字（「不」「嗯」）
     std::unique_ptr<sherpa_onnx::cxx::VoiceActivityDetector> m_faintVad;
     std::atomic<bool> m_ready{ false };                                   // m_vad 已创建，供录音线程查询
 

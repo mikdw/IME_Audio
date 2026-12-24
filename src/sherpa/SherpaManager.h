@@ -60,6 +60,7 @@ private:
     bool transcribeSync(const QByteArray& pcmData, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError);
     bool transcribeOffline(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError);
     bool transcribeOnline(const std::vector<float>& samples, int sampleRate, QString* outText, QString* outError);
+    bool transcribeLong(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError);
 
     enum class TaskType { Transcribe, Load, Unload };
 
@@ -74,6 +75,7 @@ private:
     };
 
     RecognizerKind m_kind = RecognizerKind::None;
+    DecodeLimit m_decodeLimit;
     std::atomic<bool> m_streamHotwords{ false };
     std::unique_ptr<sherpa_onnx::cxx::OfflineRecognizer> m_offlineRecognizer;
     std::unique_ptr<sherpa_onnx::cxx::OnlineRecognizer>  m_onlineRecognizer;
@@ -82,6 +84,7 @@ private:
     std::atomic<bool> m_isLoaded{ false };
     std::atomic<bool> m_busyFlag{ false };
     std::atomic<bool> m_stopWorker{ false };
+    std::atomic<bool> m_unloading{ false };   // 正在等当前识别结束以便卸载：长录音不必识别完
 
     QString m_currentRepoId;
     GpuProvider m_loadedProvider = GpuProvider::Unknown;

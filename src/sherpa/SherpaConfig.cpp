@@ -1717,6 +1717,33 @@ static bool ArchSupportsHotwords(ModelArch arch) {
     }
 }
 
+// 依据 sherpa-onnx 1.13.8 源码和各模型的官方说明，升级 sherpa 或新增架构时要重新核对。
+// 起切点统一取 Whisper 的硬上限（2950 帧，29.5 秒），没超过的录音照旧一次识别
+DecodeLimit ModelRegistry::DecodeLimitOf(ModelArch arch)
+{
+    constexpr double kWindowSec = 29.5;
+    switch (arch) {
+    // 输入窗口固定 30 秒，sherpa 只取前 29.5 秒，其余丢弃
+    case ModelArch::Whisper:
+    // 不会硬截断，但官方只保证短音频：Canary、Omnilingual 限 40 秒，Cohere 超过 35 秒自行分段，
+    // FireRedASR-AED 超过 60 秒会编造内容，Moonshine 的训练片段最长 30 秒
+    case ModelArch::Canary:
+    case ModelArch::OmnilingualAsr:
+    case ModelArch::CohereTranscribe:
+    case ModelArch::FireRedAsr:
+    case ModelArch::Moonshine:
+        return { kWindowSec, kWindowSec };
+    // 提示词、音频和输出文字共用 512 个位置，音频每秒占 13（Qwen3）或约 17 个（FunASR Nano），音频越长留给文字的越少：
+    // 实测 Qwen3-ASR 34 秒只出得来开头三句，38 秒以上整段只剩 "language" 一个词。切开后每段不超过单句时长的默认值 20 秒
+    case ModelArch::Qwen3Asr:
+    case ModelArch::FunasrNano:
+        return { kWindowSec, 20.0 };
+    // CTC、Transducer、Paraformer 逐帧输出，没有上限
+    default:
+        return {};
+    }
+}
+
 bool ModelRegistry::SupportsHotwords(const QString& repoId)
 {
     const ModelDescriptor* desc = Find(repoId);

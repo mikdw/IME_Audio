@@ -12,6 +12,7 @@
 #include <QElapsedTimer>
 #include "utils/ExtractTool.h"
 #include "config/ConfigManager.h"
+#include "audio/SpeechScan.h"
 
 
 SherpaManager::SherpaManager(QObject* parent)
@@ -73,6 +74,7 @@ int SherpaManager::pendingCount() const
 void SherpaManager::unloadModel()
 {
     if (m_idleTimer) m_idleTimer->stop();
+    m_unloading = true;
     {
         QMutexLocker queueLocker(&m_queueMutex);
         for (const PendingTask& t : std::as_const(m_queue)) {
@@ -84,6 +86,7 @@ void SherpaManager::unloadModel()
     while (isBusy()) {
         QThread::msleep(5);
     }
+    m_unloading = false;
 
     {
         QMutexLocker locker(&m_recognizerMutex);
@@ -265,6 +268,7 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
 
     if (m_isLoaded) {
         m_streamHotwords = desc->arch == ModelArch::Qwen3Asr;
+        m_decodeLimit = ModelRegistry::DecodeLimitOf(desc->arch);
         m_currentRepoId = repoId;
         m_loadedProvider = result.provider;
         m_loadedRequestedCuda = result.requestedCuda;
@@ -304,6 +308,8 @@ bool SherpaManager::transcribeSync(const QByteArray& pcmData, int sampleRate, co
 
     switch (m_kind) {
     case RecognizerKind::Offline:
+        if (m_decodeLimit.maxSec > 0 && count > m_decodeLimit.maxSec * sampleRate)
+            return transcribeLong(samples, sampleRate, hotwords, outText, outError);
         return transcribeOffline(samples, sampleRate, hotwords, outText, outError);
     case RecognizerKind::Online:
         return transcribeOnline(samples, sampleRate, outText, outError);
@@ -349,6 +355,34 @@ bool SherpaManager::transcribeOffline(const std::vector<float>& samples, int sam
         if (outError) *outError = QString::fromLocal8Bit(e.what());
         return false;
     }
+}
+
+// 录音超过模型一次能识别的长度：按停顿切开逐段识别，再拼成一个结果，对外仍是一次听写
+bool SherpaManager::transcribeLong(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError)
+{
+    const SpeechScan scan(m_configCopy);
+    const auto pieces = LongRecording::split(samples, sampleRate, scan.speech(samples, sampleRate), m_decodeLimit);
+    LOG_INFO(QString("Recording of %1 s exceeds the %2 s limit of %3, decoding in %4 pieces")
+                 .arg(double(samples.size()) / sampleRate, 0, 'f', 1).arg(m_decodeLimit.maxSec)
+                 .arg(m_currentRepoId).arg(pieces.size()));
+
+    LongRecording::Steps steps;
+    steps.recognize = [&](const SampleRange& range, QString* text) {
+        const std::vector<float> piece(samples.begin() + range.begin, samples.begin() + range.end);
+        const bool ok = transcribeOffline(piece, sampleRate, hotwords, text, outError);
+        LOG_DEBUG(QString("Long recording | %1 - %2 s: %3 chars").arg(double(range.begin) / sampleRate, 0, 'f', 2)
+                      .arg(double(range.end) / sampleRate, 0, 'f', 2).arg(text->size()));
+        return ok;
+    };
+    steps.hearsFaintSpeech = [&](const SampleRange& range) { return scan.hearsFaintSpeech(samples, range, sampleRate); };
+    steps.cancelled = [this]() { return m_unloading || m_stopWorker; };
+
+    const auto outcome = LongRecording::recognize(pieces, steps, outText);
+    if (outcome == LongRecording::Outcome::Cancelled) {
+        LOG_WARN("Long recording dropped: model is being unloaded");
+        if (outError) *outError = QStringLiteral("模型已卸载");
+    }
+    return outcome == LongRecording::Outcome::Done;
 }
 
 bool SherpaManager::transcribeOnline(const std::vector<float>& samples, int sampleRate, QString* outText, QString* outError)

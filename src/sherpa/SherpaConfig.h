@@ -11,6 +11,7 @@
 #include <variant>
 #include "cxx-api.h"
 #include "sherpa/GpuVariant.h"
+#include "sherpa/LongRecording.h"
 
 
 
@@ -462,6 +463,8 @@ public:
 
     static const ModelDescriptor* Find(const QString& repoId);
     static bool SupportsHotwords(const QString& repoId);
+    // 这类模型一次最多识别多长的音频，超过会丢内容；maxSec 为 0 表示没有上限
+    static DecodeLimit DecodeLimitOf(ModelArch arch);
 
     static bool IsGpuVariant(const QString& repoId);
     static QString GpuVariantOf(const QString& cpuRepoId);
