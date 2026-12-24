@@ -4,6 +4,9 @@
 #include "ui/models/TranscriptStore.h"
 #include "ui/controls/HoverMenuButton.h"
 #include "ui/controls/RevealHandle.h"
+#include "ui/models/LiveCaptionModel.h"
+#include <QPainter>
+#include <QTextLayout>
 #include <QLineEdit>
 #include "ui/controls/ThemedIcon.h"
 #include <QAction>
@@ -41,12 +44,65 @@
 
 namespace {
 constexpr int kLanguageButtonWidth = 140;
+constexpr int kLanguageLabelPadding = 24;      // 语言按钮文字两侧的留白
 constexpr int kMinLanguageButtonWidth = 100;   // 大字号下顶栏放不下时，语言按钮最窄收到这里
 constexpr int kBarSideMargin = 12;   // 顶栏左右留白，按钮不贴窗口边
 constexpr int kBarGap = 10;          // 语言胶囊与左右两组按钮之间至少留的间隔
 constexpr int kSaveDelayMs = 2000;   // 说话时每句都在追加，合并成一次写入
 constexpr char kLayoutKey[] = "liveTranscript/layout";
 constexpr char kSpeakTranslateKey[] = "liveTranscript/speakTranslate";
+// 听对方通道的句子序号和听写的都从 0 开始，进同一个稿子时用最高位分开
+constexpr quint64 kListenKeyBit = 1ull << 63;
+constexpr int kTailLines = 2;
+constexpr int kTailPadding = 6;
+
+// @brief 列表下方固定两行高的“正在说的话”：折行后只画最后两行。
+// 高度固定，字多字少都不会推动上面的列表。
+class LiveTail : public QLabel
+{
+public:
+    explicit LiveTail(QWidget* parent) : QLabel(parent) { updateHeight(); }
+    QSize sizeHint() const override { return QSize(0, height()); }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void changeEvent(QEvent* event) override
+    {
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) updateHeight();
+        QLabel::changeEvent(event);
+    }
+
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setPen(palette().color(QPalette::Mid));
+        p.drawLine(kBarSideMargin, 0, width() - kBarSideMargin, 0);
+        // 停止后才处理时一段话可能很长，只排最后一截；起点按整段跳，已经排好的行不会每来一个字就重新折
+        const QString all = text();
+        const int from = qMax<qsizetype>(0, (all.size() - 600) / 300 * 300);
+        QTextLayout layout(all.mid(from), font());
+        QTextOption option;
+        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout.setTextOption(option);
+        layout.beginLayout();
+        int count = 0;
+        for (QTextLine line = layout.createLine(); line.isValid(); line = layout.createLine()) {
+            line.setLineWidth(width() - 2 * kBarSideMargin);
+            line.setPosition(QPointF(0, count++ * fontMetrics().lineSpacing()));
+        }
+        layout.endLayout();
+        // 还没定稿的字比正式的行淡一些
+        QColor color = palette().color(QPalette::WindowText);
+        color.setAlpha(175);
+        p.setPen(color);
+        const int first = qMax(0, count - kTailLines);
+        const QPointF origin(kBarSideMargin, kTailPadding - first * fontMetrics().lineSpacing());
+        for (int i = first; i < count; ++i) layout.lineAt(i).draw(&p, origin);
+    }
+
+private:
+    void updateHeight() { setFixedHeight(kTailLines * fontMetrics().lineSpacing() + 2 * kTailPadding); }
+};
 }
 
 LiveTranscriptWidget::LiveTranscriptWidget(QWidget* parent)
@@ -67,6 +123,7 @@ void LiveTranscriptWidget::setupUi()
     layout->setSpacing(8);
 
     auto* bar = new QHBoxLayout;
+    m_bar = bar;
     bar->setSpacing(10);
     bar->setContentsMargins(kBarSideMargin, 0, kBarSideMargin, 0);
     m_toggleBtn = new QPushButton(this);
@@ -74,6 +131,8 @@ void LiveTranscriptWidget::setupUi()
     m_injectCheck = new AnimatedCheckBox(this);
     m_injectCheck->setChecked(true);
     m_timestampCheck = new AnimatedCheckBox(this);
+    m_autoListenCheck = new AnimatedCheckBox(this);
+    m_autoListenCheck->setObjectName(QStringLiteral("live_auto_listen_checkbox"));
     m_layoutCombo = new QComboBox(this);
     m_layoutCombo->setObjectName(QStringLiteral("live_layout_combo"));
     m_layoutCombo->addItem(QString(), QStringLiteral("side"));
@@ -88,6 +147,7 @@ void LiveTranscriptWidget::setupUi()
     m_exportBtn = new QPushButton(this);
     m_clearBtn = new QPushButton(this);
     bar->addWidget(m_toggleBtn);
+    bar->addWidget(m_autoListenCheck);
     bar->addWidget(m_timestampCheck);
     m_injectCheck->hide();
     auto* pill = new QFrame(this);
@@ -132,7 +192,7 @@ void LiveTranscriptWidget::setupUi()
     bar->addStretch();
 
     // 顶栏：左边管「怎么开始、怎么显示」，中间是语言，右边管「怎么处理结果」；
-    // 语言胶囊不在布局里，由 positionLanguagePill 居中并避开两侧按钮
+    // 语言胶囊不在布局里，由 positionLanguagePill 居中并避开两侧按钮，放不下时挪到第二行
     bar->addWidget(m_copyBtn);
     bar->addWidget(m_exportBtn);
     bar->addWidget(m_clearBtn);
@@ -189,6 +249,19 @@ void LiveTranscriptWidget::setupUi()
     placeholderLayout->addWidget(m_placeholder);
 
     layout->addLayout(bar);
+    m_buttonRow = new QHBoxLayout;
+    m_buttonRow->setSpacing(kBarGap);
+    m_buttonRow->setContentsMargins(kBarSideMargin, 0, kBarSideMargin, 0);
+    m_buttonRow->addStretch();
+    layout->addLayout(m_buttonRow);
+    m_secondRow = new QHBoxLayout;
+    m_secondRow->setSpacing(kBarGap);
+    m_secondRow->setContentsMargins(kBarSideMargin, 0, kBarSideMargin, 0);
+    m_pillRow = new QWidget(this);
+    m_pillRow->hide();
+    m_secondRow->addWidget(m_pillRow, 1);
+    layout->addLayout(m_secondRow);
+    pill->raise();
     layout->addWidget(createPanes(), 1);
     // 放列表下方：顶栏在 820px 宽时已经排满，再加控件会压到语言胶囊
     layout->addWidget(createSpeakPanel());
@@ -200,9 +273,12 @@ void LiveTranscriptWidget::setupUi()
     footer->addWidget(m_speakHandle, 1);
     m_listenCombo = new LevelComboBox(this);
     m_listenCombo->setObjectName(QStringLiteral("live_listen_device_combo"));
-    UiFont::fixWidth(m_listenCombo, 340);
+    // 窄面板里设备名让位（下拉列表里看全名），宽时最多到设计宽度
+    m_listenCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_listenCombo->setMinimumContentsLength(8);
+    m_listenCombo->setMaximumWidth(UiFont::px(340));
     connect(m_listenCombo, &QComboBox::activated, this, [this]() { emit listenDeviceChosen(listenDevice()); });
-    footer->addWidget(m_listenCombo);
+    footer->addWidget(m_listenCombo, 100);
     footer->addWidget(m_layoutCombo);
     layout->addLayout(footer);
 
@@ -255,6 +331,7 @@ void LiveTranscriptWidget::setupUi()
         updateCopyButtonWidth();
         updateButtons();
         updateLanguageLabels();
+        m_listenCombo->setMaximumWidth(UiFont::px(340));
         m_list->doItemsLayout();
         m_mineList->doItemsLayout();
         this->layout()->activate();
@@ -266,7 +343,7 @@ QWidget* LiveTranscriptWidget::createPanes()
 {
     auto* splitter = new QSplitter(Qt::Horizontal, this);
     splitter->setChildrenCollapsible(false);
-    const auto makePane = [splitter](QLabel*& title, QListView* list) {
+    const auto makePane = [splitter](QLabel*& title, QListView* list, QLabel*& tail, const QString& tailName) {
         auto* pane = new QWidget(splitter);
         auto* column = new QVBoxLayout(pane);
         column->setContentsMargins(0, 0, 0, 0);
@@ -276,6 +353,10 @@ QWidget* LiveTranscriptWidget::createPanes()
         title->setForegroundRole(QPalette::PlaceholderText);
         column->addWidget(title);
         column->addWidget(list, 1);
+        tail = new LiveTail(pane);
+        tail->setObjectName(tailName);
+        tail->hide();
+        column->addWidget(tail);
         splitter->addWidget(pane);
         return pane;
     };
@@ -297,8 +378,8 @@ QWidget* LiveTranscriptWidget::createPanes()
     connect(m_mineModel, &QAbstractItemModel::rowsInserted, this, &LiveTranscriptWidget::updateButtons);
     connect(m_mineModel, &QAbstractItemModel::modelReset, this, &LiveTranscriptWidget::updateButtons);
 
-    m_listPane = makePane(m_listenTitle, m_list);
-    m_minePane = makePane(m_mineTitle, m_mineList);
+    m_listPane = makePane(m_listenTitle, m_list, m_listTail, QStringLiteral("live_tail"));
+    m_minePane = makePane(m_mineTitle, m_mineList, m_mineTail, QStringLiteral("live_mine_tail"));
     return splitter;
 }
 
@@ -313,6 +394,7 @@ void LiveTranscriptWidget::applyLayoutMode()
     m_delegate->setStacked(dual || m_layoutCombo->currentData().toString() == QLatin1String("stacked"));
     m_list->doItemsLayout();
     m_list->viewport()->update();
+    updateLiveTails();
     positionLanguagePill();
 }
 
@@ -339,19 +421,66 @@ QString LiveTranscriptWidget::listenDevice() const
     return m_listenCombo->currentData().toString();
 }
 
+// 只有双栏时“我说的”才单独一栏；仅收听时页面上只有左栏，听写结果放到别处就看不见了
 TranscriptLineModel* LiveTranscriptWidget::dictationModel() const
 {
-    return m_mode == Mode::Single ? m_model : m_mineModel;
+    return m_mode == Mode::Dual ? m_mineModel : m_model;
 }
 
 QListView* LiveTranscriptWidget::dictationList() const
 {
-    return m_mode == Mode::Single ? m_list : m_mineList;
+    return m_mode == Mode::Dual ? m_mineList : m_list;
+}
+
+TranscriptLineModel* LiveTranscriptWidget::activeModel() const
+{
+    return m_model;
+}
+
+void LiveTranscriptWidget::setCaptionModels(LiveCaptionModel* dictation, LiveCaptionModel* listen)
+{
+    m_dictationCaption = dictation;
+    m_listenCaption = listen;
+    for (LiveCaptionModel* model : { dictation, listen }) {
+        if (model) connect(model, &LiveCaptionModel::liveTextChanged, this, &LiveTranscriptWidget::updateLiveTails);
+    }
+    updateLiveTails();
+}
+
+void LiveTranscriptWidget::updateLiveTails()
+{
+    if (!m_mineTail) return;
+    const QString mine = m_dictationCaption ? m_dictationCaption->liveText() : QString();
+    const QString theirs = m_listenCaption ? m_listenCaption->liveText() : QString();
+    const bool dual = m_mode == Mode::Dual;
+    // 单栏时哪条通道在跑就显示哪条（听对方时又按快捷键听写，两条都显示）
+    const QString left = dual ? theirs : theirs + LiveCaptionModel::separatorBetween(theirs, mine) + mine;
+
+    // 录音期间一直占着两行，说话的停顿不会让列表忽高忽低
+    bool resized = false;
+    QScrollBar* bar = m_list->verticalScrollBar();
+    QScrollBar* mineBar = m_mineList->verticalScrollBar();
+    const bool atBottom = bar->value() >= bar->maximum() - 4;
+    const bool mineAtBottom = mineBar->value() >= mineBar->maximum() - 4;
+    const auto apply = [&](QLabel* tail, const QString& text) {
+        tail->setText(text);
+        const bool show = m_recording || !text.isEmpty();
+        if (show != tail->isHidden()) return;
+        tail->setVisible(show);
+        resized = true;
+    };
+    apply(m_listTail, left);
+    apply(m_mineTail, dual ? mine : QString());
+    if (!resized) return;
+    m_listPane->layout()->activate();
+    m_minePane->layout()->activate();
+    if (atBottom) m_list->scrollToBottom();
+    if (mineAtBottom) m_mineList->scrollToBottom();
 }
 
 void LiveTranscriptWidget::appendListenPending(quint64 seq, const QString& sourceText)
 {
-    m_model->addPending(seq, sourceText, QTime::currentTime());
+    m_model->addPending(seq | kListenKeyBit, sourceText, QTime::currentTime());
     m_list->scrollToBottom();
 }
 
@@ -360,7 +489,13 @@ void LiveTranscriptWidget::completeListenPending(quint64 seq, const QString& sou
     m_listenShownText = finalText;
     m_listenShownValid = true;
     const QString translation = finalText != sourceText ? finalText : QString();
-    if (m_model->completePending(seq, sourceText, translation)) return;
+    QScrollBar* bar = m_list->verticalScrollBar();
+    const bool atBottom = bar->value() >= bar->maximum() - 4;
+    if (m_model->completePending(seq | kListenKeyBit, sourceText, translation)) {
+        // 译文让这一行变高，原来在底部就跟着走，否则译文出在视野外
+        if (atBottom) m_list->scrollToBottom();
+        return;
+    }
     if (sourceText.isEmpty()) return;
     m_model->add(sourceText, QTime::currentTime(), translation);
     m_list->scrollToBottom();
@@ -497,10 +632,15 @@ void LiveTranscriptWidget::appendPending(quint64 seq, const QString& sourceText)
 void LiveTranscriptWidget::completePending(quint64 seq, const QString& sourceText, const QString& finalText)
 {
     const QString translation = (!finalText.isEmpty() && finalText != sourceText) ? finalText : QString();
-    if (dictationModel()->completePending(seq, sourceText, translation)) return;
-    if (sourceText.isEmpty()) return;
     QScrollBar* bar = dictationList()->verticalScrollBar();
     const bool atBottom = bar->value() >= bar->maximum() - 4;
+    if (dictationModel()->completePending(seq, sourceText, translation)) {
+        if (atBottom) dictationList()->scrollToBottom();
+        return;
+    }
+    // 等译文期间模式变了（单栏与双栏互换），原文那一行在另一个稿子里
+    if ((dictationModel() == m_model ? m_mineModel : m_model)->completePending(seq, sourceText, translation)) return;
+    if (sourceText.isEmpty()) return;
     dictationModel()->add(sourceText, QTime::currentTime(), translation, seq);
     if (atBottom) dictationList()->scrollToBottom();
 }
@@ -522,9 +662,13 @@ void LiveTranscriptWidget::setVoiceState(quint64 seq, VoiceState state)
 
 void LiveTranscriptWidget::setRecording(bool recording)
 {
+    // 只有“听对方”在录时听写工作流是空闲的，设置锁不会管它，这里一起禁用；
+    // 放在提前返回之前：设置锁解开时可能另一条通道还在录
+    m_autoListenCheck->setEnabled(!recording);
     if (m_recording == recording) return;
     m_recording = recording;
     updateButtons();
+    updateLiveTails();
 }
 
 bool LiveTranscriptWidget::injectToForeground() const
@@ -725,7 +869,10 @@ bool LiveTranscriptWidget::eventFilter(QObject* watched, QEvent* event)
         return false;
     }
     if (watched != m_list->viewport()) return QWidget::eventFilter(watched, event);
-    if (event->type() == QEvent::Resize) positionLanguagePill();
+    // 这个事件是从面板的布局过程里发出来的，当场重排页面会嵌套进那次布局，外层接着用旧尺寸摆控件
+    // （“正在说的话”会被摆到面板外面），所以排到事件循环里做
+    if (event->type() == QEvent::Resize)
+        QMetaObject::invokeMethod(this, &LiveTranscriptWidget::positionLanguagePill, Qt::QueuedConnection);
     const auto type = event->type();
     if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease
         && type != QEvent::MouseButtonDblClick && type != QEvent::MouseMove)
@@ -758,18 +905,64 @@ void LiveTranscriptWidget::changeEvent(QEvent* event)
 
 void LiveTranscriptWidget::positionLanguagePill()
 {
-    if (!m_langPill || !m_list || !m_delegate) return;
-    const QRect row = m_toggleBtn->geometry();
-    // 夹在左边（开始、时间戳）和右边（复制、导出、清空）之间：尽量在页面正中，撞上就被推开；
-    // 两侧实在放不下整个胶囊时贴左，不与右侧重叠优先让位给左侧
-    const int minX = m_timestampCheck->geometry().right() + 1 + kBarGap;
-    const int maxRight = m_copyBtn->geometry().left() - kBarGap;
-    // 语言按钮随字号放宽；两侧按钮也变宽了，放不下时收窄语言按钮而不是盖住它们
-    int buttonWidth = UiFont::px(kLanguageButtonWidth);
-    if (UiFont::scale() > 1.0) {
-        const int room = (maxRight - minX - m_swapBtn->minimumWidth()) / 2;
-        buttonWidth = std::clamp(room, kMinLanguageButtonWidth, buttonWidth);
+    if (!m_langPill || !m_list || !m_delegate || !m_pillRow) return;
+
+    // 左边（开始、自动监听、时间戳）加右边（复制、导出、清空）一行都放不下时，时间戳挪到第二行。
+    // 展开面板的最小宽度比这一行窄，挤在一起会互相盖住
+    const auto widthOf = [this](std::initializer_list<QWidget*> widgets) {
+        int total = 0;
+        for (QWidget* w : widgets) {
+            w->ensurePolished();
+            total += qMax(w->sizeHint().width(), w->minimumWidth()) + m_bar->spacing();
+        }
+        return total;
+    };
+    const int startSide = 2 * kBarSideMargin + widthOf({ m_toggleBtn, m_autoListenCheck });
+    const int resultSide = widthOf({ m_copyBtn, m_exportBtn, m_clearBtn });
+    const bool compact = width() < startSide + resultSide + widthOf({ m_timestampCheck });
+    // 字体宽的系统上，去掉时间戳也可能排不下
+    const bool buttonsDown = compact && width() < startSide + resultSide;
+    if (buttonsDown != (m_buttonRow->indexOf(m_copyBtn) >= 0)) {
+        for (QWidget* w : std::initializer_list<QWidget*>{ m_copyBtn, m_exportBtn, m_clearBtn }) {
+            (buttonsDown ? m_bar : m_buttonRow)->removeWidget(w);
+            (buttonsDown ? m_buttonRow : m_bar)->addWidget(w);
+        }
+        layout()->activate();
     }
+    if (compact != (m_secondRow->indexOf(m_timestampCheck) >= 0)) {
+        if (compact) {
+            m_bar->removeWidget(m_timestampCheck);
+            m_secondRow->insertWidget(0, m_timestampCheck);
+        } else {
+            m_secondRow->removeWidget(m_timestampCheck);
+            m_bar->insertWidget(m_bar->indexOf(m_autoListenCheck) + 1, m_timestampCheck);
+        }
+        layout()->activate();
+    }
+
+    // 胶囊夹在两侧按钮之间：尽量在页面正中，撞上就被推开
+    const int left = m_timestampCheck->geometry().right() + 1 + kBarGap;
+    const int right = compact ? width() - kBarSideMargin : m_copyBtn->geometry().left() - kBarGap;
+    const int wide = UiFont::px(kLanguageButtonWidth);
+    const int border = 2 * m_langPill->frameWidth();
+    const auto pillWidth = [&](int button) { return 2 * button + m_swapBtn->minimumWidth() + border; };
+    const auto narrowed = [&](int room) {
+        return std::clamp((room - border - m_swapBtn->minimumWidth()) / 2, kMinLanguageButtonWidth, wide);
+    };
+    // 语言按钮随字号放宽；两侧按钮也变宽了，放不下时先收窄语言按钮
+    int buttonWidth = UiFont::scale() > 1.0 ? narrowed(right - left) : wide;
+    // 收窄到语言名要被省略时（中文里只剩“对方：…”，看不出是什么语言），宁可另起一行。
+    // 名字长到放宽到头也要省略的，另起一行也救不了，照旧原地收窄
+    ensurePolished();
+    m_sourceBtn->ensurePolished();
+    const QFontMetrics fm(m_sourceBtn->font());
+    const auto labelWidth = [&](const QString& pattern, const QString& name) {
+        return fm.horizontalAdvance(pattern.arg(name) + QStringLiteral(" \u25BE")) + kLanguageLabelPadding;
+    };
+    const int needed = qMax(labelWidth(tr("Me: %1"), m_sourceName), labelWidth(tr("Them: %1"), m_targetName));
+    const int narrowest = needed <= wide ? qMax(needed, kMinLanguageButtonWidth) : kMinLanguageButtonWidth;
+    const bool wrapped = compact || pillWidth(UiFont::scale() > 1.0 ? narrowest : wide) > right - left;
+    if (wrapped) buttonWidth = narrowed(compact ? right - left : width() - 2 * kBarSideMargin);
     if (buttonWidth != m_sourceBtn->minimumWidth()) {
         m_sourceBtn->setFixedWidth(buttonWidth);
         m_targetBtn->setFixedWidth(buttonWidth);
@@ -777,9 +970,15 @@ void LiveTranscriptWidget::positionLanguagePill()
     }
     m_langPill->layout()->activate();
     m_langPill->adjustSize();
+    if (wrapped == m_pillRow->isHidden() || (wrapped && m_pillRow->height() != m_langPill->height())) {
+        m_pillRow->setFixedHeight(m_langPill->height());
+        m_pillRow->setVisible(wrapped);
+        layout()->activate();
+    }
     int x = (width() - m_langPill->width()) / 2;
-    x = maxRight - minX >= m_langPill->width() ? std::clamp(x, minX, maxRight - m_langPill->width()) : minX;
-    m_langPill->move(x, row.center().y() - m_langPill->height() / 2);
+    if (!wrapped || compact) x = std::clamp(x, left, qMax(left, right - m_langPill->width()));
+    const int centerY = wrapped ? m_pillRow->geometry().center().y() : m_toggleBtn->geometry().center().y();
+    m_langPill->move(x, centerY - m_langPill->height() / 2);
 }
 
 void LiveTranscriptWidget::resizeEvent(QResizeEvent* event)
@@ -816,6 +1015,7 @@ void LiveTranscriptWidget::setLanguagePair(const QString& source, const QString&
     m_sourceName = source;
     m_targetName = target;
     updateLanguageLabels();
+    positionLanguagePill();  // 语言名变长变短会影响胶囊放在哪一行
 }
 
 void LiveTranscriptWidget::updateLanguageLabels()
@@ -826,7 +1026,7 @@ void LiveTranscriptWidget::updateLanguageLabels()
     const QFontMetrics fm(m_sourceBtn->font());
     // 只省略语言名，「我 / 对方」要始终看得见
     const auto label = [&](const QString& pattern, const QString& name) {
-        const int room = m_sourceBtn->minimumWidth() - 24 - fm.horizontalAdvance(pattern.arg(QString()) + arrow);
+        const int room = m_sourceBtn->minimumWidth() - kLanguageLabelPadding - fm.horizontalAdvance(pattern.arg(QString()) + arrow);
         return pattern.arg(fm.elidedText(name, Qt::ElideRight, room)) + arrow;
     };
     m_sourceBtn->setText(label(tr("Me: %1"), m_sourceName));
@@ -888,6 +1088,8 @@ void LiveTranscriptWidget::retranslateUi()
     m_targetBtn->setToolTip(tr("The language they speak. What you say or type is translated into it"));
     m_injectCheck->setLabelText(tr("Also type into the foreground window"));
     m_injectCheck->setToolTip(tr("Turn off when you are typing yourself, so the transcript only goes here"));
+    m_autoListenCheck->setLabelText(tr("Auto listen"));
+    m_autoListenCheck->setToolTip(tr("On: each sentence is transcribed and translated as soon as you finish it. Off: everything is processed after you stop"));
     m_timestampCheck->setLabelText(tr("Timestamps"));
     m_timestampCheck->setToolTip(tr("Show the time of each line and include it when copying all or exporting"));
     m_speakHandle->setToolTip(tr("Type text to read aloud"));

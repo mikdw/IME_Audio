@@ -71,8 +71,15 @@ void WorkflowManager::initialize(IRecorder *recorder,
     connect(m_recorder, &IRecorder::microphoneDenied, this, &WorkflowManager::microphoneDenied);
     connect(m_recorder, &IRecorder::utteranceReady, this, &WorkflowManager::onUtteranceReady);
     connect(m_transcription, &ITranscription::transcriptionFinished, this, &WorkflowManager::onUtteranceTranscribed);
-    connect(m_transcription, &ITranscription::transcriptionPending, this, &WorkflowManager::utterancePending);
-    connect(m_transcription, &ITranscription::transcriptionTranslated, this, &WorkflowManager::utteranceTranslated);
+    connect(m_transcription, &ITranscription::transcriptionPending, this, [this](quint64 seq, const QString& source) {
+        emit utterancePending(seq, source);
+        settleSequence(seq);
+    });
+    connect(m_transcription, &ITranscription::transcriptionTranslated, this,
+            [this](quint64 seq, const QString& source, const QString& finalText) {
+                emit utteranceTranslated(seq, source, finalText);
+                settleSequence(seq);
+            });
     // VAD 要静音满「断句静音时长」才报说话结束，实际停顿要把这段加回去
     connect(m_recorder, &IRecorder::voiceStarted, this, [this]() {
         m_gapBeforeSpeechMs = m_lastVoiceStopMs < 0
@@ -128,6 +135,7 @@ void WorkflowManager::startRecording() {
     m_joiner.reset();
     m_utteranceGaps.clear();
     m_utteranceAudio.clear();
+    m_sequenceIds.clear();
     m_held.reset();
     m_holdTimer.stop();
     m_lastVoiceStopMs = -1;
@@ -169,6 +177,7 @@ void WorkflowManager::abortRecording(WorkflowEvent evt) {
     m_utteranceIds.clear();
     m_utteranceGaps.clear();
     m_utteranceAudio.clear();
+    m_sequenceIds.clear();
     releaseHeld();
     transitionTo(WorkflowState::Idle, WorkflowEvent::ErrorHandled);
 }
@@ -226,7 +235,7 @@ void WorkflowManager::onUtteranceReady(const QByteArray& pcmData, int sampleRate
         const qint64 totalMs = bytesPerSec > 0 ? (m_held->audio.pcm.size() + pcmData.size()) * 1000 / bytesPerSec : 0;
         if (gapMs <= kMergeMaxGapMs && totalMs <= kMergeMaxMs && m_held->audio.sampleRate == sampleRate) {
             LOG_INFO(QString("Merging held utterance with the next one (gap %1 ms, %2 ms total)").arg(gapMs).arg(totalMs));
-            audio = { m_held->audio.pcm + pcmData, sampleRate, true, m_held->text };
+            audio = { m_held->audio.pcm + pcmData, sampleRate, true, m_held->text, m_held->id };
             gapMs = m_held->gapMs;
             m_held.reset();
         } else {
@@ -242,6 +251,8 @@ void WorkflowManager::onUtteranceReady(const QByteArray& pcmData, int sampleRate
     emit utteranceAccepted(id, audio.merged);
     if (dumpUtterancesEnabled()) dumpUtterance(id, audio.pcm, sampleRate, m_config.audio.channels, m_config.audio.bitsPerSample);
     transitionTo(WorkflowState::Transcribing, WorkflowEvent::UtteranceCaptured);
+    // 要在 transcribe 之前取号：它可能在调用里就发出信号
+    if (const auto seq = m_transcription->nextSequence()) m_sequenceIds.insert(*seq, id);
     m_transcription->transcribe(audio.pcm, sampleRate, m_config.audio.channels, m_config.audio.bitsPerSample);
 }
 
@@ -257,16 +268,24 @@ void WorkflowManager::onUtteranceTranscribed(bool success, const QString& rawTex
     if (success) {
         if (!finalText.isEmpty()) {
             LOG_DEBUG(QString("Transcription success (%1 chars)").arg(finalText.size()));
-            if (!tryHold(rawText, finalText, audio, gapMs)) deliver(finalText, gapMs);
+            if (!tryHold(rawText, finalText, audio, gapMs, id)) {
+                deliver(finalText, gapMs);
+                settle(audio.heldId);
+                settle(id);
+            }
             transitionTo(WorkflowState::Processing, WorkflowEvent::UtteranceTranscribed);
         }
         else {
             LOG_WARN(QString("Transcription returned empty text (raw %1 chars)").arg(rawText.size()));
             if (!audio.heldText.isEmpty()) deliver(audio.heldText, gapMs);
+            settle(audio.heldId);
+            settle(id);
         }
     }
     else {
         if (!audio.heldText.isEmpty()) deliver(audio.heldText, gapMs);
+        settle(audio.heldId);
+        settle(id);
         emit errorOccurred(tr("语音识别失败"), errorMsg);
         LOG_WARN("Transcription failed, see the entries above");
         transitionTo(WorkflowState::Processing, WorkflowEvent::UtteranceTranscribed);
@@ -287,7 +306,11 @@ void WorkflowManager::deliver(const QString& finalText, int gapMs) {
     emit transcriptionResultReady(finalText);
 }
 
-bool WorkflowManager::tryHold(const QString& rawText, const QString& finalText, const Audio& audio, int gapMs) {
+void WorkflowManager::settle(quint64 id) {
+    if (id != 0) emit utteranceSettled(id);
+}
+
+bool WorkflowManager::tryHold(const QString& rawText, const QString& finalText, const Audio& audio, int gapMs, quint64 id) {
     // 后面已有段在识别时不扣：合并要拿下一段的音频，而它已经单独送出去了。
     // 翻译开着也不扣：译文在识别服务里已经发出（界面、朗读），合并会重复
     if (!m_completionScorer || audio.merged || audio.pcm.isEmpty()
@@ -296,7 +319,7 @@ bool WorkflowManager::tryHold(const QString& rawText, const QString& finalText, 
     const float p = m_completionScorer(rawText.isEmpty() ? finalText : rawText);
     if (p < 0.f || p >= kHoldBelow) return false;
     LOG_INFO(QString("Utterance held as incomplete (p=%1)").arg(p, 0, 'f', 3));
-    m_held = Held{ finalText, audio, gapMs };
+    m_held = Held{ finalText, audio, gapMs, id };
     if (!m_speechStarted) {
         // 停顿按 VAD 报告的说话结束算，它已经比真实停顿晚了「断句静音时长」
         const qint64 sinceStop = m_lastVoiceStopMs < 0 ? 0 : m_clock.elapsed() - m_lastVoiceStopMs;
@@ -316,6 +339,7 @@ void WorkflowManager::releaseHeld() {
     const Held held = *m_held;
     m_held.reset();
     deliver(held.text, held.gapMs);
+    settle(held.id);
 }
 
 void WorkflowManager::injectJoined(const QString& text, int gapMs) {

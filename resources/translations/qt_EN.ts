@@ -1913,6 +1913,14 @@
 <context>
     <name>LiveTranscriptWidget</name>
     <message>
+        <source>Auto listen</source>
+        <translation>Auto listen</translation>
+    </message>
+    <message>
+        <source>On: each sentence is transcribed and translated as soon as you finish it. Off: everything is processed after you stop</source>
+        <translation>On: each sentence is transcribed and translated as soon as you finish it. Off: everything is processed after you stop</translation>
+    </message>
+    <message>
         <source>Edit and Read Aloud</source>
         <translation>Edit and Read Aloud</translation>
     </message>
@@ -2165,16 +2173,6 @@
         <translation type="unfinished">Volume Threshold</translation>
     </message>
     <message>
-        <location filename="../../src/app/MainWin.ui" line="361"/>
-        <source>Automatic Monitoring</source>
-        <translation type="unfinished">Automatic Monitoring</translation>
-    </message>
-    <message>
-        <location filename="../../src/app/MainWin.ui" line="374"/>
-        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;continues automatically after identification&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-        <translation type="unfinished">&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;continues automatically after identification&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
-    </message>
-    <message>
         <location filename="../../src/app/MainWin.ui" line="174"/>
         <source>Recording Equipment</source>
         <translation type="unfinished">Recording Equipment</translation>
@@ -2186,8 +2184,8 @@
     </message>
     <message>
         <location filename="../../src/app/MainWin.ui" line="489"/>
-        <source>Auto monitoring only: a sentence longer than this is cut and recognized in pieces</source>
-        <translation>Auto monitoring only: a sentence longer than this is cut and recognized in pieces</translation>
+        <source>Auto listen only: a sentence longer than this is cut and recognized in pieces</source>
+        <translation>Auto listen only: a sentence longer than this is cut and recognized in pieces</translation>
     </message>
     <message>
         <location filename="../../src/app/MainWin.ui" line="728"/>

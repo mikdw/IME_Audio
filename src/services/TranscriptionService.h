@@ -32,6 +32,7 @@ public:
                                   QObject *parent = nullptr);
 
     void transcribe(const QByteArray& pcmData, int sampleRate, int channels, int bitsPerSample);
+    std::optional<quint64> nextSequence() const override { return m_results.next(); }
 
     using KeyTestCallback = std::function<void(bool ok, const QString& cause)>;
     void testKey(AsrBackendKind backend, const QString& key, KeyTestCallback done);

@@ -1913,6 +1913,14 @@
 <context>
     <name>LiveTranscriptWidget</name>
     <message>
+        <source>Auto listen</source>
+        <translation>自动监听</translation>
+    </message>
+    <message>
+        <source>On: each sentence is transcribed and translated as soon as you finish it. Off: everything is processed after you stop</source>
+        <translation>打开：每说完一句就转录和翻译；关闭：停止后一次性处理</translation>
+    </message>
+    <message>
         <source>Edit and Read Aloud</source>
         <translation>修改后朗读</translation>
     </message>
@@ -2165,16 +2173,6 @@
         <translation type="unfinished">音量阈值</translation>
     </message>
     <message>
-        <location filename="../../src/app/MainWin.ui" line="361"/>
-        <source>Automatic Monitoring</source>
-        <translation type="unfinished">自动监听</translation>
-    </message>
-    <message>
-        <location filename="../../src/app/MainWin.ui" line="374"/>
-        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;continues automatically after identification&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-        <translation type="unfinished">识别后自动继续</translation>
-    </message>
-    <message>
         <location filename="../../src/app/MainWin.ui" line="174"/>
         <source>Recording Equipment</source>
         <translation type="unfinished">录音设备</translation>
@@ -2186,7 +2184,7 @@
     </message>
     <message>
         <location filename="../../src/app/MainWin.ui" line="489"/>
-        <source>Auto monitoring only: a sentence longer than this is cut and recognized in pieces</source>
+        <source>Auto listen only: a sentence longer than this is cut and recognized in pieces</source>
         <translation>仅自动监听时生效：单句超过这个时长会被切开分段识别</translation>
     </message>
     <message>

@@ -285,12 +285,12 @@ TEST_F(UiFontTest, LiveTranscriptSwapButtonAndDeviceComboWiden)
     auto* combo = live.findChild<QComboBox*>(QStringLiteral("live_listen_device_combo"));
     ASSERT_TRUE(swap && combo);
     const int swapBefore = swap->minimumWidth();
-    const int comboBefore = combo->minimumWidth();
+    const int comboBefore = combo->maximumWidth();   // 窄面板里它要让位，所以只有上限
 
     apply(QString(), kUiFontMaxSize);
     EXPECT_EQ(swap->minimumWidth(), grown(swapBefore));
     EXPECT_EQ(swap->maximumWidth(), grown(swapBefore));
-    EXPECT_EQ(combo->minimumWidth(), grown(comboBefore));
+    EXPECT_EQ(combo->maximumWidth(), grown(comboBefore));
     apply(QString(), kUiFontBaseSize);
     EXPECT_EQ(swap->maximumWidth(), swapBefore);
     EXPECT_EQ(combo->maximumWidth(), comboBefore);

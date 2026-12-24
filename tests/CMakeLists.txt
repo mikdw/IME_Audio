@@ -118,6 +118,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/permission_notice_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/infor_bar_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/window_font_fitter_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/live_tail_test.cpp
 )
 
 # Production translation units needed by the hermetic tests (logic decoupling:

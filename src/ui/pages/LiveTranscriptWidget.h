@@ -1,15 +1,18 @@
 #pragma once
 #include <QDateTime>
 #include <QList>
+#include <QPointer>
 #include <QWidget>
 #include "ui/controls/AnimatedCheckbox.h"
 #include <memory>
 
 
 class HoverMenuButton;
+class LiveCaptionModel;
 class QAction;
 class QCheckBox;
 class QComboBox;
+class QHBoxLayout;
 class QLineEdit;
 class RevealHandle;
 class QFrame;
@@ -43,6 +46,13 @@ public:
     void appendListenPending(quint64 seq, const QString& sourceText);
     void completeListenPending(quint64 seq, const QString& sourceText, const QString& finalText);
     void appendListenResult(const QString& text);
+
+    // 两条通道的字幕模型，列表下方的“正在说的话”从这里取；它只用来显示，不进稿子
+    void setCaptionModels(LiveCaptionModel* dictation, LiveCaptionModel* listen);
+    // 正在转录的内容落在哪个稿子里：双栏时是听对方那一栏，否则就是页面上这一栏
+    TranscriptLineModel* activeModel() const;
+    // “自动监听”开关，读写与锁定由宿主绑定到设置
+    QCheckBox* autoListenCheckBox() const { return m_autoListenCheck; }
 
     explicit LiveTranscriptWidget(QWidget* parent = nullptr);
     ~LiveTranscriptWidget() override;
@@ -114,6 +124,7 @@ private:
     void updateSpeakPlaceholder();
     void fillSpeakTargets();
     void positionLanguagePill();
+    void updateLiveTails();
     void updateLanguageLabels();
     void updateCopyButtonWidth();
     void pickSourceLanguage();
@@ -136,6 +147,16 @@ private:
 
     QPushButton* m_toggleBtn = nullptr;
     AnimatedCheckBox* m_injectCheck = nullptr;
+    AnimatedCheckBox* m_autoListenCheck = nullptr;
+    QLabel* m_listTail = nullptr;    // 两栏各自下方的“正在说的话”
+    QLabel* m_mineTail = nullptr;
+    // 顶栏放不下时分行：语言胶囊挪到第二行；两侧按钮也挤时时间戳跟着下去；还挤就把右侧按钮单列一行
+    QHBoxLayout* m_bar = nullptr;
+    QHBoxLayout* m_buttonRow = nullptr;
+    QHBoxLayout* m_secondRow = nullptr;
+    QWidget* m_pillRow = nullptr;    // 第二行里给胶囊占位
+    QPointer<LiveCaptionModel> m_dictationCaption;
+    QPointer<LiveCaptionModel> m_listenCaption;
     AnimatedCheckBox* m_timestampCheck = nullptr;
     QComboBox* m_layoutCombo = nullptr;
     RevealHandle* m_speakHandle = nullptr;

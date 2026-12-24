@@ -140,7 +140,7 @@ struct AppConfig {
     TermsConfig terms;
     QString replaceRules;
 
-    std::atomic<bool> continuousMode { false };
+    std::atomic<bool> continuousMode { true };
     std::atomic<bool> autoStopEnabled { true };
     std::atomic<bool> liveCaptionEnabled { true };
     int liveCaptionFontSize = 12;  

@@ -69,7 +69,7 @@ void ConfigManager::applyDefaults() {
     m_config.polish.allowSelfSigned = true;
 
     m_config.hotkey = kDefaultHotkey;
-    m_config.continuousMode = false;
+    m_config.continuousMode = true;
 
 }
 
@@ -90,7 +90,7 @@ bool ConfigManager::load() {
     // 读不懂的值按默认处理：toInt 失败返回 0，直接夹取会变成最小字号
     m_config.uiFontSize = fontSizeOk ? std::clamp(fontSize, kUiFontMinSize, kUiFontMaxSize) : kUiFontBaseSize;
     m_config.replaceRules = s.value("replaceRules").toString();
-    m_config.continuousMode = s.value("continuousMode", false).toBool();
+    m_config.continuousMode = s.value("continuousMode", true).toBool();
     m_config.autoStopEnabled = s.value("autoStopEnabled", true).toBool();
     m_config.liveCaptionEnabled = s.value("liveCaptionEnabled", true).toBool();
     m_config.liveCaptionFontSize = s.value("liveCaptionFontSize", 12).toInt();

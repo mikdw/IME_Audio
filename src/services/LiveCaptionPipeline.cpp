@@ -39,6 +39,11 @@ LiveCaptionPipeline::LiveCaptionPipeline(AudioRecorderService* recorder, Workflo
     });
     connect(workflow, &WorkflowManager::utteranceFinished, m_model,
             [this](const QString& text, quint64 id) { m_model->onTranscribed(id, text); });
+    connect(workflow, &WorkflowManager::utteranceSettled, m_model, &LiveCaptionModel::markRow);
+    // 停止后丢掉的噪声、按太短取消的录音都不会有结果，回到空闲时一并撤掉
+    connect(workflow, &WorkflowManager::stateChanged, m_model, [this](WorkflowState state) {
+        if (state == WorkflowState::Idle) m_model->dropLiveText();
+    });
     transcription->setHotwordHintProvider([this]() { return m_model->pendingText(); });
     transcription->setStreamTextProvider([this]() -> std::function<QString()> {
         // 识别结果可能在字幕模型删掉之后才回来（退出时）

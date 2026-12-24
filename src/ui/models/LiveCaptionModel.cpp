@@ -78,6 +78,7 @@ void LiveCaptionModel::applyPartial(quint64 epoch, const QString &text)
     }
     if (!cutAlready && epoch == m_epoch) m_rawPartials[epoch] = t;
     if (m_filter && !t.isEmpty()) t = m_filter(t);
+    updateUnrowed(epoch, t);
 
     // 流式解码落后于切句：句尾几个字常在切句之后才解出来，按 epoch 找回那一句继续更新
     for (int i = m_sentences.size() - 1; i >= 0; --i) {
@@ -110,11 +111,18 @@ void LiveCaptionModel::onUtteranceReady(quint64 id, qint64 nowMs)
     } else {
         m_sentences.append({QString(), State::Pending, now, m_epoch, id});
     }
-    m_streamTexts.insert(id, { m_epoch, m_rawPartials.take(m_epoch) });
+    const QString raw = m_rawPartials.take(m_epoch);
+    if (!m_unrowed.isEmpty() && m_unrowed.last().id == 0 && m_unrowed.last().epoch == m_epoch) {
+        m_unrowed.last().id = id;
+    } else {
+        m_unrowed.append({ id, m_epoch, m_filter && !raw.isEmpty() ? m_filter(raw) : raw });
+    }
+    m_streamTexts.insert(id, { m_epoch, raw });
     ++m_epoch;
     m_held = {};
     emit epochChanged(m_epoch);
     touch();
+    emit liveTextChanged();
 }
 
 void LiveCaptionModel::onTranscribed(quint64 id, const QString &finalText, qint64 nowMs)
@@ -122,6 +130,12 @@ void LiveCaptionModel::onTranscribed(quint64 id, const QString &finalText, qint6
     const qint64 now = resolveNow(nowMs);
     const QString t = finalText.trimmed();
     m_streamTexts.remove(id);
+    // 没翻译又被扣下的句子要等一会儿才有行，期间显示正式结果
+    for (Unrowed &u : m_unrowed) {
+        if (u.id != id || t.isEmpty() || u.text == t) continue;
+        u.text = t;
+        emit liveTextChanged();
+    }
 
     for (int i = 0; i < m_sentences.size(); ++i) {
         if (m_sentences[i].state != State::Pending || m_sentences[i].id != id) continue;
@@ -164,9 +178,58 @@ void LiveCaptionModel::clear()
     m_held = {};
     m_streamTexts.clear();
     m_rawPartials.clear();
+    const bool hadLive = !m_unrowed.isEmpty();
+    m_unrowed.clear();
     emit epochChanged(m_epoch);
     if (had) touch();
     else m_expireTimer->stop();
+    if (hadLive) emit liveTextChanged();
+}
+
+void LiveCaptionModel::updateUnrowed(quint64 epoch, const QString &text)
+{
+    if (text.isEmpty()) return;
+    for (int i = m_unrowed.size() - 1; i >= 0; --i) {
+        Unrowed &u = m_unrowed[i];
+        if (u.epoch != epoch) continue;
+        if (u.text == text) return;
+        u.text = text;
+        emit liveTextChanged();
+        return;
+    }
+    // 和字幕一样：没确认在说话时出的字先不显示（applyPartial 会留着，开口后补进来）
+    if (epoch != m_epoch || !m_speaking) return;
+    m_unrowed.append({ 0, epoch, text });
+    emit liveTextChanged();
+}
+
+QString LiveCaptionModel::liveText() const
+{
+    QString out;
+    for (const Unrowed &u : m_unrowed) {
+        if (u.text.isEmpty()) continue;
+        out += separatorBetween(out, u.text) + u.text;
+    }
+    return out;
+}
+
+void LiveCaptionModel::markRow(quint64 id)
+{
+    for (int i = 0; i < m_unrowed.size(); ++i) {
+        if (m_unrowed[i].id != id) continue;
+        m_unrowed.removeAt(i);
+        emit liveTextChanged();
+        return;
+    }
+}
+
+void LiveCaptionModel::dropLiveText()
+{
+    m_speaking = false;
+    m_held = {};
+    if (m_unrowed.isEmpty()) return;
+    m_unrowed.clear();
+    emit liveTextChanged();
 }
 
 QString LiveCaptionModel::takeStreamText(quint64 id)

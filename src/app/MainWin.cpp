@@ -1696,6 +1696,7 @@ void MainWin::setupListenChannel() {
         m_transcriptWidget->setListenDevices(names, s.value("liveTranscript/listenDevice", preferred).toString());
     };
     fillDevices();
+    m_transcriptWidget->setCaptionModels(m_captionModel, m_listen->captionModel());
     connect(new QMediaDevices(this), &QMediaDevices::audioInputsChanged, this, fillDevices);
     connect(m_transcriptWidget, &LiveTranscriptWidget::listenDeviceChosen, this, [this](const QString& device) {
         m_listen->stop();
@@ -1722,10 +1723,20 @@ void MainWin::updateLiveMode() {
 void MainWin::startLive() {
     using Mode = LiveTranscriptWidget::Mode;
     const Mode mode = m_transcriptWidget->mode();
-    if (mode != Mode::ListenOnly && !startDictation()) return;
-    if (mode == Mode::Single) return;
+    const AppConfig& config = ConfigManager::instance().config();
+    const QString device = m_transcriptWidget->listenDevice();
+    if (mode == Mode::ListenOnly) {
+        // 没选收对方声音的设备，或选的就是录音设备（比如直接录虚拟声卡）：按听写来，用我的识别语言，结果照样上页面。
+        // 录音设备是「系统默认」时不去猜它此刻是哪一个：明确选了听对方的设备，就按对方的语言识别
+        if (device.isEmpty() || device == config.audio.deviceName) {
+            startDictation();
+            return;
+        }
+    } else if (!startDictation() || mode == Mode::Single) {
+        return;
+    }
     if (m_fileWidget->isBusy()) return;
-    m_listen->start(ConfigManager::instance().config(), m_transcriptWidget->listenDevice());
+    m_listen->start(config, device);
 }
 
 void MainWin::stopLive() {
@@ -2689,7 +2700,7 @@ void MainWin::switchCallScene(CallScene scene)
     const bool fromDaily = m_callScene->scene() == CallScene::Daily;
     if (fromDaily && scene != CallScene::Daily) {
         m_translateBeforeCall = ui->translate_enabled_checkbox->isChecked();
-        m_continuousBeforeCall = ui->autiomatic_monitoring_checkbox->isChecked();
+        m_continuousBeforeCall = m_transcriptWidget->autoListenCheckBox()->isChecked();
     }
     m_callScene->setScene(scene, ui->recording_equ_comb->currentText());
 }
@@ -2707,10 +2718,10 @@ void MainWin::applyCallScene(CallScene scene)
     m_workflow->setInjectEnabled(!inCall && m_transcriptWidget->injectToForeground());
     if (inCall) {
         ui->translate_enabled_checkbox->setChecked(true);
-        ui->autiomatic_monitoring_checkbox->setChecked(true);
+        m_transcriptWidget->autoListenCheckBox()->setChecked(true);
     } else if (wasInCall) {
         ui->translate_enabled_checkbox->setChecked(m_translateBeforeCall);
-        ui->autiomatic_monitoring_checkbox->setChecked(m_continuousBeforeCall);
+        m_transcriptWidget->autoListenCheckBox()->setChecked(m_continuousBeforeCall);
     }
 }
 

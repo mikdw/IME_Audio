@@ -68,6 +68,7 @@ public:
 class WorkflowManagerTest : public ::testing::Test {
 protected:
     void SetUp() override {
+        config.continuousMode = false;   // 这组用例按“转完即结束”的单次模式写；默认值已改为打开
         rec = new FakeRecorder;
         trans = new FakeTranscription;
         sherpa = new FakeSherpaModel;

@@ -9,6 +9,7 @@ class OrderedResults
 {
 public:
     quint64 reserve() { return m_next++; }
+    quint64 next() const { return m_next; }
 
     // 返回 false 表示该序号已完成过或不存在，结果被丢弃
     bool complete(quint64 seq, T value)

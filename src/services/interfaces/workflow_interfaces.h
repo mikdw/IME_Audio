@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QVector>
 #include <QString>
+#include <optional>
 #include "config/AppConfig.h"
 
 // 录音层依赖接口：WorkflowManager 只通过此接口驱动录音、接收上行信号。
@@ -40,6 +41,9 @@ public:
 
     virtual void transcribe(const QByteArray &pcmData, int sampleRate,
                             int channels, int bitsPerSample) = 0;
+
+    // 下一次 transcribe 会分到的识别序号；界面靠它把 transcriptionPending 对回是哪一段录音
+    virtual std::optional<quint64> nextSequence() const { return std::nullopt; }
 
 signals:
     void transcriptionFinished(bool success, const QString &rawText,

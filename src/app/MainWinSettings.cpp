@@ -8,6 +8,7 @@
 #include "sherpa/SherpaManager.h"
 #include "utils/Logger.h"
 #include "ui/controls/SettingsBinder.h"
+#include "ui/pages/LiveTranscriptWidget.h"
 #include "ui/format/CaptionPlacement.h"
 #include "ui/pages/FileTranscribeWidget.h"
 #include "ui/controls/ControlBar.h"
@@ -57,7 +58,7 @@ void MainWin::registerSettings()
         [](AppConfig& c, const QString& v) { c.geminiKey = v; },
         Opt{ Apply::OnCommit });
 
-    s->bind(ui->autiomatic_monitoring_checkbox,
+    s->bind(m_transcriptWidget->autoListenCheckBox(),
         [](const AppConfig& c) { return c.continuousMode.load(); },
         [](AppConfig& c, bool v) { c.continuousMode = v; },
         Opt{ Apply::Instant, kRecorder, true });

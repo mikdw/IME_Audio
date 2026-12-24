@@ -2,6 +2,7 @@
 #define WORKFLOWMANAGER_H
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QQueue>
@@ -77,6 +78,9 @@ signals:
     // merged：这一句是扣下的上一段拼上本段重识别的
     void utteranceAccepted(quint64 id, bool merged);
     void utteranceFinished(const QString &finalText, quint64 id);
+    // 这一句已经作为一行交给界面（或确定不会有行）：实时转录页的“正在说的话”随之撤掉它。
+    // 紧跟在让界面加行的信号之后同步发出，两处之间不会重绘
+    void utteranceSettled(quint64 id);
     void errorOccurred(const QString &title, const QString &cause = {});
     void injectFailed(const QString &text);
     // 缺系统权限单独报，不走 errorOccurred：界面要给常驻的提示窗。每次录音最多各一次
@@ -135,15 +139,20 @@ private:
         int sampleRate = 0;
         bool merged = false;
         QString heldText;   // 合并识别失败时退回扣下的原文
+        quint64 heldId = 0;
     };
     struct Held {
         QString text;
         Audio audio;
         int gapMs = 0;
+        quint64 id = 0;
     };
-    bool tryHold(const QString& rawText, const QString& finalText, const Audio& audio, int gapMs);
+    bool tryHold(const QString& rawText, const QString& finalText, const Audio& audio, int gapMs, quint64 id);
     void releaseHeld();
     void deliver(const QString& finalText, int gapMs);
+    void settle(quint64 id);
+    void settleSequence(quint64 seq) { settle(m_sequenceIds.take(seq)); }
+    QHash<quint64, quint64> m_sequenceIds;   // 识别序号 → 句子 id
     std::function<float(const QString&)> m_completionScorer;
     QQueue<Audio> m_utteranceAudio;
     std::optional<Held> m_held;

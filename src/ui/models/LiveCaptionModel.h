@@ -48,6 +48,14 @@ public:
     // 这一句是两段音频合并重识别的，流式文字只有后半段，不能顶替
     void discardStreamText(quint64 id) { m_streamTexts.remove(id); }
 
+    // 实时转录页的“正在说的话”：还没有成为列表里一行的文字，按说话顺序——先是已切出、等结果的句子，
+    // 再是正在说的这句。和上面悬浮字幕的内容分开记：字幕只留当前一句，这里识别得再慢也一句不丢
+    QString liveText() const;
+    // 这一句已经在列表里有行了（或不会有行了）
+    void markRow(quint64 id);
+    // 会话结束：剩下的都不会再变成行
+    void dropLiveText();
+
     QVector<Segment> segments() const;
     QString plainText() const;
     // 刚切出、正送去转录的那一句的流式文字；没有（字幕没开、流式模型没出字）返回空。供按读音挑热词用
@@ -61,12 +69,16 @@ public:
 signals:
     void changed();
     void epochChanged(quint64 epoch);
+    void liveTextChanged();
 
 private:
     static qint64 resolveNow(qint64 nowMs);
     void touch();
     void applyPartial(quint64 epoch, const QString &text);
+    void updateUnrowed(quint64 epoch, const QString &text);
 
+    struct Unrowed { quint64 id = 0; quint64 epoch = 0; QString text; };   // id 0：正在说，还没切出
+    QVector<Unrowed> m_unrowed;
     QVector<Sentence> m_sentences;
     quint64 m_epoch = 0;
     bool m_speaking = false;

@@ -72,7 +72,9 @@ void TranscriptLineModel::addPending(quint64 key, const QString& text, const QTi
     const QString t = singleLine(text);
     if (t.isEmpty()) return;
     int row = m_entries.size();
-    while (row > 0 && m_entries.at(row - 1).waiting && m_entries.at(row - 1).key > key) --row;
+    // 最高位区分听写和听对方两条通道：两边的序号各自从 0 数，只在同一通道内排序
+    while (row > 0 && m_entries.at(row - 1).waiting && m_entries.at(row - 1).key > key
+           && (m_entries.at(row - 1).key >> 63) == (key >> 63)) --row;
     beginInsertRows({}, row, row);
     Entry e;
     e.time = time;

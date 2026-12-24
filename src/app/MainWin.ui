@@ -218,39 +218,13 @@
                     <number>10</number>
                    </property>
                    <item row="0" column="0">
-                    <widget class="QLabel" name="label_21">
-                     <property name="text">
-                      <string>Automatic Monitoring</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item row="0" column="1" alignment="Qt::AlignmentFlag::AlignLeft">
-                    <widget class="AnimatedCheckBox" name="autiomatic_monitoring_checkbox">
-                     <property name="sizePolicy">
-                      <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
-                       <horstretch>0</horstretch>
-                       <verstretch>0</verstretch>
-                      </sizepolicy>
-                     </property>
-                     <property name="toolTip">
-                      <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;continues automatically after identification&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-                     </property>
-                     <property name="text">
-                      <string/>
-                     </property>
-                     <property name="tristate">
-                      <bool>false</bool>
-                     </property>
-                    </widget>
-                   </item>
-                   <item row="0" column="3">
                     <widget class="QLabel" name="label_7">
                      <property name="text">
                       <string>CPU Thread Number</string>
                      </property>
                     </widget>
                    </item>
-                   <item row="0" column="4">
+                   <item row="0" column="1">
                     <widget class="QSpinBox" name="cpu_thread_number_spin">
                      <property name="sizePolicy">
                       <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
@@ -348,7 +322,7 @@
                    <item row="2" column="4">
                     <widget class="QSpinBox" name="longest_recording_spin">
                      <property name="toolTip">
-                      <string>Auto monitoring only: a sentence longer than this is cut and recognized in pieces</string>
+                      <string>Auto listen only: a sentence longer than this is cut and recognized in pieces</string>
                      </property>
                      <property name="sizePolicy">
                       <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
