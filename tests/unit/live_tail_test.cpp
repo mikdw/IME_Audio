@@ -260,6 +260,48 @@ TEST(LiveListFollow, StaysAtTheEndWhenTheWindowTheFontOrTheLayoutChanges)
     }
 }
 
+// 切到别的标签页期间来的句子和译文，回来时按同样的规则处理
+TEST(LiveListFollow, WhatArrivesWhileThePageIsHiddenFollowsTheSameRule)
+{
+    for (const bool reading : { false, true }) {
+        SCOPED_TRACE(reading);
+        LiveTranscriptWidget page;
+        fill(page, LiveTranscriptWidget::Mode::ListenOnly);
+        page.appendPending(0, "waiting for its translation");
+        for (int i = 0; i < 40; ++i) page.appendListenResult(QString("later line %1").arg(i));
+        QListView* list = view(page);
+        toEnd(list);
+        const QModelIndex row = list->model()->index(list->model()->rowCount() - 20, 0);
+        if (reading) list->scrollTo(row, QAbstractItemView::PositionAtTop);
+        settle();
+        const int top = list->visualRect(row).top();
+        page.hide();
+        page.completePending(0, "waiting for its translation", kLong);
+        page.appendListenResult("arrived while hidden");
+        page.show();
+        settle();
+        if (reading) EXPECT_EQ(list->visualRect(row).top(), top);
+        else EXPECT_TRUE(atEnd(list));
+    }
+}
+
+TEST(LiveListFollow, SwitchingTheLayoutResizesTheRows)
+{
+    LiveTranscriptWidget page;
+    fill(page, LiveTranscriptWidget::Mode::ListenOnly);
+    page.appendUtterance("original", "translation");
+    QListView* list = view(page);
+    auto* layout = page.findChild<QComboBox*>("live_layout_combo");
+    const QModelIndex row = list->model()->index(list->model()->rowCount() - 1, 0);
+    const auto height = [&](const char* mode) {
+        layout->setCurrentIndex(layout->findData(mode));
+        settle();
+        return list->visualRect(row).height();
+    };
+    EXPECT_GT(height("stacked"), height("side"));
+    EXPECT_GT(height("stacked"), height("side"));
+}
+
 TEST(LiveListFollow, NothingMovesTheRowBeingRead)
 {
     LiveTranscriptWidget page;

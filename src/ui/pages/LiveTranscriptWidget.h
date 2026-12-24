@@ -125,7 +125,6 @@ private:
     void fillSpeakTargets();
     void positionLanguagePill();
     void updateLiveTails();
-    // 列表停在末尾时才跟随新内容；用户往上翻看、或正在改某一句时不抢走位置
     void updateLanguageLabels();
     void updateCopyButtonWidth();
     void pickSourceLanguage();
@@ -139,7 +138,7 @@ private:
     // 双击某一侧：在原位叠一个编辑框修正文字，Enter / 失去焦点提交，Esc 放弃
     void beginEdit(int row, bool translation);
     void endEdit(bool commit);
-    // 重新排版左栏，编辑框跟着它那一行走
+    // 列表重排之后，让编辑框回到它那一行上
     void placeEditor();
     void exportText();
     void scheduleSave();

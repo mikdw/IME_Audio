@@ -392,15 +392,18 @@ QList<QByteArray> SpeechSegmenter::finishSession(QList<qint64>* ends)
 
 bool SpeechSegmenter::hearsSpeech(const QByteArray& pcm)
 {
-    if (!m_faintVad) return true;
+    if (!m_faintVad || !m_pauseVad) return true;
     const auto* samples = reinterpret_cast<const int16_t*>(pcm.constData());
     const qsizetype count = pcm.size() / 2;
     std::vector<float> window(512);
     m_faintVad->Reset();
+    m_pauseVad->Reset();
     for (qsizetype i = 0; i + qsizetype(window.size()) <= count; i += qsizetype(window.size())) {
         for (size_t k = 0; k < window.size(); ++k) window[k] = samples[i + qsizetype(k)] / 32768.0f;
-        m_faintVad->AcceptWaveform(window.data(), static_cast<int32_t>(window.size()));
-        if (m_faintVad->IsDetected()) return true;
+        for (auto* vad : { m_faintVad.get(), m_pauseVad.get() }) {
+            vad->AcceptWaveform(window.data(), static_cast<int32_t>(window.size()));
+            if (vad->IsDetected()) return true;
+        }
     }
     return false;
 }

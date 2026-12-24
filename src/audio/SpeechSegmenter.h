@@ -74,8 +74,9 @@ private:
 
     static constexpr int kCutSearchMs = 10000;
     static constexpr int kPauseSilenceMs = 150;   // 找切点时，多长的静音算一次停顿
-    // 实测按住 1.8 秒、噪声比人声响 7 dB：断句用的门槛只认得出一半，这一组认得出 93%；
-    // 只有噪声时，嘈杂人群般的噪声误报约 4%，其他噪声没有误报
+    // hearsSpeech 用两组参数，任一组认得出就算有人声：这一组管被噪声盖住的话，m_pauseVad 管很短的单字（「不」「嗯」）。
+    // 实测按住 1.8 秒：噪声不大于人声时基本都认得出，大 7 dB 时约九成，再大就越来越靠不住；
+    // 只有噪声时，忽高忽低的噪声误报约 4%，平稳的噪声没有误报；背景音乐分不出来，会当成人声
     static constexpr float kFaintThreshold = 0.15f;
     static constexpr float kFaintSpeechSeconds = 0.2f;
     static constexpr int kPrePadMs = 300;

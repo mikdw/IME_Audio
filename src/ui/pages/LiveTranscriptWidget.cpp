@@ -370,7 +370,6 @@ QWidget* LiveTranscriptWidget::createPanes()
     m_mineDelegate->setStacked(true);
     m_mineList->setItemDelegate(m_mineDelegate);
     m_mineList->setModel(m_mineModel);
-    connect(m_mineModel, &QAbstractItemModel::dataChanged, m_mineList, [this]() { m_mineList->doItemsLayout(); });
     connect(m_mineModel, &QAbstractItemModel::rowsInserted, this, &LiveTranscriptWidget::updateButtons);
     connect(m_mineModel, &QAbstractItemModel::modelReset, this, &LiveTranscriptWidget::updateButtons);
 
