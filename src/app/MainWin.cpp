@@ -876,6 +876,9 @@ void MainWin::setupUiConnections(){
     });
     connect(m_snippetPaster, &SnippetPaster::errorOccurred, this,
             [this](const QString& title, const QString& cause) { notify(NotifyLevel::Error, title, cause); });
+    connect(m_snippetPaster, &SnippetPaster::accessibilityDenied, this, [this]() {
+        showPermissionNotice(PermissionNotice::Accessibility, PermissionNotice::Source::Snippet);
+    });
     connect(m_suggestBar, &SnippetSuggestBar::snippetClicked, m_snippetPaster, &SnippetPaster::paste);
     connect(m_suggestBar, &SnippetSuggestBar::visibilityChanged, m_liveOverlay, &LiveOverlay::setHideHeld);
 
@@ -2392,7 +2395,7 @@ void MainWin::notify(NotifyLevel level, const QString& titleCN, const QString& c
     }
 }
 
-void MainWin::showPermissionNotice(PermissionNotice::Permission permission)
+void MainWin::showPermissionNotice(PermissionNotice::Permission permission, PermissionNotice::Source source)
 {
     if (!m_permissionNotice) {
         // 不挂在主窗口下：主窗口收进托盘或处于横条模式时它也要看得见
@@ -2400,7 +2403,7 @@ void MainWin::showPermissionNotice(PermissionNotice::Permission permission)
         m_permissionNotice->setInjectSwitch(ui->inject_checkbox);
         m_permissionNotice->setGuideHost(this);
     }
-    m_permissionNotice->report(permission);
+    m_permissionNotice->report(permission, source);
 }
 
 void MainWin::onUpdateFound(const QString& version, const QString& downloadUrl, const QString& notes) {

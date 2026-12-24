@@ -3350,6 +3350,10 @@ May output empty or wrong-language text</source>
         <translation>没有它，识别出的文字无法输入到其他软件。转录照常进行，文字在「实时转录」页面上；最近一句也留在剪贴板里。</translation>
     </message>
     <message>
+        <source>Without it the snippet cannot be pasted into other apps. It is left on the clipboard for you to paste with Command+V (only the last part of a snippet with several parts).</source>
+        <translation>没有它无法把话术粘贴到其他软件。内容已放进剪贴板，可手动按 ⌘V 粘贴（含多项内容的话术只剩最后一项）。</translation>
+    </message>
+    <message>
         <source>Microphone</source>
         <translation>麦克风</translation>
     </message>

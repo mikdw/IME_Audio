@@ -38,7 +38,8 @@ QImage flattenOnWhite(const QImage& src) {
 }
 
 SnippetPaster::SnippetPaster(SnippetStore* store, QNetworkAccessManager* network, QObject* parent)
-    : QObject(parent), m_store(store), m_network(network) {}
+    : QObject(parent), m_store(store), m_network(network),
+      m_pasteText(&InputInjector::pasteText), m_accessibilityProbe(&PlatformPermissions::accessibilityStatus) {}
 
 void SnippetPaster::paste(const QString& itemId) {
     SnippetItem* item = m_store->findItemById(itemId);
@@ -106,7 +107,7 @@ void SnippetPaster::pasteLoaded(const QString& text, const QImage& image, const 
 
     QVector<std::function<bool()>> steps;
     if (hasImage && imageFirst) steps << [image]() { return InputInjector::pasteImage(image); };
-    if (hasText) steps << [text]() { return InputInjector::pasteText(text); };
+    if (hasText) steps << [paste = m_pasteText, text]() { return paste(text); };
     if (hasImage && !imageFirst) steps << [image]() { return InputInjector::pasteImage(image); };
     if (hasFile) steps << [filePath]() { return InputInjector::pasteFile(filePath); };
 
@@ -123,6 +124,12 @@ void SnippetPaster::pasteLoaded(const QString& text, const QImage& image, const 
 
     if (!ok) {
         LOG_WARN("Snippet paste failed");
+        if (m_accessibilityProbe() == PlatformPermissions::Status::Denied) {
+            // 提示窗让用户手动粘贴，剪贴板里要有内容
+            if (!hasImage && !hasFile && hasText) QGuiApplication::clipboard()->setText(text);
+            emit accessibilityDenied();
+            return;
+        }
 #ifdef Q_OS_WIN
         emit errorOccurred(tr("粘贴失败"), tr("无法向当前窗口发送粘贴操作，内容已留在剪贴板，可手动 Ctrl+V"));
 #else

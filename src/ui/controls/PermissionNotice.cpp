@@ -64,9 +64,8 @@ void PermissionNotice::setupUi()
     intro->setWordWrap(true);
     layout->addWidget(intro);
 
-    m_accessibility = addSection(QStringLiteral("accessibility"), tr("Accessibility"),
-        tr("Without it the text cannot be typed into other apps. Transcription continues and the text is on "
-           "the Live Transcript page; the latest sentence is also left on the clipboard."));
+    // 说明文字随来源变化，在 refresh() 里填
+    m_accessibility = addSection(QStringLiteral("accessibility"), tr("Accessibility"), {});
     m_hint = new QLabel(PermissionGuideDialog::staleEntryHint(), m_accessibility.box);
     m_hint->setObjectName(QStringLiteral("accessibility_hint"));
     m_hint->setWordWrap(true);
@@ -138,9 +137,10 @@ PermissionNotice::Section PermissionNotice::addSection(const QString& name, cons
     row->addWidget(s.button);
     column->addLayout(row);
 
-    auto* descLabel = new QLabel(description, s.box);
-    descLabel->setWordWrap(true);
-    column->addWidget(descLabel);
+    s.description = new QLabel(description, s.box);
+    s.description->setObjectName(name + QStringLiteral("_description"));
+    s.description->setWordWrap(true);
+    column->addWidget(s.description);
 
     static_cast<QVBoxLayout*>(layout())->addWidget(s.box);
     return s;
@@ -151,7 +151,7 @@ PlatformPermissions::Status PermissionNotice::status(Permission permission) cons
     return permission == Accessibility ? m_system.accessibilityStatus() : m_system.microphoneStatus();
 }
 
-void PermissionNotice::report(Permission permission)
+void PermissionNotice::report(Permission permission, Source source)
 {
     // Windows / Linux 是 NotRequired：永远走不到弹窗
     if (PermissionGuideDialog::isReady(status(permission))) return;
@@ -165,6 +165,7 @@ void PermissionNotice::report(Permission permission)
     }
 
     m_missing |= permission;
+    if (permission == Accessibility && source == Source::Dictation) m_typingBlocked = true;
     const bool wasVisible = isVisible();
     refresh();
     if (!wasVisible) {
@@ -188,12 +189,18 @@ void PermissionNotice::refresh()
         section.button->setVisible(!ready);
         return ready;
     };
+    m_accessibility.description->setText(m_typingBlocked
+        ? tr("Without it the text cannot be typed into other apps. Transcription continues and the text is on "
+             "the Live Transcript page; the latest sentence is also left on the clipboard.")
+        : tr("Without it the snippet cannot be pasted into other apps. It is left on the clipboard for you to "
+             "paste with Command+V (only the last part of a snippet with several parts)."));
     const bool accessibilityReady = update(m_accessibility, Accessibility);
     const bool microphoneReady = update(m_microphone, Microphone);
     const bool allReady = accessibilityReady && microphoneReady;
 
     m_hint->setVisible(!accessibilityReady);
-    m_viewOnlyBtn->setVisible(!accessibilityReady);
+    // “只看转录”关的是听写注入，对话术粘贴没有意义
+    m_viewOnlyBtn->setVisible(!accessibilityReady && m_typingBlocked);
     m_summary->setVisible(allReady);
     m_restartBtn->setVisible(allReady);
     fitToContent();
@@ -241,4 +248,5 @@ void PermissionNotice::hideEvent(QHideEvent* event)
     if (event->spontaneous()) return;   // 系统把应用整个隐藏时窗口还算开着
     m_pollTimer->stop();
     m_missing = {};
+    m_typingBlocked = false;
 }

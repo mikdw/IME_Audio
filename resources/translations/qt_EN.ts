@@ -3350,6 +3350,10 @@ May output empty or wrong-language text</translation>
         <translation>Without it the text cannot be typed into other apps. Transcription continues and the text is on the Live Transcript page; the latest sentence is also left on the clipboard.</translation>
     </message>
     <message>
+        <source>Without it the snippet cannot be pasted into other apps. It is left on the clipboard for you to paste with Command+V (only the last part of a snippet with several parts).</source>
+        <translation>Without it the snippet cannot be pasted into other apps. It is left on the clipboard for you to paste with Command+V (only the last part of a snippet with several parts).</translation>
+    </message>
+    <message>
         <source>Microphone</source>
         <translation>Microphone</translation>
     </message>

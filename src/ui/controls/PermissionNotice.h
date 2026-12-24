@@ -27,6 +27,9 @@ public:
     };
     Q_DECLARE_FLAGS(Permissions, Permission)
 
+    // 是什么操作碰上了缺权限：话术粘贴与转录无关，文字和按钮不同
+    enum class Source { Dictation, Snippet };
+
     // 系统调用可替换：测试不能依赖本机授权状态，更不能弹系统框、重启进程
     struct System {
         std::function<PlatformPermissions::Status()> accessibilityStatus;
@@ -46,7 +49,7 @@ public:
     void setGuideHost(QWidget* host) { m_guideHost = host; }
 
     // 报告一项缺失的权限；窗口已开着时并入同一个窗口
-    void report(Permission permission);
+    void report(Permission permission, Source source = Source::Dictation);
     Permissions missing() const { return m_missing; }
 
 protected:
@@ -58,6 +61,7 @@ private:
         QWidget* box = nullptr;
         QLabel* status = nullptr;
         QPushButton* button = nullptr;
+        QLabel* description = nullptr;
     };
 
     void setupUi();
@@ -69,6 +73,7 @@ private:
 
     System m_system;
     Permissions m_missing;
+    bool m_typingBlocked = false;   // 听写报过缺辅助功能：按听写的情形说明
     Section m_accessibility;
     Section m_microphone;
     QLabel* m_hint = nullptr;

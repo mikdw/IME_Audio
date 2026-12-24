@@ -1,6 +1,7 @@
 #pragma once
 #include <QDateTime>
 #include <QList>
+#include <QPersistentModelIndex>
 #include <QPointer>
 #include <QWidget>
 #include "ui/controls/AnimatedCheckbox.h"
@@ -125,6 +126,8 @@ private:
     void fillSpeakTargets();
     void positionLanguagePill();
     void updateLiveTails();
+    // 列表停在末尾时才跟随新内容；用户往上翻看、或正在改某一句时不抢走位置
+    bool followsEnd(const QListView* list) const;
     void updateLanguageLabels();
     void updateCopyButtonWidth();
     void pickSourceLanguage();
@@ -138,6 +141,8 @@ private:
     // 双击某一侧：在原位叠一个编辑框修正文字，Enter / 失去焦点提交，Esc 放弃
     void beginEdit(int row, bool translation);
     void endEdit(bool commit);
+    // 重新排版左栏，编辑框跟着它那一行走
+    void relayoutList();
     void exportText();
     void scheduleSave();
     void flushSave();
@@ -201,7 +206,9 @@ private:
     std::unique_ptr<TranscriptStore> m_store;
     QTimer* m_saveTimer = nullptr;
     QPlainTextEdit* m_editor = nullptr;
-    int m_editRow = -1;
+    QPersistentModelIndex m_editIndex;
+    bool m_editFollowedEnd = false;   // 开始编辑时列表停在末尾，改完接着跟随
+    bool m_relayingOut = false;       // 排版引起的滚动不算用户翻页，不能提交编辑
     bool m_editTranslation = false;
 
     bool m_recording = false;

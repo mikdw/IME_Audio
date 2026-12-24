@@ -7,6 +7,9 @@
 #include <QFrame>
 #include <QLabel>
 #include <QListView>
+#include <QMouseEvent>
+#include <QPlainTextEdit>
+#include <QScrollBar>
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -98,7 +101,321 @@ TranscriptLineModel* rows(LiveTranscriptWidget& page, const char* list = "live_t
     return static_cast<TranscriptLineModel*>(page.findChild<QListView*>(list)->model());
 }
 
+QListView* view(LiveTranscriptWidget& page, const char* name = "live_transcript_list")
+{
+    return page.findChild<QListView*>(name);
+}
+
+void settle()
+{
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+    QCoreApplication::processEvents();
+}
+
+// 显示出来并灌到出滚动条；序号从 100 起，不和用例里的撞
+void fill(LiveTranscriptWidget& page, LiveTranscriptWidget::Mode mode)
+{
+    page.setMode(mode);
+    page.resize(700, 400);
+    page.show();
+    settle();
+    for (int i = 0; i < 40; ++i) {
+        page.appendListenResult(QString("their line %1").arg(i));
+        page.appendUtterance(QString("my line %1").arg(i));
+    }
+    settle();
+}
+
+bool atEnd(QListView* list)
+{
+    settle();
+    return list->verticalScrollBar()->value() == list->verticalScrollBar()->maximum();
+}
+
+void toEnd(QListView* list)
+{
+    list->scrollToBottom();
+    settle();
+    ASSERT_GT(list->verticalScrollBar()->maximum(), 100);
+}
+
+void readUp(QListView* list)
+{
+    toEnd(list);
+    list->verticalScrollBar()->setValue(0);
+}
+
+int value(QListView* list)
+{
+    settle();
+    return list->verticalScrollBar()->value();
+}
+
+const QString kLong = QStringLiteral("a long translation that wraps ").repeated(12);
+
+// 在某一行的原文上双击，返回弹出的编辑框
+QPlainTextEdit* editRow(LiveTranscriptWidget& page, int row)
+{
+    QListView* list = view(page);
+    const QRect r = list->visualRect(list->model()->index(row, 0));
+    for (int x = r.left() + 40; x < r.right(); x += 10) {
+        const QPointF pos(x, r.top() + 12);
+        QMouseEvent click(QEvent::MouseButtonDblClick, pos, list->viewport()->mapToGlobal(pos),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(list->viewport(), &click);
+        if (auto* editor = list->viewport()->findChild<QPlainTextEdit*>()) return editor;
+    }
+    return nullptr;
+}
+
+void press(QWidget* target, int key)
+{
+    QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+    QCoreApplication::sendEvent(target, &event);
+}
+
+// 编辑框罩在这一行上
+bool covers(QPlainTextEdit* editor, LiveTranscriptWidget& page, int row)
+{
+    settle();
+    QListView* list = view(page);
+    const QRect r = list->visualRect(list->model()->index(row, 0));
+    return qAbs(editor->geometry().top() - r.top()) < 20 && list->viewport()->rect().intersects(r);
+}
+
 } // namespace
+
+TEST(LiveListFollow, NewAndLateRowsFollowOnlyWhenTheListWasAtTheEnd)
+{
+    using Mode = LiveTranscriptWidget::Mode;
+    for (const Mode mode : { Mode::ListenOnly, Mode::Dual }) {
+        LiveTranscriptWidget page;
+        fill(page, mode);
+        QListView* theirs = view(page);
+        QListView* mine = mode == Mode::Dual ? view(page, "live_listen_list") : theirs;
+        SCOPED_TRACE(int(mode));
+        quint64 seq = 0;
+        const auto steps = [&](const auto& check) {
+            page.appendListenPending(seq, "their pending");
+            check(theirs);
+            page.completeListenPending(seq, "their pending", kLong);
+            check(theirs);
+            page.completeListenPending(seq + 1, "their lost", "their lost translated");
+            check(theirs);
+            page.appendListenResult(QString("their result %1").arg(seq));
+            check(theirs);
+            page.appendPending(seq, "my pending");
+            check(mine);
+            page.completePending(seq, "my pending", kLong);
+            check(mine);
+            page.completePending(seq + 1, "my lost", "my lost translated");
+            check(mine);
+            page.appendUtterance("my utterance");
+            check(mine);
+            seq += 10;
+        };
+        toEnd(theirs);
+        toEnd(mine);
+        steps([](QListView* list) { EXPECT_TRUE(atEnd(list)) << list->model()->rowCount(); });
+        readUp(mine);
+        readUp(theirs);
+        steps([](QListView* list) { EXPECT_EQ(value(list), 0) << list->model()->rowCount(); });
+    }
+}
+
+TEST(LiveListFollow, TranslationAfterAModeChangeStillFollowsTheRowsOwnList)
+{
+    LiveTranscriptWidget page;
+    fill(page, LiveTranscriptWidget::Mode::ListenOnly);
+    page.appendPending(0, "my pending");   // 进左栏
+    page.setMode(LiveTranscriptWidget::Mode::Dual);
+    QListView* theirs = view(page);
+    toEnd(theirs);
+    page.completePending(0, "my pending", kLong);
+    EXPECT_EQ(rows(page)->translationAt(rows(page)->rowCount() - 1), kLong.trimmed());
+    EXPECT_TRUE(atEnd(theirs));
+}
+
+TEST(LiveListFollow, TheLiveAreaGrowingOrShrinkingKeepsTheEndOnlyIfItWasThere)
+{
+    using Mode = LiveTranscriptWidget::Mode;
+    for (const Mode mode : { Mode::ListenOnly, Mode::Dual }) {
+        LiveTranscriptWidget page;
+        fill(page, mode);
+        QListView* theirs = view(page);
+        QListView* mine = view(page, mode == Mode::Dual ? "live_listen_list" : "live_transcript_list");
+        SCOPED_TRACE(int(mode));
+        toEnd(theirs);
+        toEnd(mine);
+        page.setRecording(true);
+        EXPECT_TRUE(atEnd(theirs));
+        EXPECT_TRUE(atEnd(mine));
+        page.setRecording(false);
+        EXPECT_TRUE(atEnd(theirs));
+        EXPECT_TRUE(atEnd(mine));
+        readUp(mine);
+        readUp(theirs);
+        page.setRecording(true);
+        EXPECT_EQ(value(theirs), 0);
+        EXPECT_EQ(value(mine), 0);
+        page.setRecording(false);
+        EXPECT_EQ(value(theirs), 0);
+        EXPECT_EQ(value(mine), 0);
+    }
+}
+
+TEST(LiveTail, PaintsTheLastTwoLinesAndFollowsTheFont)
+{
+    LiveTranscriptWidget page;
+    page.resize(700, 400);
+    page.show();
+    page.setRecording(true);
+    settle();
+    QLabel* live = tail(page);
+    const auto paint = [live](const QStringList& lines) {
+        live->setText(lines.join(QChar::LineSeparator));
+        return live->grab().toImage();
+    };
+    const QImage last = paint({ "three three", "four" });
+    EXPECT_EQ(paint({ "one", "two two", "three three", "four" }), last);
+    EXPECT_NE(paint({ "one", "two two" }), last);
+
+    for (const int pixels : { 30, 12 }) {
+        QFont font = live->font();
+        font.setPixelSize(pixels);
+        live->setFont(font);
+        settle();
+        EXPECT_EQ(live->height(), 2 * live->fontMetrics().lineSpacing() + 12) << pixels;
+    }
+}
+
+TEST(LiveTail, ModeChangeRedistributesTheTextAtOnceAndTheirsComesFirst)
+{
+    Channel mic, other;
+    LiveTranscriptWidget page;
+    page.setCaptionModels(&mic.caption, &other.caption);
+    page.setMode(LiveTranscriptWidget::Mode::ListenOnly);
+    mic.speak("mine");
+    other.speak("theirs");
+    EXPECT_EQ(tail(page)->text(), "theirs mine");
+    page.setMode(LiveTranscriptWidget::Mode::Dual);
+    EXPECT_EQ(tail(page)->text(), "theirs");
+    EXPECT_EQ(tail(page, "live_mine_tail")->text(), "mine");
+    page.setMode(LiveTranscriptWidget::Mode::ListenOnly);
+    EXPECT_EQ(tail(page)->text(), "theirs mine");
+    EXPECT_TRUE(tail(page, "live_mine_tail")->isHidden());
+}
+
+TEST(LiveBarLayout, ALanguageChangeAloneMovesThePillWhereItBelongs)
+{
+    UiFont::setCurrent(QString(), kUiFontMaxSize);
+    const QFont oldFont = QApplication::font();
+    QFont font = oldFont;
+    font.setPixelSize(kUiFontMaxSize);
+    QApplication::setFont(font);
+    const auto pillOf = [](LiveTranscriptWidget& page) { return page.findChild<QFrame*>("lang_pill")->geometry(); };
+    int differing = 0;
+    for (int width = 600; width <= 1500; width += 20) {
+        LiveTranscriptWidget changed, fresh;
+        const auto open = [width](LiveTranscriptWidget& page, const QString& name) {
+            page.setLanguagePair(name, name);
+            page.resize(width, 400);
+            page.show();
+            settle();
+        };
+        open(changed, "A");
+        open(fresh, "Portuguese");
+        const QRect shortNames = pillOf(changed);
+        changed.setLanguagePair("Portuguese", "Portuguese");
+        settle();
+        EXPECT_EQ(pillOf(changed), pillOf(fresh)) << width;
+        if (shortNames != pillOf(fresh)) ++differing;
+    }
+    EXPECT_GT(differing, 0) << "没有哪个宽度受语言名影响，上面什么也没测到";
+    QApplication::setFont(oldFont);
+    UiFont::setCurrent(QString(), kUiFontBaseSize);
+    UiFont::refresh();
+}
+
+TEST(LiveVoiceState, FollowsTheRowWhenTheModeChangesDuringPlayback)
+{
+    LiveTranscriptWidget page;
+    page.setMode(LiveTranscriptWidget::Mode::Dual);
+    page.appendPending(0, "my sentence");
+    page.setVoiceState(0, VoiceState::Playing);
+    page.setMode(LiveTranscriptWidget::Mode::Single);
+    page.setVoiceState(0, VoiceState::Done);
+    EXPECT_EQ(rows(page, "live_listen_list")->index(0).data(TranscriptLineModel::VoiceRole).toInt(), int(VoiceState::Done));
+}
+
+TEST(LiveEdit, StaysOnItsRowWhenAnEarlierSentenceIsInsertedAbove)
+{
+    LiveTranscriptWidget page;
+    fill(page, LiveTranscriptWidget::Mode::ListenOnly);
+    page.appendPending(5, "fifth");
+    QListView* list = view(page);
+    toEnd(list);
+    QPlainTextEdit* editor = editRow(page, list->model()->rowCount() - 1);
+    ASSERT_TRUE(editor);
+    ASSERT_EQ(editor->toPlainText(), "fifth");
+    editor->setPlainText("fifth, edited");
+
+    page.appendPending(4, "fourth");   // 晚到的原文按序号插在前面
+    const int count = list->model()->rowCount();
+    ASSERT_EQ(rows(page)->textAt(count - 2), "fourth");
+    EXPECT_TRUE(covers(editor, page, count - 1));
+    page.appendListenResult("their next");
+    EXPECT_TRUE(covers(editor, page, count - 1));
+    page.setRecording(true);
+    EXPECT_TRUE(covers(editor, page, count - 1));
+    page.setRecording(false);
+    EXPECT_TRUE(covers(editor, page, count - 1));
+
+    for (int i = 0; i < 5; ++i) page.appendListenResult(QString("more %1").arg(i));
+    // 新句子和“正在说的话”都不能把没改完的内容提交掉
+    EXPECT_EQ(rows(page)->textAt(count - 1), "fifth");
+    EXPECT_FALSE(atEnd(list));
+
+    press(editor, Qt::Key_Return);
+    EXPECT_EQ(rows(page)->textAt(count - 2), "fourth");
+    EXPECT_EQ(rows(page)->textAt(count - 1), "fifth, edited");
+    EXPECT_TRUE(atEnd(list)) << "开始编辑时停在末尾，改完接着跟随";
+}
+
+TEST(LiveEdit, InTheMiddleOfTheListTheInsertMovesTheEditorWithItsRow)
+{
+    LiveTranscriptWidget page;
+    page.setMode(LiveTranscriptWidget::Mode::ListenOnly);
+    page.resize(700, 400);
+    page.show();
+    // 只有末尾连着的几句都在等译文时，晚到的原文才会插到中间
+    for (int i = 5; i < 35; ++i) page.appendPending(i, QString("line %1").arg(i));
+    settle();
+    view(page)->verticalScrollBar()->setValue(0);
+    QPlainTextEdit* editor = editRow(page, 0);
+    ASSERT_TRUE(editor);
+    page.appendPending(4, "fourth");
+    EXPECT_TRUE(covers(editor, page, 1));
+    editor->setPlainText("edited");
+    press(editor, Qt::Key_Return);
+    EXPECT_EQ(rows(page)->textAt(0), "fourth");
+    EXPECT_EQ(rows(page)->textAt(1), "edited");
+    EXPECT_EQ(value(view(page)), 0) << "开始编辑时就没停在末尾";
+}
+
+TEST(LiveEdit, IsGivenUpWhenTheTranscriptIsCleared)
+{
+    LiveTranscriptWidget page;
+    fill(page, LiveTranscriptWidget::Mode::ListenOnly);
+    toEnd(view(page));
+    QPlainTextEdit* editor = editRow(page, rows(page)->rowCount() - 1);
+    ASSERT_TRUE(editor);
+    editor->setPlainText("must not survive");
+    rows(page)->clear();
+    page.appendUtterance("new line");
+    press(editor, Qt::Key_Return);
+    EXPECT_EQ(rows(page)->textAt(0), "new line");
+}
 
 TEST(LiveCaptionLiveText, KeepsEveryUnfinishedSentenceInOrderUntilItBecomesARow)
 {

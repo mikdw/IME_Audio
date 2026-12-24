@@ -6,6 +6,8 @@
 #include <QObject>
 #include <QString>
 
+#include "utils/PlatformPermissions.h"
+
 class QMimeData;
 class QNetworkAccessManager;
 class SnippetStore;
@@ -19,11 +21,16 @@ class SnippetPaster : public QObject {
 
 signals:
     void errorOccurred(const QString& title, const QString& cause = {});
+    // 缺辅助功能权限贴不出去：由宿主弹权限提示窗，不再另报错误
+    void accessibilityDenied();
 
 public:
     SnippetPaster(SnippetStore* store, QNetworkAccessManager* network, QObject* parent = nullptr);
 
     void paste(const QString& itemId);
+    // 测试用：不能真的向前台窗口发按键，也不能依赖本机授权状态
+    void setTextPaster(std::function<bool(const QString&)> paster) { m_pasteText = std::move(paster); }
+    void setAccessibilityProbe(std::function<PlatformPermissions::Status()> probe) { m_accessibilityProbe = std::move(probe); }
     QMimeData* createDragMime(const QString& itemId) const;
 
 private:
@@ -32,6 +39,8 @@ private:
 
     SnippetStore* m_store = nullptr;
     QNetworkAccessManager* m_network = nullptr;
+    std::function<bool(const QString&)> m_pasteText;
+    std::function<PlatformPermissions::Status()> m_accessibilityProbe;
 };
 
 #endif // SNIPPETPASTER_H

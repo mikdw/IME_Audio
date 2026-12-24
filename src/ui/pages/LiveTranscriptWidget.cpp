@@ -35,6 +35,7 @@
 #include <QApplication>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
@@ -314,11 +315,15 @@ void LiveTranscriptWidget::setupUi()
     // 手动改了文字：按钮状态（有没有译文）、自动保存、行高都要跟着更新
     connect(m_model, &QAbstractItemModel::dataChanged, this, &LiveTranscriptWidget::updateButtons);
     connect(m_model, &QAbstractItemModel::dataChanged, this, &LiveTranscriptWidget::scheduleSave);
-    connect(m_model, &QAbstractItemModel::dataChanged, this, [this]() { m_list->doItemsLayout(); });
+    connect(m_model, &QAbstractItemModel::dataChanged, this, &LiveTranscriptWidget::relayoutList);
+    // 晚到的原文可能插在正在编辑的那一行前面
+    for (auto signal : { &QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved }) {
+        connect(m_model, signal, this, [this]() { if (m_editor) relayoutList(); });
+    }
     connect(m_model, &TranscriptLineModel::voiceStateChanged, this, [this]() { m_list->viewport()->update(); });
     connect(m_mineModel, &TranscriptLineModel::voiceStateChanged, this, [this]() { m_mineList->viewport()->update(); });
     connect(m_model, &QAbstractItemModel::modelReset, this, [this]() { endEdit(false); });
-    connect(m_list->verticalScrollBar(), &QScrollBar::valueChanged, this, [this]() { endEdit(true); });
+    connect(m_list->verticalScrollBar(), &QScrollBar::valueChanged, this, [this]() { if (!m_relayingOut) endEdit(true); });
     connect(m_model, &QAbstractItemModel::modelReset, this, &LiveTranscriptWidget::updateButtons);
     connect(m_model, &QAbstractItemModel::modelReset, this, &LiveTranscriptWidget::scheduleSave);
 
@@ -458,10 +463,8 @@ void LiveTranscriptWidget::updateLiveTails()
 
     // 录音期间一直占着两行，说话的停顿不会让列表忽高忽低
     bool resized = false;
-    QScrollBar* bar = m_list->verticalScrollBar();
-    QScrollBar* mineBar = m_mineList->verticalScrollBar();
-    const bool atBottom = bar->value() >= bar->maximum() - 4;
-    const bool mineAtBottom = mineBar->value() >= mineBar->maximum() - 4;
+    const bool atBottom = followsEnd(m_list);
+    const bool mineAtBottom = followsEnd(m_mineList);
     const auto apply = [&](QLabel* tail, const QString& text) {
         tail->setText(text);
         const bool show = m_recording || !text.isEmpty();
@@ -472,16 +475,25 @@ void LiveTranscriptWidget::updateLiveTails()
     apply(m_listTail, left);
     apply(m_mineTail, dual ? mine : QString());
     if (!resized) return;
+    const QScopedValueRollback<bool> relaying(m_relayingOut, true);
     m_listPane->layout()->activate();
     m_minePane->layout()->activate();
     if (atBottom) m_list->scrollToBottom();
     if (mineAtBottom) m_mineList->scrollToBottom();
 }
 
+bool LiveTranscriptWidget::followsEnd(const QListView* list) const
+{
+    if (m_editor && list == m_list) return false;
+    const QScrollBar* bar = list->verticalScrollBar();
+    return bar->value() >= bar->maximum() - 4;
+}
+
 void LiveTranscriptWidget::appendListenPending(quint64 seq, const QString& sourceText)
 {
+    const bool follow = followsEnd(m_list);
     m_model->addPending(seq | kListenKeyBit, sourceText, QTime::currentTime());
-    m_list->scrollToBottom();
+    if (follow) m_list->scrollToBottom();
 }
 
 void LiveTranscriptWidget::completeListenPending(quint64 seq, const QString& sourceText, const QString& finalText)
@@ -489,16 +501,15 @@ void LiveTranscriptWidget::completeListenPending(quint64 seq, const QString& sou
     m_listenShownText = finalText;
     m_listenShownValid = true;
     const QString translation = finalText != sourceText ? finalText : QString();
-    QScrollBar* bar = m_list->verticalScrollBar();
-    const bool atBottom = bar->value() >= bar->maximum() - 4;
+    const bool follow = followsEnd(m_list);
     if (m_model->completePending(seq | kListenKeyBit, sourceText, translation)) {
         // 译文让这一行变高，原来在底部就跟着走，否则译文出在视野外
-        if (atBottom) m_list->scrollToBottom();
+        if (follow) m_list->scrollToBottom();
         return;
     }
     if (sourceText.isEmpty()) return;
     m_model->add(sourceText, QTime::currentTime(), translation);
-    m_list->scrollToBottom();
+    if (follow) m_list->scrollToBottom();
 }
 
 void LiveTranscriptWidget::appendListenResult(const QString& text)
@@ -507,8 +518,9 @@ void LiveTranscriptWidget::appendListenResult(const QString& text)
     m_listenShownValid = false;
     m_listenShownText.clear();
     if (alreadyShown) return;
+    const bool follow = followsEnd(m_list);
     m_model->add(text, QTime::currentTime());
-    m_list->scrollToBottom();
+    if (follow) m_list->scrollToBottom();
 }
 
 QWidget* LiveTranscriptWidget::createSpeakPanel()
@@ -614,35 +626,36 @@ void LiveTranscriptWidget::setSettingsFile(const QString& path)
 
 void LiveTranscriptWidget::appendUtterance(const QString& text, const QString& translation, const QDateTime& time)
 {
-    // 滚动条已在底部才跟随新内容；用户往上翻看前文时不抢走位置
-    QScrollBar* bar = dictationList()->verticalScrollBar();
-    const bool atBottom = bar->value() >= bar->maximum() - 4;
+    const bool follow = followsEnd(dictationList());
     dictationModel()->add(text, time.time(), translation);
-    if (atBottom) dictationList()->scrollToBottom();
+    if (follow) dictationList()->scrollToBottom();
 }
 
 void LiveTranscriptWidget::appendPending(quint64 seq, const QString& sourceText)
 {
-    QScrollBar* bar = dictationList()->verticalScrollBar();
-    const bool atBottom = bar->value() >= bar->maximum() - 4;
+    const bool follow = followsEnd(dictationList());
     dictationModel()->addPending(seq, sourceText, QTime::currentTime());
-    if (atBottom) dictationList()->scrollToBottom();
+    if (follow) dictationList()->scrollToBottom();
 }
 
 void LiveTranscriptWidget::completePending(quint64 seq, const QString& sourceText, const QString& finalText)
 {
     const QString translation = (!finalText.isEmpty() && finalText != sourceText) ? finalText : QString();
-    QScrollBar* bar = dictationList()->verticalScrollBar();
-    const bool atBottom = bar->value() >= bar->maximum() - 4;
+    const bool follow = followsEnd(dictationList());
     if (dictationModel()->completePending(seq, sourceText, translation)) {
-        if (atBottom) dictationList()->scrollToBottom();
+        if (follow) dictationList()->scrollToBottom();
         return;
     }
     // 等译文期间模式变了（单栏与双栏互换），原文那一行在另一个稿子里
-    if ((dictationModel() == m_model ? m_mineModel : m_model)->completePending(seq, sourceText, translation)) return;
+    QListView* other = dictationList() == m_list ? m_mineList : m_list;
+    const bool followOther = followsEnd(other);
+    if (static_cast<TranscriptLineModel*>(other->model())->completePending(seq, sourceText, translation)) {
+        if (followOther) other->scrollToBottom();
+        return;
+    }
     if (sourceText.isEmpty()) return;
     dictationModel()->add(sourceText, QTime::currentTime(), translation, seq);
-    if (atBottom) dictationList()->scrollToBottom();
+    if (follow) dictationList()->scrollToBottom();
 }
 
 void LiveTranscriptWidget::setVoiceColumnVisible(bool visible)
@@ -657,7 +670,9 @@ void LiveTranscriptWidget::setVoiceColumnVisible(bool visible)
 
 void LiveTranscriptWidget::setVoiceState(quint64 seq, VoiceState state)
 {
-    dictationModel()->setVoiceState(seq, state);
+    // 朗读期间模式可能变过，这一行不一定在当前模式的稿子里；序号只会在其中一个里找到
+    m_model->setVoiceState(seq, state);
+    m_mineModel->setVoiceState(seq, state);
 }
 
 void LiveTranscriptWidget::setRecording(bool recording)
@@ -819,19 +834,34 @@ void LiveTranscriptWidget::beginEdit(int row, bool translation)
     endEdit(true);
     const QModelIndex idx = m_model->index(row);
     if (!idx.isValid()) return;
-    m_editRow = row;
+    m_editFollowedEnd = followsEnd(m_list);
+    m_editIndex = idx;
     m_editTranslation = translation;
     m_editor = new QPlainTextEdit(m_list->viewport());
     m_editor->setFrameShape(QFrame::StyledPanel);
     m_editor->setPlainText(translation ? m_model->translationAt(row) : m_model->textAt(row));
-    // 盖住这一栏；至少两行高，改长句时看得见
-    QRect r = m_delegate->sideRect(m_list->visualRect(idx), translation, idx);
-    r.setHeight(qMax(r.height(), m_editor->fontMetrics().lineSpacing() * 2 + 16));
-    m_editor->setGeometry(r.adjusted(-2, -4, 2, 4));
+    relayoutList();
     m_editor->installEventFilter(this);
     m_editor->show();
     m_editor->setFocus();
     m_editor->selectAll();
+}
+
+void LiveTranscriptWidget::relayoutList()
+{
+    const QScopedValueRollback<bool> relaying(m_relayingOut, true);
+    m_list->doItemsLayout();
+    if (!m_editor) return;
+    if (!m_editIndex.isValid()) {
+        endEdit(false);
+        return;
+    }
+    // 前面插了行，编辑中的行可能被挤出视野
+    if (!m_list->viewport()->rect().contains(m_list->visualRect(m_editIndex))) m_list->scrollTo(m_editIndex);
+    // 盖住这一栏；至少两行高，改长句时看得见
+    QRect r = m_delegate->sideRect(m_list->visualRect(m_editIndex), m_editTranslation, m_editIndex);
+    r.setHeight(qMax(r.height(), m_editor->fontMetrics().lineSpacing() * 2 + 16));
+    m_editor->setGeometry(r.adjusted(-2, -4, 2, 4));
 }
 
 void LiveTranscriptWidget::endEdit(bool commit)
@@ -839,9 +869,10 @@ void LiveTranscriptWidget::endEdit(bool commit)
     if (!m_editor) return;
     QPlainTextEdit* editor = m_editor;
     m_editor = nullptr;   // 先清掉，提交引发的失焦不会再进来一次
-    const int row = m_editRow;
+    // 行没了（稿子清空）就放弃，row() 为 -1 时下面两个写入都不生效
+    const int row = m_editIndex.row();
     const bool translation = m_editTranslation;
-    m_editRow = -1;
+    m_editIndex = QPersistentModelIndex();
     const QString text = editor->toPlainText();
     editor->removeEventFilter(this);
     editor->deleteLater();
@@ -855,12 +886,12 @@ bool LiveTranscriptWidget::eventFilter(QObject* watched, QEvent* event)
     if (m_editor && watched == m_editor) {
         if (event->type() == QEvent::KeyPress) {
             auto* ke = static_cast<QKeyEvent*>(event);
-            if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) && !(ke->modifiers() & Qt::ShiftModifier)) {
-                endEdit(true);   // 一句话一行，Enter 直接提交
-                return true;
-            }
-            if (ke->key() == Qt::Key_Escape) {
-                endEdit(false);
+            const bool enter = (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
+                && !(ke->modifiers() & Qt::ShiftModifier);   // 一句话一行，Enter 直接提交
+            if (enter || ke->key() == Qt::Key_Escape) {
+                const bool follow = m_editFollowedEnd;
+                endEdit(enter);
+                if (follow) m_list->scrollToBottom();
                 return true;
             }
         } else if (event->type() == QEvent::FocusOut) {
@@ -871,8 +902,10 @@ bool LiveTranscriptWidget::eventFilter(QObject* watched, QEvent* event)
     if (watched != m_list->viewport()) return QWidget::eventFilter(watched, event);
     // 这个事件是从面板的布局过程里发出来的，当场重排页面会嵌套进那次布局，外层接着用旧尺寸摆控件
     // （“正在说的话”会被摆到面板外面），所以排到事件循环里做
-    if (event->type() == QEvent::Resize)
+    if (event->type() == QEvent::Resize) {
         QMetaObject::invokeMethod(this, &LiveTranscriptWidget::positionLanguagePill, Qt::QueuedConnection);
+        if (m_editor) QMetaObject::invokeMethod(this, &LiveTranscriptWidget::relayoutList, Qt::QueuedConnection);
+    }
     const auto type = event->type();
     if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease
         && type != QEvent::MouseButtonDblClick && type != QEvent::MouseMove)

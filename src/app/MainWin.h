@@ -145,7 +145,8 @@ private:
 
     enum class NotifyLevel { Info, Success, Warning, Error };
     void notify(NotifyLevel level, const QString& titleCN, const QString& causeCN = {});
-    void showPermissionNotice(PermissionNotice::Permission permission);
+    void showPermissionNotice(PermissionNotice::Permission permission,
+                              PermissionNotice::Source source = PermissionNotice::Source::Dictation);
 
     void registerSettings();
     void applySettings(unsigned effects);

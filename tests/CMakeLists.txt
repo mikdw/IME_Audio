@@ -319,6 +319,9 @@ set(TEST_DEPS
     # 缺权限提示窗与启动授权引导（Q_OBJECT，.h 交给 AUTOMOC）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/PermissionNotice.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/PermissionNotice.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/SnippetPaster.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/SnippetPaster.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/InputInjectorPaste.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/PermissionGuideDialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/PermissionGuideDialog.h
     # 浮动提示条与叠放管理（Q_OBJECT，.h 交给 AUTOMOC）

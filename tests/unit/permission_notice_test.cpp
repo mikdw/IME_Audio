@@ -2,6 +2,9 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
+#include <QNetworkAccessManager>
+#include <QWindow>
 #include <QLabel>
 #include <QLayout>
 #include <QPushButton>
@@ -9,7 +12,9 @@
 #include <QTranslator>
 
 #include "config/ConfigManager.h"
+#include "services/SnippetPaster.h"
 #include "services/WorkflowManager.h"
+#include "snippets/SnippetStore.h"
 #include "ui/controls/PermissionGuideDialog.h"
 #include "ui/controls/PermissionNotice.h"
 #include "ui/controls/SettingsBinder.h"
@@ -297,6 +302,81 @@ TEST(PermissionNotice, PollingOffersRestartOnceEverythingIsGranted) {
     EXPECT_TRUE(n.isVisible());   // 授权齐了也不自己消失
     child<QPushButton>(n, "restart_btn")->click();
     EXPECT_EQ(sys.relaunches, 1);
+}
+
+TEST(PermissionNotice, SnippetOffersNoViewOnlyAndSaysWhatHappenedToTheSnippet) {
+    FakeSystem sys;
+    PermissionNotice n(nullptr, sys.hooks());
+    n.report(PermissionNotice::Accessibility, PermissionNotice::Source::Snippet);
+    EXPECT_TRUE(n.isVisible());
+    EXPECT_TRUE(shown(n, "accessibility_section"));
+    EXPECT_FALSE(shown(n, "view_only_btn"));
+    EXPECT_TRUE(allText(n).contains("snippet cannot be pasted"));
+    EXPECT_FALSE(allText(n).contains("Transcription"));
+
+    // 开着的时候听写也碰上了：同一个窗口换成听写的说明和按钮
+    n.report(PermissionNotice::Accessibility);
+    EXPECT_TRUE(shown(n, "view_only_btn"));
+    EXPECT_TRUE(allText(n).contains("Transcription continues"));
+    n.report(PermissionNotice::Accessibility, PermissionNotice::Source::Snippet);
+    EXPECT_TRUE(shown(n, "view_only_btn"));
+
+    child<QPushButton>(n, "close_btn")->click();
+    n.report(PermissionNotice::Accessibility, PermissionNotice::Source::Snippet);
+    EXPECT_FALSE(shown(n, "view_only_btn"));
+}
+
+TEST(PermissionNotice, SystemHidingTheAppKeepsItOpenAndASecondReportBringsItForward) {
+    FakeSystem sys;
+    PermissionNotice n(nullptr, sys.hooks());
+    n.report(PermissionNotice::Microphone);
+
+    struct Raised : QObject {
+        int count = 0;
+        bool eventFilter(QObject*, QEvent* e) override { count += e->type() == QEvent::ZOrderChange; return false; }
+    } raised;
+    n.installEventFilter(&raised);
+    n.report(PermissionNotice::Microphone);
+    EXPECT_EQ(raised.count, 1);
+
+    // 系统把窗口收起：隐藏事件是 spontaneous 的
+    n.windowHandle()->showMinimized();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(n.missing().testFlag(PermissionNotice::Microphone));
+    n.windowHandle()->showNormal();
+    QCoreApplication::processEvents();
+    n.hide();
+    EXPECT_FALSE(n.missing());
+}
+
+TEST(SnippetPaste, MissingAccessibilityAsksForTheNoticeInsteadOfAnErrorBar) {
+    QTemporaryDir dir;
+    SnippetStore store(dir.filePath(QStringLiteral("data/snippets.json")));
+    SnippetItem data;
+    data.title = QStringLiteral("t");
+    data.text = QStringLiteral("snippet text");
+    SnippetItem* item = store.addItem(QString(), data);
+    ASSERT_TRUE(item);
+    const QString id = item->id;
+    QNetworkAccessManager network;
+    SnippetPaster paster(&store, &network);
+    Status accessibility = Status::Denied;
+    paster.setTextPaster([](const QString&) { return false; });
+    paster.setAccessibilityProbe([&] { return accessibility; });
+    int asked = 0, errors = 0;
+    QObject::connect(&paster, &SnippetPaster::accessibilityDenied, [&] { ++asked; });
+    QObject::connect(&paster, &SnippetPaster::errorOccurred, [&] { ++errors; });
+
+    QGuiApplication::clipboard()->clear();
+    paster.paste(id);
+    EXPECT_EQ(asked, 1);
+    EXPECT_EQ(errors, 0);
+    EXPECT_EQ(QGuiApplication::clipboard()->text(), "snippet text");
+
+    accessibility = Status::Granted;
+    paster.paste(id);
+    EXPECT_EQ(asked, 1);
+    EXPECT_EQ(errors, 1);
 }
 
 // 离屏平台会无视这些属性直接激活窗口，焦点行为测不出来，只能检查交给系统的设置
