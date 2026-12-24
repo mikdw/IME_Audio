@@ -33,6 +33,14 @@ void InforBarManager::add(InforBar* inforBar)
     // 没走 close 就被销毁（跟着父窗口一起析构）时也要摘掉，免得留下悬空指针
     connect(inforBar, &QObject::destroyed, this, [this, inforBar]() { remove(inforBar); });
 
+    // 叠得太高放不下时先收掉最早的，新的一条必须整条看得见
+    const auto fits = [&]() {
+        const int top = pos(inforBar).y();
+        return top >= 0 && top + inforBar->height() <= parent->height();
+    };
+    for (qsizetype extra = m_inforBars[parent].size() - 1; parent && extra > 0 && !fits(); --extra)
+        m_inforBars[parent].first()->close();
+
     moveBar(inforBar, slideStartPos(inforBar), pos(inforBar));
 }
 

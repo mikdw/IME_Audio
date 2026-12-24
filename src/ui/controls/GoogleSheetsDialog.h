@@ -18,6 +18,9 @@ public:
 
     void selectTree(const QString& treeId);
 
+protected:
+    bool event(QEvent* event) override;
+
 signals:
     void errorOccurred(const QString& title, const QString& cause = {});
 

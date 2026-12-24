@@ -206,8 +206,6 @@ QWidget* TermWidget::buildContentPanel() {
     m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_list->setUniformItemSizes(true);
-    // 默认只在内容变化时排版：侧栏随字号变宽、窗口变窄后，每行仍是旧宽度，右端会被挡住
-    m_list->setResizeMode(QListView::Adjust);
     m_list->setMouseTracking(true);
     m_delegate = new TermCardDelegate(m_list);
     m_list->setItemDelegate(m_delegate);

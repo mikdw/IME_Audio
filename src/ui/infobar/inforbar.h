@@ -110,10 +110,11 @@ private:
     void __fadeIn();
     QFont textFont() const;
     QString fullText() const;
+    void trimText(qreal width, qreal maxHeight);
     qreal textLeft() const;
     // 按给定宽度排版，返回文字总高度；naturalWidth 带回最长一行的实际宽度
     qreal layoutText(QTextLayout& layout, qreal width, qreal* naturalWidth = nullptr) const;
-
+    QString m_text;   // 实际显示的文字：换行符已换成行分隔符，太长时截短过
 
     void setColor(const QColor color);
     void setIcon(const QIcon icon);

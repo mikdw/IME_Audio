@@ -1,6 +1,7 @@
 #include "UiFont.h"
 
 #include <QApplication>
+#include <QEvent>
 #include <QFont>
 #include <QFontDatabase>
 #include <QRegularExpression>
@@ -49,6 +50,24 @@ void applyFixedSize(QWidget* widget)
     const QVariant height = widget->property(kHeightProperty);
     if (width.isValid()) widget->setFixedWidth(px(width.toInt()));
     if (height.isValid()) widget->setFixedHeight(px(height.toInt()));
+}
+
+// 控件换父窗口（页面在主窗口和横条面板之间搬动）时会重新抛光，主题 QSS 的 min-height 又盖掉固定高度，抛光完补设一次
+class FixedSizeKeeper : public QObject
+{
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::StyleChange) applyFixedSize(static_cast<QWidget*>(watched));
+        return false;
+    }
+};
+
+void setDesignSize(QWidget* widget, const char* property, int designPx)
+{
+    static FixedSizeKeeper keeper;
+    widget->setProperty(property, designPx);
+    widget->installEventFilter(&keeper);
 }
 
 }  // namespace
@@ -104,20 +123,20 @@ QString styleSheet(const QString& qss, const QString& family, int pointSize, int
 
 void fixWidth(QWidget* widget, int designPx)
 {
-    widget->setProperty(kWidthProperty, designPx);
+    setDesignSize(widget, kWidthProperty, designPx);
     applyFixedSize(widget);
 }
 
 void fixHeight(QWidget* widget, int designPx)
 {
-    widget->setProperty(kHeightProperty, designPx);
+    setDesignSize(widget, kHeightProperty, designPx);
     applyFixedSize(widget);
 }
 
 void fixSize(QWidget* widget, int designWidth, int designHeight)
 {
-    widget->setProperty(kWidthProperty, designWidth);
-    widget->setProperty(kHeightProperty, designHeight);
+    setDesignSize(widget, kWidthProperty, designWidth);
+    setDesignSize(widget, kHeightProperty, designHeight);
     applyFixedSize(widget);
 }
 

@@ -8,10 +8,15 @@
 #include <QMessageBox>
 #include <QTimer>
 
+namespace {
+constexpr int kItemPadding = 4;
+constexpr QSize kMinimumSize(880, 540);
+}
+
 GoogleSheetsDialog::GoogleSheetsDialog(SnippetStore* store, QWidget* parent)
     : QDialog(parent), m_store(store) {
     setWindowTitle(tr("Google Sheets Import"));
-    setMinimumSize(880, 540);
+    setMinimumSize(kMinimumSize);
     resize(1020, 660);
 
     auto* mainLayout = new QVBoxLayout(this);
@@ -98,8 +103,12 @@ GoogleSheetsDialog::GoogleSheetsDialog(SnippetStore* store, QWidget* parent)
 
 GoogleSheetsDialog::~GoogleSheetsDialog() = default;
 
-namespace {
-constexpr int kItemPadding = 4;
+// 自己定了最小尺寸，布局就不再管：大字号下内容比它宽，缩到最小时两栏会叠在一起
+bool GoogleSheetsDialog::event(QEvent* event) {
+    const bool handled = QDialog::event(event);
+    if (event->type() == QEvent::LayoutRequest || event->type() == QEvent::Show)
+        setMinimumSize(kMinimumSize.expandedTo(layout()->totalMinimumSize()));
+    return handled;
 }
 
 void GoogleSheetsDialog::reloadSavedList() {
@@ -114,7 +123,8 @@ void GoogleSheetsDialog::reloadSavedList() {
         if (!gs.lastSync.isEmpty()) {
             m_savedList->ensurePolished();
             const QFontMetrics fm(m_savedList->font());
-            item->setSizeHint(fm.size(0, label) + QSize(2 * kItemPadding, 2 * kItemPadding));
+            // 宽度给 0 即跟着列表走：标题太长时用省略号，不让整个列表横向滚动
+            item->setSizeHint(QSize(0, fm.size(0, label).height() + 2 * kItemPadding));
         }
     }
 }

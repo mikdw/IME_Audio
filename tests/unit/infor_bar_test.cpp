@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QCursor>
 #include <QEnterEvent>
 #include <QPointer>
 
@@ -201,4 +202,90 @@ TEST_F(InforBarTest, SameMessageAfterClosingShowsAgain) {
     first->close();
     InforBar* second = error("again");
     EXPECT_NE(first, second);
+}
+
+// 指针停着不动、提示条自己滑到它下面：收不到 enter 事件，也不能在人读到一半时消失
+TEST_F(InforBarTest, StaysWhileTheMouseRestsUnderIt) {
+    InforBar::setDurationsForTest(50, 600);
+    window.move(0, 0);
+    const QPoint away = QCursor::pos();
+    QCursor::setPos(window.mapToGlobal(QPoint(window.width() - 60, window.height() - 45)));
+    QPointer<InforBar> bar = error("resting");
+    pumpUntil([] { return false; }, 1800);
+    EXPECT_FALSE(bar.isNull());
+    QCursor::setPos(window.mapToGlobal(QPoint(5, 5)));
+    if (bar) leave(bar);
+    EXPECT_TRUE(pumpUntil([&] { return bar.isNull(); }, 4000));
+    QCursor::setPos(away);
+}
+
+TEST_F(InforBarTest, ExtremelyLongTextIsShortenedButItsStartStaysVisible) {
+    for (const QString& unit : { QStringLiteral("识别失败，"), QStringLiteral("/usr/lib/path"), QStringLiteral("word ") }) {
+        InforBar* bar = error("START " + unit.repeated(1500));
+        ASSERT_TRUE(pumpUntil([&] { return stacked({ bar }); }, 2000));
+        EXPECT_TRUE(window.rect().contains(bar->geometry())) << unit.toStdString();
+        EXPECT_TRUE(allLinesInside(*bar)) << unit.toStdString();
+        EXPECT_GT(bar->lineRects().size(), 10);
+        EXPECT_GT(bar->width(), UiFont::px(440));   // 先加宽，再截短
+        bar->close();
+        pumpUntil([&] { return barCount() == 0; }, 1000);
+    }
+}
+
+TEST_F(InforBarTest, PathsWithoutSpacesBreakAnywhere) {
+    InforBar* bar = error("/" + QString("directory").repeated(40));
+    EXPECT_TRUE(allLinesInside(*bar));
+    EXPECT_GT(bar->lineRects().size(), 2);
+    EXPECT_LE(bar->width(), window.width() - 2 * kMargin);
+}
+
+TEST_F(InforBarTest, TextGrowsWithTheFont) {
+    UiFont::setCurrent({}, kUiFontBaseSize);
+    const qreal small = error("size a")->lineRects().first().height();
+    UiFont::setCurrent({}, kUiFontMaxSize);
+    EXPECT_NEAR(error("size b")->lineRects().first().height(), small * UiFont::scale(), 2);
+}
+
+TEST_F(InforBarTest, OldestBarsMakeRoomForTheNewest) {
+    QList<QPointer<InforBar>> bars;
+    for (int i = 0; i < 20; ++i) bars << error(QString("first line %1\nsecond line").arg(i));
+    EXPECT_TRUE(pumpUntil([&] { return bars.last() && window.rect().contains(bars.last()->geometry()); }, 2000));
+    EXPECT_TRUE(bars.first().isNull());
+    EXPECT_GT(barCount(), 3);
+    for (const auto& bar : bars) if (bar) EXPECT_GE(bar->y(), 0);
+}
+
+TEST_F(InforBarTest, SameMessageInAnotherWindowIsShownThereToo) {
+    QWidget other;
+    other.resize(400, 300);
+    other.show();
+    InforBar* here = error("same");
+    InforBar* there = InforBar::error("", "same", I_BOTTOM_RIGHT, &other);
+    EXPECT_NE(here, there);
+    EXPECT_EQ(there->parentWidget(), &other);
+}
+
+// 窗口在淡出途中被藏起来，同样的提示又来一条：重新打开窗口时要看得到
+TEST_F(InforBarTest, SameMessageDuringFadeOutOfAHiddenWindowIsNotLost) {
+    InforBar::setDurationsForTest(50, 100);
+    QPointer<InforBar> bar = error("again");
+    ASSERT_TRUE(pumpUntil([&] { return bar && bar->property("opacity").toReal() < 0.9; }, 2000, 5));
+    window.hide();
+    error("again");
+    pumpUntil([] { return false; }, 1000);
+    ASSERT_EQ(barCount(), 1);
+    window.show();
+    EXPECT_TRUE(bar->isVisible());
+    EXPECT_EQ(bar->property("opacity").toReal(), 1.0);
+    EXPECT_TRUE(pumpUntil([&] { return bar.isNull(); }, 3000));   // 显示出来以后照常计时
+}
+
+// 指针还在上面时窗口被藏起来：重新显示后照常计时，不会一直留着
+TEST_F(InforBarTest, HidingTheWindowEndsTheHover) {
+    InforBar::setDurationsForTest(50, 300);
+    QPointer<InforBar> bar = error("hovered then hidden");
+    enter(bar);
+    window.hide();
+    window.show();
+    EXPECT_TRUE(pumpUntil([&] { return bar.isNull(); }, 3000));
 }

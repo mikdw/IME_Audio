@@ -14,6 +14,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
+#include <QScrollBar>
 #include <QStandardItemModel>
 #include <QTemporaryDir>
 #include <QToolButton>
@@ -358,16 +359,21 @@ TEST_F(UiFontTest, ShortcutKeyCapsGrowWithTheFont)
         return top < 0 ? 0 : bottom - top + 1;
     };
     // 单个窄字母的键帽是正方形，宽度只取决于键帽边长和加号宽度
-    const QStringList narrow{ QStringLiteral("I"), QStringLiteral("I") };
+    edit.resize(UiFont::px(600), UiFont::px(30));
+    const auto capsWidth = [&edit]() {
+        ShortcutEdit::CaptionLayout layout = edit.captionLayout();
+        layout.captions = { QStringLiteral("I"), QStringLiteral("I") };
+        return edit.captionsWidth(layout);
+    };
     UiFont::refresh();
-    const int widthBefore = edit.captionsWidth(narrow);
+    const int widthBefore = capsWidth();
     const int capBefore = capHeight();
     ASSERT_GT(capBefore, 10);
 
     UiFont::setCurrent(QString(), kUiFontMaxSize);
     UiFont::refresh();
-    EXPECT_EQ(edit.captionsWidth(narrow), grown(widthBefore));
     EXPECT_NEAR(capHeight(), grown(capBefore), 2);
+    EXPECT_EQ(capsWidth(), grown(widthBefore));
 }
 
 TEST_F(UiFontTest, ShortcutEditIsRelaidOutAndRepaintedAfterAFontChange)
@@ -475,6 +481,51 @@ TEST_F(UiFontTest, DictionaryRowsFollowTheViewportWidth)
     spin(100);
     ASSERT_LT(list->viewport()->width(), viewportLarge);
     EXPECT_LE(rowWidth(), list->viewport()->width()) << "窗口变窄后行仍是旧宽度";
+}
+
+// 词条多到出现竖滚动条时，视口变窄了，每行也要跟着变窄
+TEST_F(UiFontTest, DictionaryRowsMakeRoomForTheScrollBar)
+{
+    apply(QString(), kUiFontBaseSize);
+    QTemporaryDir dir;
+    DictionaryProfiles profiles(dir.filePath("dictionaries"), dir.filePath("terms.tsv"));
+    TermWidget widget;
+    widget.setDictionaryProfiles(&profiles);
+    widget.resize(1000, 500);
+    widget.show();
+    spin(50);
+    auto* list = widget.findChild<QListView*>(QStringLiteral("terms_list"));
+    ASSERT_TRUE(list);
+    const int before = list->viewport()->width();
+    for (int i = 0; i < 40; ++i) {
+        TermItem item;
+        item.wrong = QStringLiteral("w%1").arg(i);
+        item.correct = QStringLiteral("c%1").arg(i);
+        profiles.library(DictionaryProfiles::defaultId())->addItem(item);
+    }
+    spin(200);
+    ASSERT_LT(list->viewport()->width(), before) << "没有出现竖滚动条，这个测试没有测到东西";
+    EXPECT_LE(list->visualRect(list->model()->index(0, 0)).width(), list->viewport()->width());
+}
+
+// 页面在主窗口和横条面板之间搬动时控件会重新抛光，主题里的 min-height 不能把固定高度盖掉
+TEST_F(UiFontTest, FixedHeightSurvivesMovingToAnotherWindow)
+{
+    apply(QString(), kUiFontMaxSize);
+    QWidget first, second;
+    auto* page = new QWidget(&first);
+    auto* button = new QPushButton(QStringLiteral("x"), page);
+    UiFont::fixHeight(button, 30);
+    first.show();
+    spin();
+    UiFont::refresh();
+    ASSERT_EQ(button->height(), UiFont::px(30));
+    page->setParent(&second);
+    page->show();
+    second.show();
+    spin(20);
+    EXPECT_EQ(button->minimumHeight(), UiFont::px(30));
+    EXPECT_EQ(button->height(), UiFont::px(30));
 }
 
 // ---- 横条、录音浮标、批量导入 ----
@@ -715,4 +766,34 @@ TEST_F(UiFontTest, GoogleSheetsDialogColumnsAndTwoLineItemsGrow)
     const QList<int> big = measure(kUiFontMaxSize);
     ASSERT_EQ(before.size(), big.size());
     for (int i = 0; i < before.size(); ++i) EXPECT_EQ(big[i], grown(before[i])) << i;
+}
+
+// 大字号下内容比设计的最小尺寸还宽：缩到最小时左右两栏不能叠在一起，长标题也不能让列表横向滚动
+TEST_F(UiFontTest, GoogleSheetsDialogNeverOverlapsAtItsMinimumSize)
+{
+    QTemporaryDir dir;
+    SnippetStore store(dir.filePath(QStringLiteral("data/snippets.json")));
+    SnippetStore::GoogleSheetConfig sheet;
+    sheet.treeId = QStringLiteral("t");
+    sheet.title = QStringLiteral("A very long spreadsheet title that does not fit ").repeated(4);
+    sheet.lastSync = QStringLiteral("2026-12-24 10:00");
+    store.addGoogleSheet(sheet);
+    for (int size : { kUiFontBaseSize, kUiFontMaxSize }) {
+        apply(QString(), size);
+        GoogleSheetsDialog dialog(&store);
+        dialog.show();
+        spin(20);
+        dialog.resize(1, 1);
+        spin(20);
+        EXPECT_GE(dialog.width(), 880);
+        const auto boxes = dialog.findChildren<QGroupBox*>(Qt::FindDirectChildrenOnly);
+        ASSERT_GE(boxes.size(), 3);
+        for (int i = 0; i < boxes.size(); ++i) {
+            EXPECT_TRUE(dialog.rect().contains(boxes[i]->geometry())) << size;
+            for (int j = i + 1; j < boxes.size(); ++j)
+                EXPECT_FALSE(boxes[i]->geometry().intersects(boxes[j]->geometry())) << size << ": " << i << " and " << j;
+        }
+        for (auto* list : dialog.findChildren<QListWidget*>())
+            EXPECT_EQ(list->horizontalScrollBar()->maximum(), 0) << size;
+    }
 }

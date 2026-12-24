@@ -2,6 +2,8 @@
 #include "inforbarmanager.h"
 #include "painttool.h"
 #include "ui/controls/UiFont.h"
+#include <QCursor>
+#include <QFontMetricsF>
 #include <QPainterPath>
 #include <QTextLayout>
 #include <QtMath>
@@ -42,11 +44,13 @@ InforBar* InforBar::newInforBar(const QString& title, const QString& content,
     for (InforBar* bar : std::as_const(s_live)) {
         if (bar->parentWidget() != parent || bar->m_type != type || bar->m_position != position
             || bar->m_title != title || bar->m_content != content) continue;
-        // 还没显示出来过（父窗口藏着）的不用计时，显示时自然开始
-        // 这时也不能 raise：它会打乱子控件顺序，而显示时的叠放次序正是按这个顺序来的
-        if (bar->isVisible() || bar->m_timer->isActive()) {
-            bar->restartTimer();
+        bar->restartTimer();
+        if (bar->isVisible()) {
             bar->raise();
+        } else {
+            // 父窗口藏着：先不计时，显示时自然开始，否则没人看到就消失了
+            // 这时也不能 raise：它会打乱子控件顺序，而显示时的叠放次序正是按这个顺序来的
+            bar->m_timer->stop();
         }
         return bar;
     }
@@ -219,6 +223,11 @@ void InforBar::closeEvent(QCloseEvent* event)
 
 void InforBar::__fadeOut()
 {
+    // 提示条滑到不动的指针下面时收不到 enter 事件，到点了再看一眼
+    if (QApplication::widgetAt(QCursor::pos()) == this) {
+        restartTimer();
+        return;
+    }
     if (m_isClosable)
     {
         m_condition = InforCondition::Hide;
@@ -258,9 +267,7 @@ qreal InforBar::textLeft() const
 
 qreal InforBar::layoutText(QTextLayout& layout, qreal width, qreal* naturalWidth) const
 {
-    QString text = fullText();
-    text.replace(QLatin1Char('\n'), QChar::LineSeparator);
-    layout.setText(text);
+    layout.setText(m_text);
     layout.setFont(textFont());
     QTextOption option;
     // 报错里常带很长的路径和链接，没有空格可断时也要能换行
@@ -281,6 +288,20 @@ qreal InforBar::layoutText(QTextLayout& layout, qreal width, qreal* naturalWidth
     return height;
 }
 
+// 只留下 maxHeight 里放得下的行，最后一行末尾用省略号；至少留一行
+void InforBar::trimText(qreal width, qreal maxHeight)
+{
+    QTextLayout layout;
+    layoutText(layout, width);
+    int last = 0;
+    while (last + 1 < layout.lineCount() && layout.lineAt(last + 1).rect().bottom() <= maxHeight) ++last;
+    if (last + 1 >= layout.lineCount()) return;
+    const int start = layout.lineAt(last).textStart();
+    QString rest = m_text.mid(start);
+    rest.replace(QChar::LineSeparator, QLatin1Char(' '));
+    m_text = m_text.left(start) + QFontMetricsF(textFont()).elidedText(rest, Qt::ElideRight, width - 2);
+}
+
 QList<QRectF> InforBar::lineRects() const
 {
     QTextLayout layout;
@@ -294,12 +315,16 @@ QList<QRectF> InforBar::lineRects() const
 
 void InforBar::relayout()
 {
+    m_text = fullText();
+    m_text.replace(QLatin1Char('\n'), QChar::LineSeparator);
+
     const QWidget* parent = parentWidget();
     int limit = UiFont::px(kMaxWidth);
+    int widest = limit;
     if (parent) {
         // 两侧尽量留边；父窗口太窄时宁可不留边，也不能比它宽
-        limit = std::max(std::min(limit, parent->width() - 2 * kParentMargin),
-                         std::min(parent->width(), kMinWidth));
+        widest = std::max(parent->width() - 2 * kParentMargin, std::min(parent->width(), kMinWidth));
+        limit = std::min(limit, widest);
     }
 
     const auto measure = [this](int maxWidth) {
@@ -311,8 +336,15 @@ void InforBar::relayout()
         return QSize(width, std::max(UiFont::px(kMinHeight), qCeil(textHeight) + 2 * kVerticalPadding));
     };
     QSize size = measure(limit);
-    // 文字太长、按常规宽度会高出父窗口时，用满父窗口的宽度
-    if (parent && size.height() > parent->height() && parent->width() > limit) size = measure(parent->width());
+    if (parent) {
+        // 文字太长、按常规宽度会高出父窗口时先加宽，还放不下就截短：开头必须看得到
+        const int maxHeight = parent->height() - 2 * kParentMargin;
+        if (size.height() > maxHeight && widest > limit) size = measure(widest);
+        if (size.height() > maxHeight) {
+            trimText(size.width() - textLeft() - kRightPadding, maxHeight - 2 * kVerticalPadding);
+            size = measure(size.width());
+        }
+    }
     resize(size);
     m_cache = QPixmap();
     update();

@@ -23,6 +23,9 @@ QPoint place(const std::optional<QPoint>& saved, const QSize& size,
 QPoint placeBelow(const QRect& anchor, const QSize& size,
                   const QList<QRect>& screens, const QRect& primary);
 
+// anchor 旁边的面板最大能有多大：宽到整个屏幕，高到 anchor 上方或下方较大的那一边（与 placeBelow 的摆法对应）
+QSize roomBeside(const QRect& anchor, const QList<QRect>& screens, const QRect& primary);
+
 QList<QRect> availableScreens();
 QRect primaryScreenArea();
 

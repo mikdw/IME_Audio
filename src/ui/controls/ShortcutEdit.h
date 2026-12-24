@@ -50,10 +50,14 @@ public:
     QColor fieldColor() const { return m_fieldColor; }
     void setFieldColor(const QColor& c) { m_fieldColor = c; update(); }
     void setClearable(bool on);
-    // 当前画出来的各个键帽上的字
-    QStringList visibleCaptions() const;
-    // 这些键帽连同中间的加号占多宽
-    int captionsWidth(const QStringList& captions) const;
+    // 键帽上的字和键帽之间的间隔；放不下时逐级收紧，最后的按键不能被截掉
+    struct CaptionLayout {
+        QStringList captions;
+        int spacing = 0;
+        bool showPlus = true;
+    };
+    CaptionLayout captionLayout() const;
+    int captionsWidth(const CaptionLayout& layout) const;
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;

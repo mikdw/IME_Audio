@@ -23,7 +23,11 @@
 #include "ui/delegates/TermCardDelegate.h"
 #include "ui/delegates/TranscriptLineDelegate.h"
 #include "ui/pages/LiveTranscriptWidget.h"
+#include "ui/controls/FloatingWindow.h"
+#include "config/ConfigManager.h"
 #include "font_test_fixture.h"
+#include <QElapsedTimer>
+#include <QTemporaryDir>
 
 using uifont_test::UiFontTest;
 using uifont_test::metricsAtCurrentSize;
@@ -221,31 +225,175 @@ TEST_F(UiFontTest, ExpandPanelKeepsTheUsersSizeAcrossFontChanges)
     EXPECT_EQ(panel.size(), chosen);
 }
 
+// 横条贴着屏幕上沿、面板放大后，不能盖住横条，也不能超出屏幕
+TEST_F(UiFontTest, EnlargedExpandPanelLeavesTheBarVisible)
+{
+    apply(QString(), kUiFontBaseSize);
+    const QRect screen = FloatingWindow::primaryScreenArea();
+    QWidget bar;
+    bar.setAttribute(Qt::WA_DontShowOnScreen);
+    bar.setGeometry(screen.left() + 20, screen.top(), 400, 48);
+    bar.show();
+    ExpandPanel panel;
+    panel.setPages(new QWidget, new QWidget, new QWidget);
+    panel.attachTo(&bar);
+    panel.setAttribute(Qt::WA_DontShowOnScreen);
+    panel.showPage(PanelState::Page::File);
+    const QSize shadow = panel.minimumSize() - QSize(480, 300);
+    const QSize chosen = QSize(490, screen.height() - 200) + shadow;
+    panel.resize(chosen);
+    QApplication::processEvents();
+    const auto body = [&]() {
+        return panel.geometry().adjusted(shadow.width() / 2, shadow.height() / 2, -shadow.width() / 2, -shadow.height() / 2);
+    };
+    ASSERT_FALSE(body().intersects(bar.geometry()));
+
+    apply(QString(), kUiFontMaxSize);
+    QApplication::processEvents();
+    EXPECT_GT(panel.height(), chosen.height());
+    EXPECT_FALSE(body().intersects(bar.geometry()));
+    EXPECT_TRUE(screen.contains(body()));
+
+    apply(QString(), kUiFontBaseSize);
+    QApplication::processEvents();
+    EXPECT_EQ(panel.size(), chosen);
+}
+
+// 横条在屏幕下沿时面板在它上方：面板变高后要往上挪，不能原地向下长、盖住横条
+TEST_F(UiFontTest, ExpandPanelAboveTheBarMovesUpWhenItGrows)
+{
+    apply(QString(), kUiFontBaseSize);
+    const QRect screen = FloatingWindow::primaryScreenArea();
+    QWidget bar;
+    bar.setAttribute(Qt::WA_DontShowOnScreen);
+    bar.setGeometry(screen.left() + 20, screen.bottom() - 59, 400, 48);
+    bar.show();
+    ExpandPanel panel;
+    panel.setPages(new QWidget, new QWidget, new QWidget);
+    panel.attachTo(&bar);
+    panel.setAttribute(Qt::WA_DontShowOnScreen);
+    panel.showPage(PanelState::Page::File);
+    QApplication::processEvents();
+    const QSize shadow = panel.minimumSize() - QSize(480, 300);
+    const auto body = [&]() {
+        return panel.geometry().adjusted(shadow.width() / 2, shadow.height() / 2, -shadow.width() / 2, -shadow.height() / 2);
+    };
+    const QRect before = body();
+    ASSERT_LT(before.bottom(), bar.y());
+    apply(QString(), kUiFontMaxSize);
+    QApplication::processEvents();
+    EXPECT_GT(body().height(), before.height());
+    EXPECT_LT(body().bottom(), bar.y());
+    apply(QString(), kUiFontBaseSize);
+    QApplication::processEvents();
+    EXPECT_EQ(body(), before);
+}
+
+// 横条在哪块屏幕，就按哪块屏幕算
+TEST_F(UiFontTest, RoomBesideTheBarFollowsItsScreen)
+{
+    const QRect big(0, 0, 1920, 1080), small(1920, 0, 1024, 700);
+    const QSize onBig = FloatingWindow::roomBeside(QRect(100, 12, 400, 48), { big, small }, big);
+    const QSize onSmall = FloatingWindow::roomBeside(QRect(2000, 12, 400, 48), { big, small }, big);
+    EXPECT_EQ(onBig.width(), 1920);
+    EXPECT_LE(onBig.height(), 1080 - 48);
+    EXPECT_EQ(onSmall.width(), 1024);
+    EXPECT_LE(onSmall.height(), 700 - 48);
+    EXPECT_GT(onSmall.height(), 600);
+}
+
+// 算出来的地方要真放得下：横条在屏幕任何高度，按这个大小摆的面板都不碰它
+TEST_F(UiFontTest, PanelAsTallAsTheRoomNeverCoversTheBar)
+{
+    const QRect screen(0, 30, 1440, 830);
+    for (int y = screen.top(); y + 48 <= screen.bottom() + 1; y += 7) {
+        const QRect bar(100, y, 400, 48);
+        const QRect withGap = bar.adjusted(0, -6, 0, 6);
+        const QSize room = FloatingWindow::roomBeside(bar, { screen }, screen);
+        const QRect panel(FloatingWindow::placeBelow(bar, room, { screen }, screen), room);
+        EXPECT_FALSE(panel.intersects(withGap)) << "bar y=" << y;
+        EXPECT_TRUE(screen.contains(panel)) << "bar y=" << y;
+        // 再高 1px 就要挤进间隙，说明没有白白缩小
+        const QSize taller = room + QSize(0, 1);
+        EXPECT_TRUE(QRect(FloatingWindow::placeBelow(bar, taller, { screen }, screen), taller).intersects(withGap)) << "bar y=" << y;
+    }
+}
+
+// 大字号下拖出来的尺寸按默认字号换算后存盘；换主题不改字号，尺寸一像素都不能动
+TEST_F(UiFontTest, ExpandPanelSavesTheSizeForTheDefaultFont)
+{
+    QTemporaryDir dir;
+    const QString oldPath = ConfigManager::configFilePath();
+    ConfigManager::setConfigFilePath(dir.filePath(QStringLiteral("t.ini")));
+    apply(QString(), kUiFontMaxSize);
+    {
+        ExpandPanel panel;
+        panel.setAttribute(Qt::WA_DontShowOnScreen);
+        panel.show();
+        QApplication::processEvents();
+        const QSize dragged = panel.minimumSize() + QSize(7, 11);
+        panel.resize(dragged);
+        QApplication::processEvents();
+        apply(QString(), kUiFontMaxSize, "mywhitestyle.qss");
+        EXPECT_EQ(panel.size(), dragged);
+
+        QElapsedTimer timer;
+        timer.start();
+        while (!FloatingWindow::loadSize(QStringLiteral("ExpandPanel")) && timer.elapsed() < 3000)
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+        const auto saved = FloatingWindow::loadSize(QStringLiteral("ExpandPanel"));
+        ASSERT_TRUE(saved);
+        apply(QString(), kUiFontBaseSize);
+        EXPECT_EQ(panel.size(), *saved);
+        EXPECT_LT(saved->width(), dragged.width());
+    }
+    ConfigManager::setConfigFilePath(oldPath);
+}
+
 // 键名写全放不下时只留符号，最后的按键不能被截掉
 TEST_F(UiFontTest, ShortcutCaptionsFitAtEverySize)
 {
     for (int size : { kUiFontMinSize, kUiFontBaseSize, 15, kUiFontMaxSize }) {
         apply(QString(), size);
         for (const char* combo : { "Ctrl+Shift+Space", "Ctrl+Shift+Alt+Space", "Ctrl+Shift+Alt+Meta+F12" }) {
-            ShortcutEdit edit;
-            edit.setClearable(true);
-            edit.setShortCut(QString(combo));
-            edit.resize(UiFont::px(260), UiFont::px(30));
-            const QStringList caps = edit.visibleCaptions();
-            ASSERT_GE(caps.size(), 3) << combo;
-#ifdef Q_OS_MACOS
-            // 其它平台的修饰键没有单字符写法，四个修饰键时仍可能放不下
-            EXPECT_LE(8 + edit.captionsWidth(caps), edit.width() - 8 - 18 - 6) << combo << " at " << size;
-#endif
-            EXPECT_EQ(caps.last(), QString(combo).section('+', -1));
+            for (int width : { 260, 230 }) {   // 主窗口默认宽度、最小宽度下输入框大约这么宽
+                ShortcutEdit edit;
+                edit.setClearable(true);
+                edit.setShortCut(QString(combo));
+                edit.resize(UiFont::px(width), UiFont::px(30));
+                const ShortcutEdit::CaptionLayout layout = edit.captionLayout();
+                ASSERT_GE(layout.captions.size(), 3) << combo;
+                EXPECT_EQ(layout.captions.last(), QString(combo).section('+', -1));
+                EXPECT_LE(8 + edit.captionsWidth(layout), edit.width() - 8 - 18 - 6) << combo << " at " << size << " in " << width;
+            }
         }
     }
     apply(QString(), kUiFontBaseSize);
+    // 录制中后面还要画一个加号和省略号，也得算进去
+    ShortcutEdit recording;
+    recording.setClearable(true);
+    recording.show();
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(20, 10), recording.mapToGlobal(QPointF(20, 10)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&recording, &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, QPointF(20, 10), recording.mapToGlobal(QPointF(20, 10)), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(&recording, &release);
+    ASSERT_TRUE(recording.isRecording());
+    QKeyEvent shift(QEvent::KeyPress, Qt::Key_Shift, Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier | Qt::MetaModifier);
+    QApplication::sendEvent(&recording, &shift);
+    ShortcutEdit::CaptionLayout held = recording.captionLayout();
+    ASSERT_EQ(held.captions.size(), 4);
+    held.spacing = UiFont::px(14);
+    // 宽度恰好够四个键帽、不够后面的加号和省略号：必须再收紧一级
+    recording.resize(8 + recording.captionsWidth(held) + 8 + 4, UiFont::px(30));
+    const ShortcutEdit::CaptionLayout tight = recording.captionLayout();
+    EXPECT_LE(8 + recording.captionsWidth(tight) + 14 + 22, recording.width() - 8);
+
     ShortcutEdit roomy;
     roomy.setShortCut(QStringLiteral("Ctrl+Space"));
     roomy.resize(400, 30);
+    EXPECT_TRUE(roomy.captionLayout().showPlus);
 #ifdef Q_OS_MACOS
-    EXPECT_EQ(roomy.visibleCaptions().first(), QStringLiteral("⌘ Cmd"));
+    EXPECT_EQ(roomy.captionLayout().captions.first(), QStringLiteral("⌘ Cmd"));
 #endif
 }
 
@@ -281,7 +429,7 @@ TEST_F(UiFontTest, FixedHeightIsTheSameAfterRestartAndLiveChange)
     }
 }
 
-TEST_F(UiFontTest, WheelChangesGuardedControlsOnlyWhenFocused)
+TEST_F(UiFontTest, WheelNeverChangesGuardedControlsAndScrollsThePageInstead)
 {
     QWidget host;
     auto* layout = new QVBoxLayout(&host);
@@ -305,18 +453,22 @@ TEST_F(UiFontTest, WheelChangesGuardedControlsOnlyWhenFocused)
                       Qt::NoScrollPhase, false);
         QApplication::sendEvent(target, &e);
         QApplication::processEvents();
+        return e.isAccepted();
     };
     // 指针实际落在数字框里的输入框上，事件是从那里冒泡上来的
     wheel(spin->findChild<QLineEdit*>());
     wheel(spin);
-    wheel(combo);
+    EXPECT_FALSE(wheel(combo));   // 不收下，外层的滚动区域才滚得动
     EXPECT_EQ(spin->value(), 50);
     EXPECT_EQ(combo->currentIndex(), 1);
+    // 滚轮也不能把焦点带过来
+    EXPECT_FALSE(spin->focusPolicy() & (Qt::WheelFocus & ~Qt::StrongFocus));
+    EXPECT_FALSE(combo->focusPolicy() & (Qt::WheelFocus & ~Qt::StrongFocus));
 
+    // 点过、有焦点时也一样：字号一变整个界面都变，不能靠滚轮误触
     spin->setFocus();
-    if (!spin->hasFocus()) GTEST_SKIP() << "this platform does not give focus to test windows";
     wheel(spin);
-    EXPECT_NE(spin->value(), 50);
+    EXPECT_EQ(spin->value(), 50);
 }
 
 TEST_F(UiFontTest, ChangedIsSentOnRefresh)

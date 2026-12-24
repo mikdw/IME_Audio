@@ -12,6 +12,14 @@ namespace {
 constexpr int kTopMargin = 12;
 constexpr int kPanelGap = 6;
 
+QRect screenOf(const QRect& anchor, const QList<QRect>& screens, const QRect& primary)
+{
+    for (const QRect& screen : screens) {
+        if (screen.contains(anchor.center())) return screen;
+    }
+    return primary;
+}
+
 QPoint topCenter(const QSize& size, const QRect& primary)
 {
     return QPoint(primary.left() + (primary.width() - size.width()) / 2, primary.top() + kTopMargin);
@@ -75,11 +83,7 @@ QPoint place(const std::optional<QPoint>& saved, const QSize& size,
 QPoint placeBelow(const QRect& anchor, const QSize& size,
                   const QList<QRect>& screens, const QRect& primary)
 {
-    QRect target = primary;
-    for (const QRect& screen : screens) {
-        if (screen.contains(anchor.center())) { target = screen; break; }
-    }
-
+    const QRect target = screenOf(anchor, screens, primary);
     const int maxX = std::max(target.left(), target.right() - size.width() + 1);
     const int x = std::clamp(anchor.left(), target.left(), maxX);
 
@@ -90,6 +94,14 @@ QPoint placeBelow(const QRect& anchor, const QSize& size,
     if (above >= target.top()) return QPoint(x, above);
 
     return QPoint(x, std::max(target.top(), target.bottom() - size.height() + 1));
+}
+
+QSize roomBeside(const QRect& anchor, const QList<QRect>& screens, const QRect& primary)
+{
+    const QRect screen = screenOf(anchor, screens, primary);
+    const int above = anchor.top() - kPanelGap - screen.top();
+    const int below = screen.bottom() - anchor.bottom() - kPanelGap;
+    return QSize(screen.width(), std::max(above, below));
 }
 
 QList<QRect> availableScreens()

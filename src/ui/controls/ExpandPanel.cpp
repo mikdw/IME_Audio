@@ -101,8 +101,8 @@ ExpandPanel::ExpandPanel(QWidget* parent)
 
     setMouseTracking(true);
     m_designSize = FloatingWindow::loadSize(kSettingsGroup).value_or(kPanelSize);
-    fitToFont();
-    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, &ExpandPanel::fitToFont);
+    fit(FloatingWindow::primaryScreenArea().size());
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, &ExpandPanel::onFontChanged);
 
     m_sizeSaveTimer = new QTimer(this);
     m_sizeSaveTimer->setSingleShot(true);
@@ -114,21 +114,30 @@ ExpandPanel::ExpandPanel(QWidget* parent)
 }
 
 // 字放大后同样的内容更宽，面板等比放大才放得下；m_designSize 不动，字号调回来尺寸也跟着回来
-void ExpandPanel::fitToFont()
+void ExpandPanel::fit(const QSize& room)
 {
     constexpr QSize shadow(2 * kShadowMargin, 2 * kShadowMargin);
     const auto scaled = [&shadow](const QSize& design) {
         return QSize(UiFont::px(design.width() - shadow.width()), UiFont::px(design.height() - shadow.height())) + shadow;
     };
-    // 放大不超出屏幕；用户自己存的尺寸原样用
-    const QSize limit = FloatingWindow::primaryScreenArea().size().expandedTo(m_designSize);
-    const QSize minimum = scaled(QSize(kMinPanelWidth, kMinPanelHeight) + shadow);
+    // 放大不超出横条所在的屏幕，也不盖住横条；用户自己存的尺寸原样用
+    const QSize limit = (room + shadow).expandedTo(m_designSize);
+    const QSize minimum = scaled(QSize(kMinPanelWidth, kMinPanelHeight) + shadow).boundedTo(limit);
 
-    m_fittingFont = true;
+    m_fitting = true;
     setMinimumSize(minimum);
     resize(scaled(m_designSize).boundedTo(limit).expandedTo(minimum));
-    m_fittingFont = false;
+    m_fitting = false;
     m_fittedSize = size();
+    m_room = room;
+    m_fittedPointSize = UiFont::pointSize();
+}
+
+void ExpandPanel::onFontChanged()
+{
+    // 换主题也会发这个通知，字号没变就不动用户的尺寸
+    if (UiFont::pointSize() == m_fittedPointSize) return;
+    fit(m_room);
     if (isVisible()) reposition();
 }
 
@@ -212,15 +221,24 @@ void ExpandPanel::onTabChanged(int index)
     emit pageChanged(m_page);
 }
 
+QRect ExpandPanel::anchorRect() const
+{
+    // 锚点窗口四周若留了透明阴影边距，要按可见主体对齐，否则面板离横条太远
+    const int inset = m_anchor->property("visualInset").toInt();
+    return m_anchor->frameGeometry().adjusted(inset, inset, -inset, -inset);
+}
+
 void ExpandPanel::reposition()
 {
     if (!m_anchor) return;
-    // 锚点窗口四周若留了透明阴影边距，要按可见主体对齐，否则面板离横条太远
-    const int inset = m_anchor->property("visualInset").toInt();
+    const QRect anchor = anchorRect();
+    const QList<QRect> screens = FloatingWindow::availableScreens();
+    const QRect primary = FloatingWindow::primaryScreenArea();
+    // 横条挪了位置、换了屏幕，或自己跟着字号变高了：能用的地方不一样大，重新定尺寸
+    const QSize room = FloatingWindow::roomBeside(anchor, screens, primary);
+    if (room != m_room) fit(room);
     const QPoint position = FloatingWindow::placeBelow(
-        m_anchor->frameGeometry().adjusted(inset, inset, -inset, -inset),
-        size() - QSize(2 * kShadowMargin, 2 * kShadowMargin),
-        FloatingWindow::availableScreens(), FloatingWindow::primaryScreenArea());
+        anchor, size() - QSize(2 * kShadowMargin, 2 * kShadowMargin), screens, primary);
     move(position - QPoint(kShadowMargin, kShadowMargin));
 }
 
@@ -242,7 +260,7 @@ void ExpandPanel::resizeEvent(QResizeEvent* event)
     clip.addRoundedRect(QRectF(0, 0, width() - 2 * kShadowMargin, height() - 2 * kShadowMargin),
                         kCornerRadius, kCornerRadius);
     m_tabs->setMask(QRegion(clip.toFillPolygon().toPolygon()));
-    if (m_fittingFont || size() == m_fittedSize) return;
+    if (m_fitting || size() == m_fittedSize) return;
     // 用户自己拖的：换算回默认字号下的尺寸记下来
     const double factor = double(UiFont::px(1000)) / 1000;
     m_fittedSize = size();

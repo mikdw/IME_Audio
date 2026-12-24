@@ -1,5 +1,6 @@
 #pragma once
 #include <QListView>
+#include <QResizeEvent>
 #include <QStyledItemDelegate>
 #include <QWidget>
 
@@ -22,6 +23,14 @@ public:
     QColor m_disabledCardColor{ 45, 45, 45 };
     QColor m_textColor{ 220, 220, 220 };
     QColor m_hintColor{ 140, 140, 140 };
+
+protected:
+    // 每行宽度是上次排版时定的。竖滚动条出现、侧栏或窗口变宽窄后不重排，右端就会被挡住
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QListView::resizeEvent(event);
+        if (event->size().width() != event->oldSize().width()) scheduleDelayedItemsLayout();
+    }
 };
 
 // @brief 双击卡片时的就地编辑器：听成 → 写成 两个输入框。

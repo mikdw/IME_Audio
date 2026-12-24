@@ -87,6 +87,7 @@
 #include "ui/controls/SettingsBinder.h"
 #include "ui/controls/UiFont.h"
 #include "ui/controls/WheelGuard.h"
+#include "ui/controls/WindowFontFitter.h"
 #include "ui/controls/ExpandPanel.h"
 #include "ui/controls/FloatingWindow.h"
 #include "ui/controls/ToolIcon.h"
@@ -105,6 +106,7 @@ bool isLocalOllamaUrl(const QString& baseUrl)
 
 MainWin::MainWin(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWin) {
   ui->setupUi(this);
+  m_fontFitter = new WindowFontFitter(this, [this]() { fitToScreen(); });
 
   ui->ai_vocabulary_edit->setReadOnly(true);
   ui->config_log_edit->setReadOnly(true);
@@ -1270,9 +1272,9 @@ void MainWin::loadConfigToUI() {
     // 保存的字体不在列表里（本机没装，或手改过配置）时补一项：否则下拉框停在「默认」，
     // 再选「默认」不算改动，旧名字永远清不掉
     if (ui->ui_font_family_comb->findData(cfg.uiFontFamily) < 0) {
-        const bool installed = QFontDatabase::hasFamily(cfg.uiFontFamily);
-        ui->ui_font_family_comb->addItem(installed ? cfg.uiFontFamily : tr("%1 (not installed)").arg(cfg.uiFontFamily),
-                                         cfg.uiFontFamily);
+        ui->ui_font_family_comb->addItem(cfg.uiFontFamily, cfg.uiFontFamily);
+        if (!QFontDatabase::hasFamily(cfg.uiFontFamily)) m_missingFontFamily = cfg.uiFontFamily;
+        retranslateAppearanceItems();
     }
 
     m_loadingSettings = true;
@@ -2110,6 +2112,10 @@ void MainWin::retranslateAppearanceItems() {
     ui->theme_comb->setItemText(1, tr("Gray"));
     ui->theme_comb->setItemText(2, tr("Dark"));
     ui->ui_font_family_comb->setItemText(0, tr("Default"));
+    if (!m_missingFontFamily.isEmpty()) {
+        ui->ui_font_family_comb->setItemText(ui->ui_font_family_comb->findData(m_missingFontFamily),
+                                             tr("%1 (not installed)").arg(m_missingFontFamily));
+    }
 }
 
 void MainWin::syncAppearanceCombos() {
@@ -2121,22 +2127,10 @@ void MainWin::syncAppearanceCombos() {
 
 void MainWin::applyUiFont() {
     const AppConfig& config = ConfigManager::instance().config();
-    // 窗口还是上次被撑成的样子，说明用户没动过它，按撑大前的尺寸重新来
-    const QSize wanted = size() == m_sizeAfterFontGrowth ? m_sizeBeforeFontGrowth : size();
     UiFont::setCurrent(config.uiFontFamily, config.uiFontSize);
     setTheme(Appearance::themeFromKey(style), false);
     alignSettingsCards();
-    QTimer::singleShot(0, this, [this, wanted]() { fitWindowToFont(wanted); });
-}
-
-void MainWin::fitWindowToFont(const QSize& wanted) {
-    if (isMaximized() || isFullScreen()) return;
-    // 布局一层套一层，每层处理完才通知外层：全部做完才知道窗口新的最小尺寸
-    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
-    resize(wanted);   // 小于内容所需的最小尺寸时，Qt 会自动取最小尺寸
-    if (isVisible()) fitToScreen();
-    m_sizeBeforeFontGrowth = wanted;
-    m_sizeAfterFontGrowth = size();
+    QTimer::singleShot(0, m_fontFitter, &WindowFontFitter::fit);
 }
 
 void MainWin::setTheme(LiveOverlay::Theme theme, bool persist) {

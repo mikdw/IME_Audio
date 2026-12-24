@@ -18,6 +18,7 @@ constexpr int kHeight = 30;
 constexpr int kCapHeight = 22;
 constexpr int kCapPadding = 8;
 constexpr int kPlusWidth = 14;
+constexpr int kTightSpacing = 3;   // 放不下加号时键帽之间的间隔
 constexpr int kClearSize = 18;
 constexpr int kMargin = 8;
 constexpr int kGap = 6;
@@ -132,30 +133,33 @@ QStringList ShortcutEdit::captionsFor(const ShortcutParts& parts) const
     return caps;
 }
 
-int ShortcutEdit::captionsWidth(const QStringList& captions) const
+int ShortcutEdit::captionsWidth(const CaptionLayout& layout) const
 {
     const QFontMetrics fm(font());
     int width = 0;
-    for (const QString& caption : captions) {
+    for (const QString& caption : layout.captions) {
         width += qMax(UiFont::px(kCapHeight), fm.horizontalAdvance(caption) + kCapPadding * 2);
     }
-    return width + UiFont::px(kPlusWidth) * std::max<int>(0, int(captions.size()) - 1);
+    return width + layout.spacing * std::max<int>(0, int(layout.captions.size()) - 1);
 }
 
-// 名称写全放不下时（大字号、三四个修饰键）只留符号：⌘ Cmd → ⌘，否则最后的按键会被截掉
-QStringList ShortcutEdit::visibleCaptions() const
+// 大字号、三四个修饰键时放不下：先只留符号（⌘ Cmd → ⌘，只有 mac 的名称带符号），再去掉中间的加号
+ShortcutEdit::CaptionLayout ShortcutEdit::captionLayout() const
 {
-    QStringList caps = captionsFor(shownParts());
+    CaptionLayout result{ captionsFor(shownParts()), UiFont::px(kPlusWidth), true };
     int available = (canClear() ? clearRect().left() - kGap : width() - kMargin) - kMargin;
     if (m_recording) available -= UiFont::px(kPlusWidth) + UiFont::px(kCapHeight);
     else if (m_conflict) available -= QFontMetrics(font()).horizontalAdvance(tr("Already in use")) + kGap;
-    if (captionsWidth(caps) <= available) return caps;
-    for (QString& caption : caps) {
+    if (captionsWidth(result) <= available) return result;
+    for (QString& caption : result.captions) {
         if (caption == kCtrlName || caption == kShiftName || caption == kAltName || caption == kMetaName) {
             caption = caption.section(QLatin1Char(' '), 0, 0);
         }
     }
-    return caps;
+    if (captionsWidth(result) <= available) return result;
+    result.spacing = kTightSpacing;
+    result.showPlus = false;
+    return result;
 }
 
 ShortcutParts ShortcutEdit::shownParts() const
@@ -201,12 +205,12 @@ void ShortcutEdit::paintEvent(QPaintEvent*)
 
     const QFontMetrics fm(font());
     const int capHeight = UiFont::px(kCapHeight);
-    const int plusWidth = UiFont::px(kPlusWidth);
     const int capY = (height() - capHeight) / 2;
     const QColor textColor = pal.color(QPalette::WindowText);
     const QColor hintColor = pal.color(QPalette::PlaceholderText);
 
-    const QStringList caps = visibleCaptions();
+    const CaptionLayout shown = captionLayout();
+    const QStringList& caps = shown.captions;
 
     int x = kMargin;
     const int textFlags = Qt::AlignVCenter | Qt::AlignLeft;
@@ -226,8 +230,8 @@ void ShortcutEdit::paintEvent(QPaintEvent*)
             x += w;
             if (i + 1 < caps.size() || m_recording) {
                 p.setPen(hintColor);
-                p.drawText(QRect(x, 0, plusWidth, height()), Qt::AlignCenter, QStringLiteral("+"));
-                x += plusWidth;
+                if (shown.showPlus) p.drawText(QRect(x, 0, shown.spacing, height()), Qt::AlignCenter, QStringLiteral("+"));
+                x += shown.spacing;
             }
         }
         // 录制中修饰键后面还差主键，用省略号占位提示
@@ -254,7 +258,10 @@ void ShortcutEdit::paintEvent(QPaintEvent*)
     }
     if (m_conflict && !m_recording) {
         p.setPen(kConflictColor);
-        p.drawText(QRect(x, 0, rightEdge - x, height()), Qt::AlignVCenter | Qt::AlignRight, tr("Already in use"));
+        // 实在放不下就用省略号，完整说明在悬停提示里
+        const int room = std::max(0, rightEdge - x - kGap);
+        p.drawText(QRect(rightEdge - room, 0, room, height()), Qt::AlignVCenter | Qt::AlignRight,
+                   fm.elidedText(tr("Already in use"), Qt::ElideRight, room));
     }
 }
 

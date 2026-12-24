@@ -20,6 +20,7 @@
 
 
 class UpdateManager;
+class WindowFontFitter;
 class EouModelManager;
 class OllamaClient;
 class ConfigManager;
@@ -135,11 +136,9 @@ private:
     void fitToScreen();
     void alignSettingsCards();
     void applyUiFont();
-    void fitWindowToFont(const QSize& wanted);
     bool m_fittedToScreen = false;
-    // 字放大时窗口会被内容撑大：记下撑大前后的尺寸，字号调回来时还原
-    QSize m_sizeBeforeFontGrowth;
-    QSize m_sizeAfterFontGrowth;
+    WindowFontFitter* m_fontFitter = nullptr;
+    QString m_missingFontFamily;   // 配置里存着、本机却没装的字体，下拉框里单独补了一项
 
     void setSettingsLocked(bool locked);
 
