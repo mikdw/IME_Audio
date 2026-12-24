@@ -17,6 +17,10 @@ struct SampleRange {
 // 断句器（连续说话超过单句上限）和长录音切分共用这一套打分。
 namespace PauseCut {
 
+// 在一段末尾多长的范围里找切点：最多 10 秒，且不超过上限的一半。
+// 上限很短（如 3 秒）时若整段都可搜，切点可能落在段首，剩下的一进来就又满上限，会连续切出一串碎段
+int64_t searchSamples(int64_t limit, int sampleRate);
+
 // 相邻两段人声之间最长的停顿，越靠后略加偏好；只看正中落在 [from, size) 里的，没有则为空
 std::optional<SampleRange> longestPause(const std::vector<SampleRange>& speech, size_t from, size_t size);
 

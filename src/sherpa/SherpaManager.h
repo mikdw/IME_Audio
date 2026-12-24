@@ -58,7 +58,8 @@ signals:
 private:
     void armIdleTimer();
     bool transcribeSync(const QByteArray& pcmData, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError);
-    bool transcribeOffline(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError);
+    // maxTokens：最多输出多少个 token，0 = 用模型默认值
+    bool transcribeOffline(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError, int maxTokens = 0);
     bool transcribeOnline(const std::vector<float>& samples, int sampleRate, QString* outText, QString* outError);
     bool transcribeLong(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError);
 
@@ -90,6 +91,8 @@ private:
     GpuProvider m_loadedProvider = GpuProvider::Unknown;
     bool m_loadedRequestedCuda = false;
     AppConfig m_configCopy;
+    // 只改语音门槛不会重新加载模型，m_configCopy 里的可能是旧值
+    std::atomic<int> m_voiceThreshold{ 500 };
 
     static constexpr int kIdleUnloadMs = 30 * 60 * 1000;
     QTimer* m_idleTimer = nullptr;

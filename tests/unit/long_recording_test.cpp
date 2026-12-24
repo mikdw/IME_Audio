@@ -12,7 +12,8 @@ namespace {
 
 constexpr int kRate = 16000;
 constexpr DecodeLimit kWhisper{ 29.5, 29.5 };
-constexpr DecodeLimit kLlm{ 29.5, 20.0 };
+constexpr DecodeLimit kLlm{ 29.5, 15.0 };
+constexpr DecodeLimit kLoose{ 300.0, 120.0 };
 
 int64_t at(double sec) { return static_cast<int64_t>(sec * kRate); }
 SampleRange sec(double begin, double end) { return { at(begin), at(end) }; }
@@ -29,13 +30,27 @@ std::vector<float> record(double seconds, const std::vector<SampleRange>& speech
     return out;
 }
 
+// 整段都响，只在给定的几处按给定幅度轻下去
+std::vector<float> loudWithDips(double seconds, const std::vector<std::pair<SampleRange, float>>& dips)
+{
+    auto out = record(seconds, { sec(0, seconds) });
+    for (const auto& [range, gain] : dips)
+        for (int64_t i = range.begin; i < range.end; ++i) out[size_t(i)] *= gain;
+    return out;
+}
+
+double quietAt(const std::vector<float>& samples)
+{
+    return toSec(int64_t(PauseCut::quietestPoint(samples.data(), samples.size(), 0, kRate)));
+}
+
 std::vector<LongRecording::Piece> split(double seconds, const std::vector<SampleRange>& speech,
                                         const DecodeLimit& limit = kWhisper)
 {
     return LongRecording::split(record(seconds, speech), kRate, speech, limit);
 }
 
-// 不论怎么切：首尾相接、不重不漏、每段都在上限之内
+// 不论怎么切：首尾相接、不重不漏、每段都在上限之内，也不切碎
 void expectCoversWithinLimit(const std::vector<LongRecording::Piece>& pieces, double seconds, const DecodeLimit& limit)
 {
     ASSERT_FALSE(pieces.empty());
@@ -45,7 +60,12 @@ void expectCoversWithinLimit(const std::vector<LongRecording::Piece>& pieces, do
         EXPECT_GT(pieces[i].range.size(), 0);
         EXPECT_LE(pieces[i].range.size(), at(limit.pieceSec));
         if (i > 0) EXPECT_EQ(pieces[i].range.begin, pieces[i - 1].range.end);
+        if (i + 1 < pieces.size()) EXPECT_GE(toSec(pieces[i].range.size()), std::min(limit.pieceSec / 2, 10.0) - 0.51);
     }
+    if (pieces.size() < 2) return;
+    EXPECT_GE(toSec(pieces.back().range.size()), std::min(limit.pieceSec / 2, 10.0) / 5 - 0.01);
+    // 剩下的装得进一段就不再切
+    EXPECT_GT(pieces.back().range.end - pieces[pieces.size() - 2].range.begin, at(limit.pieceSec));
 }
 
 LongRecording::Piece piece(double begin, double end, int pauseMs = 500, bool hasSpeech = true)
@@ -101,6 +121,9 @@ TEST(PauseCutTest, NoPauseWhenSpeechIsUnbroken)
 {
     EXPECT_FALSE(PauseCut::longestPause({ sec(0, 10) }, 0, size_t(at(10))));
     EXPECT_FALSE(PauseCut::longestPause({}, 0, size_t(at(10))));
+    // 人声段首尾相接或重叠，中间没有停顿
+    EXPECT_FALSE(PauseCut::longestPause({ sec(0, 5), sec(5, 10) }, 0, size_t(at(10))));
+    EXPECT_FALSE(PauseCut::longestPause({ sec(0, 6), sec(5, 10) }, 0, size_t(at(10))));
 }
 
 TEST(PauseCutTest, QuietestPointLandsInTheDip)
@@ -111,6 +134,27 @@ TEST(PauseCutTest, QuietestPointLandsInTheDip)
     EXPECT_LT(toSec(int64_t(cut)), 6.4);
     // 范围不足一个 200 ms 窗：没得挑
     EXPECT_EQ(PauseCut::quietestPoint(samples.data(), samples.size(), samples.size() - 100, kRate), samples.size());
+}
+
+TEST(PauseCutTest, QuietestPointIgnoresGapsBetweenWords)
+{
+    // 3 秒处 60 ms 的字间空隙很静，7 秒处 0.3 秒的停顿没那么静
+    EXPECT_NEAR(quietAt(loudWithDips(10, { { sec(3, 3.06), 0.001f }, { sec(7, 7.3), 0.03f } })), 7.15, 0.08);
+}
+
+TEST(PauseCutTest, QuietestPointPrefersLaterButNotOverARealPause)
+{
+    EXPECT_GT(quietAt(loudWithDips(10, {})), 9.8);                                    // 一样响：取最后
+    EXPECT_NEAR(quietAt(loudWithDips(10, { { sec(1, 1.3), 0.1f } })), 1.15, 0.08);    // 轻 20 dB 的停顿在最前面也要选它
+    EXPECT_NEAR(quietAt(loudWithDips(10, { { sec(2, 2.2), 0.01f } })), 2.1, 0.015);   // 落在停顿正中，不是边上
+    // 两处都很轻，也要分得出哪处更轻
+    EXPECT_NEAR(quietAt(loudWithDips(10, { { sec(3, 3.2), 0.0001f }, { sec(6, 6.2), 0.01f } })), 3.1, 0.015);
+}
+
+TEST(PauseCutTest, SearchRangeIsAtMostHalfTheLimit)
+{
+    EXPECT_EQ(PauseCut::searchSamples(at(29.5), kRate), at(10));
+    EXPECT_EQ(PauseCut::searchSamples(at(3), kRate), at(1.5));
 }
 
 TEST(LongRecordingTest, StaysWholeUpToTheLimit)
@@ -128,18 +172,18 @@ TEST(LongRecordingTest, ModelsWithoutALimitAreNeverSplit)
     EXPECT_EQ(split(300, { sec(0, 300) }, DecodeLimit{}).size(), 1u);
 }
 
-TEST(LongRecordingTest, CutsAtPausesNotInsideSpeech)
+TEST(LongRecordingTest, CutsInTheMiddleOfPauses)
 {
     std::vector<SampleRange> speech;
-    for (double t = 0; t < 90; t += 4) speech.push_back(sec(t, t + 3.6));   // 每 4 秒停 0.4 秒
-    for (const DecodeLimit& limit : { kWhisper, kLlm }) {
-        const auto pieces = split(92, speech, limit);
-        expectCoversWithinLimit(pieces, 92, limit);
+    for (double t = 0; t < 400; t += 4) speech.push_back(sec(t, t + 3.6));   // 每 4 秒停 0.4 秒
+    const auto samples = record(400, speech);
+    for (const DecodeLimit& limit : { kWhisper, kLlm, kLoose }) {
+        const auto pieces = LongRecording::split(samples, kRate, speech, limit);
+        expectCoversWithinLimit(pieces, 400, limit);
         EXPECT_GE(pieces.size(), 4u);
         for (size_t i = 1; i < pieces.size(); ++i) {
-            const int64_t cut = pieces[i].range.begin;
-            for (const SampleRange& s : speech)
-                EXPECT_FALSE(cut > s.begin && cut < s.end) << "cut inside speech at " << toSec(cut) << " s";
+            // 正中，不贴着前后的人声：VAD 报的边界本身就有误差
+            EXPECT_NEAR(std::fmod(toSec(pieces[i].range.begin), 4.0), 3.8, 0.01);
             EXPECT_NEAR(pieces[i].pauseMs, 400, 5);
         }
     }
@@ -155,15 +199,31 @@ TEST(LongRecordingTest, FallsBackToTheQuietestSpotWithoutPauses)
         EXPECT_GT(toSec(pieces[0].range.end), 26.0);
         EXPECT_LT(toSec(pieces[0].range.end), 26.3);
         EXPECT_EQ(pieces[1].pauseMs, 0);
-        EXPECT_TRUE(pieces[0].hasSpeech && pieces[1].hasSpeech);
+        // VAD 一点人声都没听到时照实报告，由更灵敏的检测决定要不要识别：整段都是噪声时 Whisper 会逐段编出字来
+        for (const auto& piece : pieces) EXPECT_EQ(piece.hasSpeech, !speech.empty());
     }
+}
+
+// 停顿跨过搜索范围的边：只露出一截也算停顿，不能改去切别处
+TEST(LongRecordingTest, PauseStickingOutOfTheSearchRangeStillCounts)
+{
+    // 停顿 18.9~20.3 里有噪声，27 秒处的话说得轻
+    const auto lead = loudWithDips(45, { { sec(27, 27.3), 0.01f } });
+    auto pieces = LongRecording::split(lead, kRate, { sec(0, 18.9), sec(20.3, 45) }, kWhisper);
+    EXPECT_NEAR(toSec(pieces[0].range.end), 19.9, 0.01);
+    const auto tail = loudWithDips(45, { { sec(22, 22.3), 0.01f } });
+    pieces = LongRecording::split(tail, kRate, { sec(0, 28.7), sec(30.5, 45) }, kWhisper);
+    EXPECT_NEAR(toSec(pieces[0].range.end), 29.1, 0.01);
 }
 
 // 刚超过上限时，不能只剩零点几秒单独送识别
 TEST(LongRecordingTest, LastPieceIsNeverASliver)
 {
     for (double total = 29.6; total < 62; total += 0.37) {
-        const auto pieces = split(total, { sec(0, 29.2), sec(29.45, 58.4), sec(58.9, total) });
+        std::vector<SampleRange> speech;
+        for (const SampleRange& s : { sec(0, 29.2), sec(29.45, 58.4), sec(58.9, 62) })
+            if (s.begin < at(total)) speech.push_back({ s.begin, std::min(s.end, at(total)) });
+        const auto pieces = split(total, speech);
         expectCoversWithinLimit(pieces, total, kWhisper);
         EXPECT_GE(toSec(pieces.back().range.size()), 1.99) << "total " << total;
     }
@@ -183,14 +243,29 @@ TEST(LongRecordingTest, HandlesAPauseLongerThanTheSearchRange)
         EXPECT_LE(pieces[i].range.begin, at(75));
         EXPECT_NEAR(pieces[i].pauseMs, 63000, 5);
     }
-    // 最后一段紧挨着人声开始：不带着一长串静音，也不丢开头的字
-    EXPECT_GT(toSec(pieces.back().range.begin), 73.9);
+    // 最后一段从开口前半秒开始：不带着一长串静音，也不丢开头的字
+    EXPECT_NEAR(toSec(pieces.back().range.begin), 74.5, 0.01);
+
+    // 静音比搜索范围长、但不到一整段时一样
+    EXPECT_NEAR(toSec(split(68, { sec(0, 28), sec(42, 68) }).back().range.begin), 41.5, 0.01);
+}
+
+// VAD 说后面半分钟都没人说话，其实是话被噪声盖住了：切在其中轻的地方，不能不看音量直接切
+TEST(LongRecordingTest, MaskedSpeechIsCutAtItsQuietestSpot)
+{
+    std::vector<std::pair<SampleRange, float>> dips{ { sec(0.5, 0.7), 0.0001f } };   // 更轻，但在搜索范围之外
+    for (double t = 3; t < 90; t += 3) dips.push_back({ sec(t, t + 0.3), 0.01f });
+    const auto pieces = LongRecording::split(loudWithDips(90, dips), kRate, { sec(80, 90) }, kWhisper);
+    expectCoversWithinLimit(pieces, 90, kWhisper);
+    ASSERT_GE(pieces.size(), 4u);
+    for (size_t i = 1; i <= 2; ++i) EXPECT_NEAR(std::fmod(toSec(pieces[i].range.begin), 3.0), 0.15, 0.12);
 }
 
 // VAD 说有 6 秒没人说话，其实是话被噪声盖住了：不能切在正中，要挑其中最轻的地方
 TEST(LongRecordingTest, LongPauseIsCutAtItsQuietestSpot)
 {
-    const auto samples = record(45, { sec(0, 26.8), sec(27.1, 45) });
+    // 28.5 秒处更轻，但在那段「停顿」之外，不能切过去
+    const auto samples = loudWithDips(45, { { sec(26.8, 27.1), 0.01f }, { sec(28.5, 28.8), 0.0001f } });
     const auto pieces = LongRecording::split(samples, kRate, { sec(0, 21), sec(27.5, 45) }, kWhisper);
     ASSERT_EQ(pieces.size(), 2u);
     EXPECT_GT(toSec(pieces[0].range.end), 26.8);
@@ -202,15 +277,15 @@ TEST(LongRecordingTest, RandomRecordingsAreFullyCovered)
     std::mt19937 rng(20261225);
     std::uniform_real_distribution<double> speechLen(0.2, 25.0), pauseLen(0.16, 12.0), length(1.0, 200.0);
     for (int round = 0; round < 60; ++round) {
-        const double total = std::floor(length(rng) * 100) / 100;
+        const double total = std::floor(length(rng) * (round % 6 ? 1 : 4) * 100) / 100;
         std::vector<SampleRange> speech;
         for (double t = pauseLen(rng); t < total;) {
             const double end = std::min(total, t + speechLen(rng));
             speech.push_back(sec(t, end));
             t = end + pauseLen(rng);
         }
-        for (const DecodeLimit& limit : { kWhisper, kLlm }) {
-            const std::vector<float> samples(size_t(at(total)), 0.0f);
+        const std::vector<float> samples(size_t(at(total)), 0.0f);
+        for (const DecodeLimit& limit : { kWhisper, kLlm, kLoose }) {
             const auto pieces = LongRecording::split(samples, kRate, speech, limit);
             if (total <= limit.maxSec) EXPECT_EQ(pieces.size(), 1u);
             else expectCoversWithinLimit(pieces, total, limit);
@@ -272,6 +347,17 @@ TEST(LongRecordingTest, OneFailedPieceFailsTheWhole)
     EXPECT_EQ(LongRecording::recognize({ piece(0, 28, -1), piece(28, 55), piece(55, 70) }, fake.steps(), &text),
               LongRecording::Outcome::Failed);
     EXPECT_EQ(fake.asked.size(), 2u);
+    EXPECT_EQ(text, QStringLiteral("untouched"));
+}
+
+// 叫停时检测只听了一半，不能把没听完的那段当成没人说话、交出少一截的文字
+TEST(LongRecordingTest, CancelledWhileListeningIsNotSilence)
+{
+    FakeRecognizer fake{ { "One." } };
+    fake.cancelAfter = 1;
+    QString text = QStringLiteral("untouched");
+    EXPECT_EQ(LongRecording::recognize({ piece(0, 28, -1), piece(28, 50, 500, false) }, fake.steps(), &text),
+              LongRecording::Outcome::Cancelled);
     EXPECT_EQ(text, QStringLiteral("untouched"));
 }
 

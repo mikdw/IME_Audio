@@ -1718,7 +1718,7 @@ static bool ArchSupportsHotwords(ModelArch arch) {
 }
 
 // 依据 sherpa-onnx 1.13.8 源码和各模型的官方说明，升级 sherpa 或新增架构时要重新核对。
-// 起切点统一取 Whisper 的硬上限（2950 帧，29.5 秒），没超过的录音照旧一次识别
+// 短音频模型的起切点统一取 Whisper 的硬上限（2950 帧，29.5 秒），没超过的录音照旧一次识别
 DecodeLimit ModelRegistry::DecodeLimitOf(ModelArch arch)
 {
     constexpr double kWindowSec = 29.5;
@@ -1726,7 +1726,7 @@ DecodeLimit ModelRegistry::DecodeLimitOf(ModelArch arch)
     // 输入窗口固定 30 秒，sherpa 只取前 29.5 秒，其余丢弃
     case ModelArch::Whisper:
     // 不会硬截断，但官方只保证短音频：Canary、Omnilingual 限 40 秒，Cohere 超过 35 秒自行分段，
-    // FireRedASR-AED 超过 60 秒会编造内容，Moonshine 的训练片段最长 30 秒
+    // FireRedASR-AED 超过 60 秒可能编造内容，Moonshine 的训练片段最长 30 秒
     case ModelArch::Canary:
     case ModelArch::OmnilingualAsr:
     case ModelArch::CohereTranscribe:
@@ -1734,13 +1734,15 @@ DecodeLimit ModelRegistry::DecodeLimitOf(ModelArch arch)
     case ModelArch::Moonshine:
         return { kWindowSec, kWindowSec };
     // 提示词、音频和输出文字共用 512 个位置，音频每秒占 13（Qwen3）或约 17 个（FunASR Nano），音频越长留给文字的越少：
-    // 实测 Qwen3-ASR 34 秒只出得来开头三句，38 秒以上整段只剩 "language" 一个词。切开后每段不超过单句时长的默认值 20 秒
+    // 实测 Qwen3-ASR 34 秒只出得来开头三句，38 秒以上整段只剩 "language" 一个词。
+    // Qwen3 另有输出上限，默认 128 个，语速快时 18 秒就用完，后面的话悄悄没了。15 秒加放宽到 256 个，两头都有富余
     case ModelArch::Qwen3Asr:
     case ModelArch::FunasrNano:
-        return { kWindowSec, 20.0 };
-    // CTC、Transducer、Paraformer 逐帧输出，没有上限
+        return { kWindowSec, 15.0, 256 };
+    // SenseVoice、CTC、Transducer、Paraformer 逐帧输出，不丢内容，但内存按长度的平方涨：
+    // 实测 SenseVoice 3 分钟 1.3 GB、7.5 分钟 3.7 GB，再长会把内存吃光
     default:
-        return {};
+        return { 300.0, 120.0 };
     }
 }
 

@@ -6,6 +6,12 @@
 
 namespace PauseCut {
 
+int64_t searchSamples(int64_t limit, int sampleRate)
+{
+    constexpr int64_t kSearchSec = 10;
+    return std::min(kSearchSec * sampleRate, limit / 2);
+}
+
 std::optional<SampleRange> longestPause(const std::vector<SampleRange>& speech, size_t from, size_t size)
 {
     std::optional<SampleRange> best;

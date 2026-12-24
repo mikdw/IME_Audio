@@ -6,7 +6,6 @@
 
 #include "PauseCut.h"
 #include "SpeechScan.h"
-#include "utils/AppPaths.h"
 #include "utils/Diagnostics.h"
 #include "utils/Logger.h"
 
@@ -23,11 +22,7 @@ SpeechSpanTracker::Settings SpeechSegmenter::trackerSettings() const
 
 void SpeechSegmenter::reloadDetector()
 {
-    // vadPath 是构造配置时解析的；VAD 模型可能是之后才下载好的，这里重新解析一次
-    QString vadPath = m_config.sherpa.vadPath;
-    if (!QFile::exists(vadPath)) {
-        vadPath = AppPaths::vadModelFile();
-    }
+    const QString vadPath = SpeechScan::modelPath(m_config);
     if (!QFile::exists(vadPath)) {
         LOG_ERROR(QString("VAD model not found: %1").arg(vadPath));
         emit errorOccurred(tr("录音启动失败"), tr("VAD 模型缺失，正在自动下载，请稍候重试"));
@@ -244,10 +239,7 @@ void SpeechSegmenter::cutAtPause(const std::vector<float>& segment)
 {
     std::vector<float> all = takeWithLeftover(segment);
 
-    // 搜索范围不超过上限的一半：最长录音设得很短（如 3 秒）时，若整段都可搜，
-    // 切点可能落在段首，留下的残留一进来就又满上限，会连续切出一串碎段
-    const size_t searchLen = static_cast<size_t>(
-        qMin(static_cast<int64_t>(kCutSearchMs) * m_sampleRate / 1000, segmentLimitSamples() / 2));
+    const size_t searchLen = static_cast<size_t>(PauseCut::searchSamples(segmentLimitSamples(), m_sampleRate));
     const size_t searchFrom = all.size() > searchLen ? all.size() - searchLen : 0;
     const size_t cut = findPauseCut(all, searchFrom);
 

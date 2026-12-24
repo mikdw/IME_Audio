@@ -71,7 +71,6 @@ private:
     std::vector<float> padFinished(const sherpa_onnx::cxx::SpeechSegment& segment, bool carried);
     void resetState();
 
-    static constexpr int kCutSearchMs = 10000;
     static constexpr int kPrePadMs = 300;
     static constexpr int kPostPadMs = 200;
     static constexpr int kPreRollLookbackMs = 1300;

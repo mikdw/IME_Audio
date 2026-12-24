@@ -26,6 +26,12 @@ SherpaManager::SherpaManager(QObject* parent)
     m_idleTimer->setSingleShot(true);
     m_idleTimer->setInterval(kIdleUnloadMs);
     connect(m_idleTimer, &QTimer::timeout, this, [this]() {
+        // 停止录音就开始计时，很长的录音可能到点还没识别完，这时卸载整段文字就没了。
+        // 先查队列再查是否在忙：任务出队和置忙在同一把锁里，反过来会漏掉刚好出队的那一个
+        if (pendingCount() > 0 || isBusy()) {
+            m_idleTimer->start();
+            return;
+        }
         LOG_INFO("Model idle over 30 minutes, auto-unloaded to free memory");
         unloadModel();
         emit idleUnloaded();
@@ -105,6 +111,7 @@ void SherpaManager::unloadModel()
 }
 
 bool SherpaManager::reloadModel(const AppConfig& config) {
+    m_voiceThreshold = config.audio.voiceThreshold;
     QString repoId = ModelRegistry::FindByDisplayName(
         config.sherpa.languageModel,
         config.sherpa.localModelRepoId);
@@ -144,6 +151,7 @@ bool SherpaManager::reloadModel(const AppConfig& config) {
 
 void SherpaManager::loadModelAsync(const AppConfig& config, bool isReload)
 {
+    m_voiceThreshold = config.audio.voiceThreshold;
     {
         QMutexLocker locker(&m_queueMutex);
         ++m_loadsInFlight;
@@ -310,17 +318,21 @@ bool SherpaManager::transcribeSync(const QByteArray& pcmData, int sampleRate, co
     case RecognizerKind::Offline:
         if (m_decodeLimit.maxSec > 0 && count > m_decodeLimit.maxSec * sampleRate)
             return transcribeLong(samples, sampleRate, hotwords, outText, outError);
-        return transcribeOffline(samples, sampleRate, hotwords, outText, outError);
+        if (!transcribeOffline(samples, sampleRate, hotwords, outText, outError)) return false;
+        break;
     case RecognizerKind::Online:
-        return transcribeOnline(samples, sampleRate, outText, outError);
+        if (!transcribeOnline(samples, sampleRate, outText, outError)) return false;
+        break;
     default:
         LOG_WARN("Sherpa transcription failed: unknown recognizer kind");
         if (outError) *outError = QStringLiteral("未知的识别器类型");
         return false;
     }
+    if (outText) *outText = m_punctuator->punctuate(*outText);
+    return true;
 }
 
-bool SherpaManager::transcribeOffline(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError)
+bool SherpaManager::transcribeOffline(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError, int maxTokens)
 {
     if (!m_offlineRecognizer) {
         LOG_WARN("Sherpa transcription failed: offline recognizer not initialized");
@@ -333,6 +345,7 @@ bool SherpaManager::transcribeOffline(const std::vector<float>& samples, int sam
         // 空串也要设：流上的选项优先于加载时的全局热词，"这句没有相关词"就该不带热词，提示词更短也更快
         if (hotwords && m_streamHotwords)
             stream.SetOption("hotwords", hotwords->toUtf8().constData());
+        if (maxTokens > 0) stream.SetOption("max_new_tokens", std::to_string(maxTokens).c_str());
         stream.AcceptWaveform(sampleRate, samples.data(), static_cast<int32_t>(samples.size()));
 
         m_offlineRecognizer->Decode(&stream);
@@ -360,22 +373,32 @@ bool SherpaManager::transcribeOffline(const std::vector<float>& samples, int sam
 // 录音超过模型一次能识别的长度：按停顿切开逐段识别，再拼成一个结果，对外仍是一次听写
 bool SherpaManager::transcribeLong(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError)
 {
-    const SpeechScan scan(m_configCopy);
+    // 识别要好几分钟，卸载模型或退出时不能让界面干等
+    const auto cancelled = [this]() { return m_unloading || m_stopWorker; };
+    const SpeechScan scan(SpeechScan::modelPath(m_configCopy), m_voiceThreshold / 1000.0f, cancelled);
     const auto pieces = LongRecording::split(samples, sampleRate, scan.speech(samples, sampleRate), m_decodeLimit);
     LOG_INFO(QString("Recording of %1 s exceeds the %2 s limit of %3, decoding in %4 pieces")
                  .arg(double(samples.size()) / sampleRate, 0, 'f', 1).arg(m_decodeLimit.maxSec)
                  .arg(m_currentRepoId).arg(pieces.size()));
 
+    const auto seconds = [sampleRate](const SampleRange& range) {
+        return QString("%1 - %2 s").arg(double(range.begin) / sampleRate, 0, 'f', 2).arg(double(range.end) / sampleRate, 0, 'f', 2);
+    };
     LongRecording::Steps steps;
     steps.recognize = [&](const SampleRange& range, QString* text) {
         const std::vector<float> piece(samples.begin() + range.begin, samples.begin() + range.end);
-        const bool ok = transcribeOffline(piece, sampleRate, hotwords, text, outError);
-        LOG_DEBUG(QString("Long recording | %1 - %2 s: %3 chars").arg(double(range.begin) / sampleRate, 0, 'f', 2)
-                      .arg(double(range.end) / sampleRate, 0, 'f', 2).arg(text->size()));
-        return ok;
+        if (!transcribeOffline(piece, sampleRate, hotwords, text, outError, m_decodeLimit.maxTokens)) return false;
+        // 与连续听写一致：先逐段加标点再拼。反过来会在拼接补的逗号、句号旁边再加一个
+        *text = m_punctuator->punctuate(*text);
+        LOG_DEBUG(QString("Long recording | %1: %2 chars").arg(seconds(range)).arg(text->size()));
+        return true;
     };
-    steps.hearsFaintSpeech = [&](const SampleRange& range) { return scan.hearsFaintSpeech(samples, range, sampleRate); };
-    steps.cancelled = [this]() { return m_unloading || m_stopWorker; };
+    steps.hearsFaintSpeech = [&](const SampleRange& range) {
+        const bool heard = scan.hearsFaintSpeech(samples, range, sampleRate);
+        if (!heard) LOG_INFO(QString("Long recording | %1: no speech, skipped").arg(seconds(range)));
+        return heard;
+    };
+    steps.cancelled = cancelled;
 
     const auto outcome = LongRecording::recognize(pieces, steps, outText);
     if (outcome == LongRecording::Outcome::Cancelled) {
@@ -490,9 +513,6 @@ void SherpaManager::workerLoop()
             QString text, error;
             bool success = transcribeSync(task.pcmData, task.sampleRate, task.hotwords, &text, &error);
 
-            if (success && m_punctuator->isLoaded()) {
-                text = m_punctuator->punctuate(text);
-            }
             emit utteranceTranscribed(success, text, error);
             break;
         }
