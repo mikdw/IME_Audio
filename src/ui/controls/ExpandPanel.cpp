@@ -261,11 +261,13 @@ void ExpandPanel::resizeEvent(QResizeEvent* event)
                         kCornerRadius, kCornerRadius);
     m_tabs->setMask(QRegion(clip.toFillPolygon().toPolygon()));
     if (m_fitting || size() == m_fittedSize) return;
-    // 用户自己拖的：换算回默认字号下的尺寸记下来
-    const double factor = double(UiFont::px(1000)) / 1000;
+    // 用户自己拖的：换算回默认字号下的尺寸记下来。只改拖动的那个方向：另一个方向可能正被屏幕压着，不是用户想要的
+    const auto design = [factor = double(UiFont::px(1000)) / 1000](int real) {
+        return qRound((real - 2 * kShadowMargin) / factor) + 2 * kShadowMargin;
+    };
+    if (width() != m_fittedSize.width()) m_designSize.setWidth(design(width()));
+    if (height() != m_fittedSize.height()) m_designSize.setHeight(design(height()));
     m_fittedSize = size();
-    m_designSize = QSize(qRound((width() - 2 * kShadowMargin) / factor), qRound((height() - 2 * kShadowMargin) / factor))
-                   + QSize(2 * kShadowMargin, 2 * kShadowMargin);
     m_sizeSaveTimer->start();
 }
 

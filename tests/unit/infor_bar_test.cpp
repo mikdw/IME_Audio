@@ -255,6 +255,16 @@ TEST_F(InforBarTest, OldestBarsMakeRoomForTheNewest) {
     for (const auto& bar : bars) if (bar) EXPECT_GE(bar->y(), 0);
 }
 
+TEST_F(InforBarTest, ShrinkingTheWindowKeepsTheNewestVisible) {
+    QList<QPointer<InforBar>> bars;
+    for (int i = 0; i < 6; ++i) bars << error(QString("first line %1\nsecond line").arg(i));
+    ASSERT_EQ(barCount(), 6);
+    window.resize(500, 200);
+    EXPECT_TRUE(pumpUntil([&] { return bars.last() && window.rect().contains(bars.last()->geometry()); }, 2000));
+    EXPECT_TRUE(pumpUntil([&] { return barCount() < 6; }, 2000));
+    for (const auto& bar : bars) if (bar) EXPECT_TRUE(window.rect().contains(bar->geometry()));
+}
+
 TEST_F(InforBarTest, SameMessageInAnotherWindowIsShownThereToo) {
     QWidget other;
     other.resize(400, 300);

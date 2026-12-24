@@ -41,6 +41,7 @@ protected:
 
 private:
     void reflow(QWidget* parent);
+    void closeOverflow(QWidget* parent);
     void moveBar(InforBar* inforBar, const QPoint& from, const QPoint& to);
     virtual QPoint pos(InforBar* inforBar, const QSize& parentSize = QSize()) const;
     virtual QPoint slideStartPos(InforBar* inforBar) const;

@@ -117,15 +117,18 @@ TEST_F(WindowFontFitterTest, EachDirectionIsRememberedSeparately)
 TEST_F(WindowFontFitterTest, FontChangedWhileMaximised)
 {
     show();
-    font(kLarge);
-    window.showMaximized();
-    QApplication::processEvents();
-    const QSize maximised = window.size();
-    font(kSmall);
-    EXPECT_EQ(window.size(), maximised);   // 最大化时不去动它
-    window.showNormal();
-    QApplication::processEvents();
-    EXPECT_EQ(window.size(), QSize(400, 300));
+    for (const bool full : { false, true }) {
+        font(kLarge);
+        if (full) window.showFullScreen();
+        else window.showMaximized();
+        QApplication::processEvents();
+        const QSize filled = window.size();
+        font(kSmall);
+        EXPECT_EQ(window.size(), filled);   // 占满屏幕时不去动它
+        window.showNormal();
+        QApplication::processEvents();
+        EXPECT_EQ(window.size(), QSize(400, 300));
+    }
 }
 
 TEST_F(WindowFontFitterTest, MaximisingAloneChangesNothing)
@@ -156,4 +159,34 @@ TEST_F(WindowFontFitterTest, ZoomAnimationIsNotTheUsersSize)
     EXPECT_EQ(window.size(), kLarge);
     font(kSmall);
     EXPECT_EQ(window.size(), QSize(420, 310));
+}
+
+// 贴边工具把窗口拉大、又还原成原来的大小：等于没动过
+TEST_F(WindowFontFitterTest, TiledAndRestoredIsTheOldSize)
+{
+    show();
+    drag(QSize(900, 700));
+    drag(QSize(400, 300));
+    font(kLarge);
+    EXPECT_EQ(window.size(), kLarge);
+    drag(QSize(900, kLarge.height()));
+    drag(kLarge);
+    font(kSmall);
+    EXPECT_EQ(window.size(), QSize(400, 300));
+}
+
+TEST_F(WindowFontFitterTest, StartedWithALargeFontAndFilledTheScreen)
+{
+    content->setMinimumSize(kLarge);
+    show();
+    for (const bool full : { false, true }) {
+        if (full) window.showFullScreen();
+        else window.showMaximized();
+        QApplication::processEvents();
+        window.showNormal();
+        QApplication::processEvents();
+        EXPECT_EQ(window.size(), kLarge);
+    }
+    font(kSmall);
+    EXPECT_EQ(window.size(), QSize(400, 300));
 }

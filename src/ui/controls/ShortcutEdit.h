@@ -55,6 +55,7 @@ public:
         QStringList captions;
         int spacing = 0;
         bool showPlus = true;
+        int padding = 0;   // 键帽里文字两侧的留白
     };
     CaptionLayout captionLayout() const;
     int captionsWidth(const CaptionLayout& layout) const;

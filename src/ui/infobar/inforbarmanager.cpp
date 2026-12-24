@@ -33,14 +33,7 @@ void InforBarManager::add(InforBar* inforBar)
     // 没走 close 就被销毁（跟着父窗口一起析构）时也要摘掉，免得留下悬空指针
     connect(inforBar, &QObject::destroyed, this, [this, inforBar]() { remove(inforBar); });
 
-    // 叠得太高放不下时先收掉最早的，新的一条必须整条看得见
-    const auto fits = [&]() {
-        const int top = pos(inforBar).y();
-        return top >= 0 && top + inforBar->height() <= parent->height();
-    };
-    for (qsizetype extra = m_inforBars[parent].size() - 1; parent && extra > 0 && !fits(); --extra)
-        m_inforBars[parent].first()->close();
-
+    closeOverflow(parent);
     moveBar(inforBar, slideStartPos(inforBar), pos(inforBar));
 }
 
@@ -61,6 +54,19 @@ void InforBarManager::remove(InforBar* inforBar)
         }
         return;
     }
+}
+
+// 叠得太高放不下时先收掉最早的，最新的一条必须整条看得见
+void InforBarManager::closeOverflow(QWidget* parent)
+{
+    if (!parent) return;
+    const auto fits = [&]() {
+        InforBar* newest = m_inforBars[parent].last();
+        const int top = pos(newest).y();
+        return top >= 0 && top + newest->height() <= parent->height();
+    };
+    for (qsizetype extra = m_inforBars.value(parent).size() - 1; extra > 0 && !fits(); --extra)
+        m_inforBars[parent].first()->close();
 }
 
 void InforBarManager::reflow(QWidget* parent)
@@ -99,9 +105,12 @@ InforBarManager* InforBarManager::make(InforBarPosition position)
 bool InforBarManager::eventFilter(QObject* obj, QEvent* e)
 {
     if (e->type() == QEvent::Resize || e->type() == QEvent::WindowStateChange) {
-        const QList<InforBar*> bars = m_inforBars.value(static_cast<QWidget*>(obj));
+        auto* parent = static_cast<QWidget*>(obj);
         // 先全部重排定好高度，位置取决于前面各条的高度
-        for (InforBar* bar : bars) bar->relayout();
+        const QList<InforBar*> before = m_inforBars.value(parent);
+        for (InforBar* bar : before) bar->relayout();
+        if (parent->isVisible()) closeOverflow(parent);
+        const QList<InforBar*> bars = m_inforBars.value(parent);
         for (InforBar* bar : bars) {
             const QPoint target = pos(bar);
             moveBar(bar, target, target);

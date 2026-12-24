@@ -23,11 +23,13 @@ protected:
 
 private:
     bool fillsScreen() const;
+    void remember(const QSize& fitted);
 
     QWidget* m_window;
     std::function<void()> m_keepOnScreen;
     QSize m_wanted;          // 用户想要的大小，内容放得下时窗口就该这么大
-    QSize m_fitted;          // 最近一次由程序或内容决定的大小；系统把窗口恢复成它时不算用户拖动
+    QSize m_fitted;          // 最近一次由程序或内容决定的大小
+    QSize m_wantedAtFit;     // 定下 m_fitted 时的 m_wanted：窗口被拖走又回到 m_fitted，就等于没拖过
     // macOS 缩放窗口时先逐帧发来大小变化，最后才报告已最大化：这一串变化不是用户拖的，要能退回去
     QElapsedTimer m_lastResize;
     QSize m_beforeResizes;   // 这一串变化开始前的 m_wanted

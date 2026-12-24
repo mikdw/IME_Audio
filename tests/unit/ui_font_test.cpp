@@ -319,6 +319,46 @@ TEST_F(UiFontTest, PanelAsTallAsTheRoomNeverCoversTheBar)
     }
 }
 
+// 高度正被屏幕压着时只拖宽度：压低后的高度不是用户选的，字号调回来要恢复
+TEST_F(UiFontTest, DraggingThePanelWidthKeepsTheChosenHeight)
+{
+    QTemporaryDir dir;
+    const QString oldPath = ConfigManager::configFilePath();
+    ConfigManager::setConfigFilePath(dir.filePath(QStringLiteral("t.ini")));
+    apply(QString(), kUiFontBaseSize);
+    {
+        const QRect screen = FloatingWindow::primaryScreenArea();
+        QWidget bar;
+        bar.setAttribute(Qt::WA_DontShowOnScreen);
+        bar.setGeometry(screen.left() + 20, screen.center().y() - 24, 400, 48);   // 上下都只剩小半屏
+        bar.show();
+        ExpandPanel panel;
+        panel.setPages(new QWidget, new QWidget, new QWidget);
+        const QSize shadow = panel.minimumSize() - QSize(480, 300);
+        panel.attachTo(&bar);
+        panel.setAttribute(Qt::WA_DontShowOnScreen);
+        panel.showPage(PanelState::Page::File);
+        const QSize chosen = QSize(490, 500) + shadow;
+        panel.resize(chosen);
+        QApplication::processEvents();
+        bar.move(bar.x(), bar.y() - 5);   // 横条动了会重新定尺寸
+        QApplication::processEvents();
+        ASSERT_LT(screen.height() / 2, chosen.height());
+        EXPECT_EQ(panel.size(), chosen) << "默认字号下放不下也按用户选的大小来";
+
+        apply(QString(), kUiFontMaxSize);
+        QApplication::processEvents();
+        ASSERT_LT(panel.height() - shadow.height(), UiFont::px(500)) << "高度应当被压住，否则量不出这个问题";
+        panel.resize(panel.width() + 30, panel.height());
+        QApplication::processEvents();
+        apply(QString(), kUiFontBaseSize);
+        QApplication::processEvents();
+        EXPECT_EQ(panel.height(), chosen.height());
+        EXPECT_GT(panel.width(), chosen.width());
+    }
+    ConfigManager::setConfigFilePath(oldPath);
+}
+
 // 大字号下拖出来的尺寸按默认字号换算后存盘；换主题不改字号，尺寸一像素都不能动
 TEST_F(UiFontTest, ExpandPanelSavesTheSizeForTheDefaultFont)
 {
@@ -387,6 +427,36 @@ TEST_F(UiFontTest, ShortcutCaptionsFitAtEverySize)
     recording.resize(8 + recording.captionsWidth(held) + 8 + 4, UiFont::px(30));
     const ShortcutEdit::CaptionLayout tight = recording.captionLayout();
     EXPECT_LE(8 + recording.captionsWidth(tight) + 14 + 22, recording.width() - 8);
+
+    // 去掉加号还差一点：再收窄键帽
+    ShortcutEdit narrow;
+    narrow.setClearable(true);
+    narrow.setShortCut(QStringLiteral("Ctrl+Shift+Alt+Meta+F12"));
+    narrow.resize(200, 30);
+    ShortcutEdit::CaptionLayout wide = narrow.captionLayout();
+    ASSERT_FALSE(wide.showPlus);
+    wide.spacing = 3;
+    wide.padding = 8;
+    narrow.resize(8 + narrow.captionsWidth(wide) + 6 + 18 + 8, 30);
+    EXPECT_EQ(narrow.captionLayout().padding, 8);
+    EXPECT_EQ(narrow.captionLayout().spacing, 3);
+    narrow.resize(narrow.width() - 5, 30);
+    const ShortcutEdit::CaptionLayout squeezed = narrow.captionLayout();
+    EXPECT_LE(8 + narrow.captionsWidth(squeezed), narrow.width() - 8 - 18 - 6);
+
+    // 画出来的和算出来的要一致：键帽后面到清除按钮之间只能有底色
+    ShortcutEdit drawn;
+    drawn.setClearable(true);
+    drawn.setShortCut(QStringLiteral("Ctrl+Shift+Alt+Meta+F12"));
+    drawn.resize(narrow.size());
+    const ShortcutEdit::CaptionLayout packed = drawn.captionLayout();
+    ASSERT_FALSE(packed.showPlus);
+    const QImage image = drawn.grab().toImage().convertToFormat(QImage::Format_RGB32);
+    const qreal ratio = image.devicePixelRatio();
+    const auto pixel = [&](int x) { return image.pixel(qRound(x * ratio), qRound(15 * ratio)); };
+    const int end = 8 + drawn.captionsWidth(packed);
+    EXPECT_NE(pixel(end - 4), pixel(end + 1)) << "最后一个键帽应当正好画到这里";
+    for (int x = end + 1; x < drawn.width() - 8 - 18 - 1; ++x) EXPECT_EQ(pixel(x), pixel(end + 1)) << x;
 
     ShortcutEdit roomy;
     roomy.setShortCut(QStringLiteral("Ctrl+Space"));

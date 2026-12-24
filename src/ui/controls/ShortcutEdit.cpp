@@ -18,7 +18,7 @@ constexpr int kHeight = 30;
 constexpr int kCapHeight = 22;
 constexpr int kCapPadding = 8;
 constexpr int kPlusWidth = 14;
-constexpr int kTightSpacing = 3;   // 放不下加号时键帽之间的间隔
+constexpr int kTightSpacing = 3, kTightPadding = 4;   // 放不下加号时键帽之间的间隔、键帽里的留白
 constexpr int kClearSize = 18;
 constexpr int kMargin = 8;
 constexpr int kGap = 6;
@@ -138,15 +138,15 @@ int ShortcutEdit::captionsWidth(const CaptionLayout& layout) const
     const QFontMetrics fm(font());
     int width = 0;
     for (const QString& caption : layout.captions) {
-        width += qMax(UiFont::px(kCapHeight), fm.horizontalAdvance(caption) + kCapPadding * 2);
+        width += qMax(UiFont::px(kCapHeight), fm.horizontalAdvance(caption) + layout.padding * 2);
     }
     return width + layout.spacing * std::max<int>(0, int(layout.captions.size()) - 1);
 }
 
-// 大字号、三四个修饰键时放不下：先只留符号（⌘ Cmd → ⌘，只有 mac 的名称带符号），再去掉中间的加号
+// 大字号、三四个修饰键时放不下：先只留符号（⌘ Cmd → ⌘，只有 mac 的名称带符号），再去掉中间的加号、收窄键帽
 ShortcutEdit::CaptionLayout ShortcutEdit::captionLayout() const
 {
-    CaptionLayout result{ captionsFor(shownParts()), UiFont::px(kPlusWidth), true };
+    CaptionLayout result{ captionsFor(shownParts()), UiFont::px(kPlusWidth), true, kCapPadding };
     int available = (canClear() ? clearRect().left() - kGap : width() - kMargin) - kMargin;
     if (m_recording) available -= UiFont::px(kPlusWidth) + UiFont::px(kCapHeight);
     else if (m_conflict) available -= QFontMetrics(font()).horizontalAdvance(tr("Already in use")) + kGap;
@@ -159,6 +159,7 @@ ShortcutEdit::CaptionLayout ShortcutEdit::captionLayout() const
     if (captionsWidth(result) <= available) return result;
     result.spacing = kTightSpacing;
     result.showPlus = false;
+    if (captionsWidth(result) > available) result.padding = kTightPadding;
     return result;
 }
 
@@ -220,7 +221,7 @@ void ShortcutEdit::paintEvent(QPaintEvent*)
         p.drawText(QRect(x, 0, width() - x - kMargin, height()), textFlags, hint);
     } else {
         for (int i = 0; i < caps.size(); ++i) {
-            const int w = qMax(capHeight, fm.horizontalAdvance(caps[i]) + kCapPadding * 2);
+            const int w = qMax(capHeight, fm.horizontalAdvance(caps[i]) + shown.padding * 2);
             const QRectF cap(x + 0.5, capY + 0.5, w - 1, capHeight - 1);
             p.setPen(QPen(pal.color(QPalette::Mid), 1));
             p.setBrush(pal.color(QPalette::Midlight));
