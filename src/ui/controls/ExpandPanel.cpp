@@ -1,5 +1,6 @@
 #include "ExpandPanel.h"
 #include "FloatingWindow.h"
+#include "UiFont.h"
 #include "ui/infobar/appleshadoweffect.h"
 #include <QEvent>
 #include <QHideEvent>
@@ -17,7 +18,7 @@ namespace {
 constexpr int kShadowMargin = 16;
 constexpr int kCornerRadius = 8;
 constexpr QSize kPanelSize(780 + 2 * kShadowMargin, 520 + 2 * kShadowMargin);
-constexpr QSize kMinPanelSize(480 + 2 * kShadowMargin, 300 + 2 * kShadowMargin);
+constexpr int kMinPanelWidth = 480, kMinPanelHeight = 300;
 constexpr int kCornerGrip = 16;
 const QString kSettingsGroup = QStringLiteral("ExpandPanel");
 constexpr int kTranscriptIndex = 0;
@@ -99,7 +100,12 @@ ExpandPanel::ExpandPanel(QWidget* parent)
     connect(m_tabs, &QTabWidget::currentChanged, this, &ExpandPanel::onTabChanged);
 
     setMouseTracking(true);
-    setMinimumSize(kMinPanelSize);
+    // 字放大后同样的内容更宽，最小尺寸不跟着放大的话，缩到最小时按钮会叠在一起
+    const auto fitMinimumSize = [this]() {
+        setMinimumSize(UiFont::px(kMinPanelWidth) + 2 * kShadowMargin, UiFont::px(kMinPanelHeight) + 2 * kShadowMargin);
+    };
+    fitMinimumSize();
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, fitMinimumSize);
     resize(FloatingWindow::loadSize(kSettingsGroup).value_or(kPanelSize));
     m_savedSize = size();
 

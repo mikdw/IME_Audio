@@ -36,10 +36,12 @@
 #include <QScrollBar>
 #include <QTimer>
 #include <QVBoxLayout>
+#include "ui/controls/UiFont.h"
 #include <algorithm>
 
 namespace {
 constexpr int kLanguageButtonWidth = 140;
+constexpr int kMinLanguageButtonWidth = 100;   // 大字号下顶栏放不下时，语言按钮最窄收到这里
 constexpr int kBarSideMargin = 12;   // 顶栏左右留白，按钮不贴窗口边
 constexpr int kBarGap = 10;          // 语言胶囊与左右两组按钮之间至少留的间隔
 constexpr int kSaveDelayMs = 2000;   // 说话时每句都在追加，合并成一次写入
@@ -121,7 +123,7 @@ void LiveTranscriptWidget::setupUi()
     refreshSwapIcon();
     m_sourceBtn->setFixedWidth(kLanguageButtonWidth);
     m_targetBtn->setFixedWidth(kLanguageButtonWidth);
-    m_swapBtn->setFixedWidth(38);
+    UiFont::fixWidth(m_swapBtn, 38);
     pill->adjustSize();
     pill->raise();
     connect(m_sourceBtn, &QPushButton::clicked, this, &LiveTranscriptWidget::pickSourceLanguage);
@@ -198,7 +200,7 @@ void LiveTranscriptWidget::setupUi()
     footer->addWidget(m_speakHandle, 1);
     m_listenCombo = new LevelComboBox(this);
     m_listenCombo->setObjectName(QStringLiteral("live_listen_device_combo"));
-    m_listenCombo->setFixedWidth(340);
+    UiFont::fixWidth(m_listenCombo, 340);
     connect(m_listenCombo, &QComboBox::activated, this, [this]() { emit listenDeviceChosen(listenDevice()); });
     footer->addWidget(m_listenCombo);
     footer->addWidget(m_layoutCombo);
@@ -247,6 +249,17 @@ void LiveTranscriptWidget::setupUi()
     applyLayoutMode();
     retranslateUi();
     updateButtons();
+
+    // 按文字量过的尺寸（复制按钮、语言名省略、胶囊位置、行高）在字号变化后重新算
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, [this]() {
+        updateCopyButtonWidth();
+        updateButtons();
+        updateLanguageLabels();
+        m_list->doItemsLayout();
+        m_mineList->doItemsLayout();
+        this->layout()->activate();
+        positionLanguagePill();
+    });
 }
 
 QWidget* LiveTranscriptWidget::createPanes()
@@ -746,12 +759,24 @@ void LiveTranscriptWidget::changeEvent(QEvent* event)
 void LiveTranscriptWidget::positionLanguagePill()
 {
     if (!m_langPill || !m_list || !m_delegate) return;
-    m_langPill->adjustSize();
     const QRect row = m_toggleBtn->geometry();
     // 夹在左边（开始、时间戳）和右边（复制、导出、清空）之间：尽量在页面正中，撞上就被推开；
     // 两侧实在放不下整个胶囊时贴左，不与右侧重叠优先让位给左侧
     const int minX = m_timestampCheck->geometry().right() + 1 + kBarGap;
     const int maxRight = m_copyBtn->geometry().left() - kBarGap;
+    // 语言按钮随字号放宽；两侧按钮也变宽了，放不下时收窄语言按钮而不是盖住它们
+    int buttonWidth = UiFont::px(kLanguageButtonWidth);
+    if (UiFont::scale() > 1.0) {
+        const int room = (maxRight - minX - m_swapBtn->minimumWidth()) / 2;
+        buttonWidth = std::clamp(room, kMinLanguageButtonWidth, buttonWidth);
+    }
+    if (buttonWidth != m_sourceBtn->minimumWidth()) {
+        m_sourceBtn->setFixedWidth(buttonWidth);
+        m_targetBtn->setFixedWidth(buttonWidth);
+        updateLanguageLabels();
+    }
+    m_langPill->layout()->activate();
+    m_langPill->adjustSize();
     int x = (width() - m_langPill->width()) / 2;
     x = maxRight - minX >= m_langPill->width() ? std::clamp(x, minX, maxRight - m_langPill->width()) : minX;
     m_langPill->move(x, row.center().y() - m_langPill->height() / 2);
@@ -788,15 +813,24 @@ void LiveTranscriptWidget::setTranslationEnabled(bool enabled)
 
 void LiveTranscriptWidget::setLanguagePair(const QString& source, const QString& target)
 {
+    m_sourceName = source;
+    m_targetName = target;
+    updateLanguageLabels();
+}
+
+void LiveTranscriptWidget::updateLanguageLabels()
+{
+    if (m_sourceName.isEmpty() && m_targetName.isEmpty()) return;
     const QString arrow = QStringLiteral(" \u25BE");
+    m_sourceBtn->ensurePolished();
     const QFontMetrics fm(m_sourceBtn->font());
     // 只省略语言名，「我 / 对方」要始终看得见
     const auto label = [&](const QString& pattern, const QString& name) {
-        const int room = kLanguageButtonWidth - 24 - fm.horizontalAdvance(pattern.arg(QString()) + arrow);
+        const int room = m_sourceBtn->minimumWidth() - 24 - fm.horizontalAdvance(pattern.arg(QString()) + arrow);
         return pattern.arg(fm.elidedText(name, Qt::ElideRight, room)) + arrow;
     };
-    m_sourceBtn->setText(label(tr("Me: %1"), source));
-    m_targetBtn->setText(label(tr("Them: %1"), target));
+    m_sourceBtn->setText(label(tr("Me: %1"), m_sourceName));
+    m_targetBtn->setText(label(tr("Them: %1"), m_targetName));
 }
 
 void LiveTranscriptWidget::setSourceChoices(const QList<LanguageChoice>& choices, const QString& currentKey)
@@ -838,6 +872,15 @@ void LiveTranscriptWidget::pickTargetLanguage()
     if (!key.isEmpty()) emit targetLanguageChosen(key);
 }
 
+// 选中行数从 1 位变到 3 位，按钮名变长会把右侧按钮推着动，先按最长的名字撑出宽度；
+// 之后要调 updateButtons() 把实际文字换回来
+void LiveTranscriptWidget::updateCopyButtonWidth()
+{
+    m_copyBtn->setText(tr("Copy (%1)").arg(999) + QStringLiteral(" ▾"));
+    m_copyBtn->setMinimumWidth(0);
+    m_copyBtn->setMinimumWidth(m_copyBtn->sizeHint().width());
+}
+
 void LiveTranscriptWidget::retranslateUi()
 {
     m_sourceBtn->setToolTip(tr("The language you speak. What they say is translated into it"));
@@ -854,10 +897,7 @@ void LiveTranscriptWidget::retranslateUi()
     m_layoutCombo->setItemText(1, tr("Stacked"));
     m_layoutCombo->setToolTip(tr("How the original and the translation of a sentence are arranged"));
     m_copyBtn->setToolTip(tr("Copy the original text of the selected lines, or of all lines when none are selected. Hover for the translation"));
-    // 选中行数从 1 位变到 3 位，按钮名变长会把右侧按钮推着动，先按最长的名字撑出宽度
-    m_copyBtn->setText(tr("Copy (%1)").arg(999) + QStringLiteral(" ▾"));
-    m_copyBtn->setMinimumWidth(0);
-    m_copyBtn->setMinimumWidth(m_copyBtn->sizeHint().width());
+    updateCopyButtonWidth();
     m_listenTitle->setText(tr("They say"));
     m_mineTitle->setText(tr("I say"));
     m_listenCombo->setToolTip(tr("Input device that carries the other side's voice"));

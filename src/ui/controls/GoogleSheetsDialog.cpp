@@ -1,4 +1,5 @@
 #include "ui/controls/GoogleSheetsDialog.h"
+#include "ui/controls/UiFont.h"
 #include "snippets/GoogleSheetsService.h"
 #include <QApplication>
 #include <QGroupBox>
@@ -31,7 +32,7 @@ GoogleSheetsDialog::GoogleSheetsDialog(SnippetStore* store, QWidget* parent)
     topLayout->addWidget(m_urlEdit, 1);
     topLayout->addWidget(new QLabel(tr("Name (optional):"), topBox));
     m_aliasEdit = new QLineEdit(topBox);
-    m_aliasEdit->setFixedWidth(150);
+    UiFont::fixWidth(m_aliasEdit, 150);
     topLayout->addWidget(m_aliasEdit);
     auto* fetchBtn = new QPushButton(tr("Read Sheets"), topBox);
     connect(fetchBtn, &QPushButton::clicked, this, &GoogleSheetsDialog::onFetchSheets);
@@ -42,7 +43,7 @@ GoogleSheetsDialog::GoogleSheetsDialog(SnippetStore* store, QWidget* parent)
     midLayout->setSpacing(12);
 
     auto* leftBox = new QGroupBox(tr("Saved tables"), this);
-    leftBox->setFixedWidth(390);
+    UiFont::fixWidth(leftBox, 390);
     auto* leftLayout = new QVBoxLayout(leftBox);
     m_savedList = new QListWidget(leftBox);
     connect(m_savedList, &QListWidget::currentRowChanged, this, &GoogleSheetsDialog::onSelectSaved);

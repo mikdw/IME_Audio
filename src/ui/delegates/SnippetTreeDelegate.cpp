@@ -10,6 +10,7 @@
 
 #include "snippets/SnippetStore.h"
 #include "ui/models/SnippetTreeModel.h"
+#include "ui/controls/UiFont.h"
 
 namespace {
 
@@ -78,7 +79,8 @@ SnippetTreeDelegate::FolderGeom SnippetTreeDelegate::folderGeometry(const QStyle
     g.badgeFont.setBold(true);
     g.badgeFont.setPointSizeF(qMax(7.0, option.font.pointSizeF() - 1));
     g.badgeText = SnippetTreeModel::levelBadge(level);
-    g.badge = QRect(x, cy - 10, QFontMetrics(g.badgeFont).horizontalAdvance(g.badgeText) + 16, 20);
+    const int badgeH = UiFont::px(kBadge);
+    g.badge = QRect(x, cy - badgeH / 2, QFontMetrics(g.badgeFont).horizontalAdvance(g.badgeText) + 16, badgeH);
     x = g.badge.right() + 10;
 
     g.countText = QCoreApplication::translate("SnippetTreeDelegate", "%1 snippets")
@@ -104,19 +106,26 @@ SnippetTreeDelegate::ItemLayout SnippetTreeDelegate::layoutFor(const QRect& row,
     const int textLines = multiline ? qMax(1, m_store->settings().maxDisplayLines) : 1;
     const int titleLines = multiline ? 2 : 1;
 
+    // 配图与快捷码芯片宽高同倍放大，保持原来的比例
+    const int badgeSize = UiFont::px(kBadge);
+    const int keywordW = UiFont::px(kKeywordW);
+    const int imageW = UiFont::px(kImageW);
+    const int imageH = UiFont::px(kImageH);
+    const int chipH = UiFont::px(kChipH);
+
     ItemLayout l;
     const int left = row.left() + kPad;
     const int right = row.right() - kPad;
 
-    l.image = QRect(right - kImageW + 1, 0, kImageW, kImageH);
-    l.keyword = QRect(l.image.left() - kGap - kKeywordW, 0, kKeywordW, kChipH);
+    l.image = QRect(right - imageW + 1, 0, imageW, imageH);
+    l.keyword = QRect(l.image.left() - kGap - keywordW, 0, keywordW, chipH);
     const int contentRight = l.keyword.left() - kGap;
     const int contentW = qMax(120, contentRight - left);
     const int titleW = contentW * 38 / 100;
 
-    l.badgeTitle = QRect(left, 0, kBadge, kBadge);
-    l.title = QRect(l.badgeTitle.right() + 7, 0, titleW - kBadge - 7, 0);
-    l.badgeText = QRect(left + titleW + kGap, 0, kBadge, kBadge);
+    l.badgeTitle = QRect(left, 0, badgeSize, badgeSize);
+    l.title = QRect(l.badgeTitle.right() + 7, 0, titleW - badgeSize - 7, 0);
+    l.badgeText = QRect(left + titleW + kGap, 0, badgeSize, badgeSize);
     l.text = QRect(l.badgeText.right() + 7, 0, qMax(40, contentRight - (l.badgeText.right() + 7)), 0);
 
     const QString title = index.data(Qt::DisplayRole).toString();
@@ -147,25 +156,25 @@ SnippetTreeDelegate::ItemLayout SnippetTreeDelegate::layoutFor(const QRect& row,
     const int titleH = cached.titleH;
     const int textH = cached.textH;
 
-    l.height = qMax(kItemMinHeight, qMax(titleH, textH) + 2 * kVPad);
+    l.height = qMax(UiFont::px(kItemMinHeight), qMax(titleH, textH) + 2 * kVPad);
 
     const int top = row.top();
     const int blockH = qMax(qMax(titleH, textH), fm.lineSpacing());
     const int contentTop = top + (l.height - blockH) / 2;
-    const int badgeTop = contentTop + (fm.lineSpacing() - kBadge) / 2;
+    const int badgeTop = contentTop + (fm.lineSpacing() - badgeSize) / 2;
     l.badgeTitle.moveTop(badgeTop);
     l.badgeText.moveTop(badgeTop);
     l.title.setTop(contentTop);
     l.title.setHeight(qMax(titleH, fm.lineSpacing()));
     l.text.setTop(contentTop);
     l.text.setHeight(qMax(textH, fm.lineSpacing()));
-    l.keyword.moveTop(top + (l.height - kChipH) / 2);
-    l.image.moveTop(top + (l.height - kImageH) / 2);
+    l.keyword.moveTop(top + (l.height - chipH) / 2);
+    l.image.moveTop(top + (l.height - imageH) / 2);
     return l;
 }
 
 QSize SnippetTreeDelegate::sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const {
-    if (index.data(SnippetTreeModel::IsFolderRole).toBool()) return QSize(0, kFolderHeight);
+    if (index.data(SnippetTreeModel::IsFolderRole).toBool()) return QSize(0, UiFont::px(kFolderHeight));
 
     // 换行宽度 = 视口宽度 - 该层缩进。绘制时 option.rect 的宽度就是这个值
     int width = option.rect.width();

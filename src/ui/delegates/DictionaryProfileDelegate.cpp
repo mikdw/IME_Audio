@@ -5,6 +5,7 @@
 #include <QPainterPath>
 
 #include "ui/models/DictionaryProfileModel.h"
+#include "ui/controls/UiFont.h"
 
 namespace {
 constexpr int kRowHeight = 54;
@@ -15,7 +16,7 @@ constexpr int kTextLeft = 36;
 }
 
 QSize DictionaryProfileDelegate::sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const {
-    return QSize(0, kRowHeight);
+    return QSize(0, UiFont::px(kRowHeight));
 }
 
 QRect DictionaryProfileDelegate::checkRect(const QRect& rowRect) {

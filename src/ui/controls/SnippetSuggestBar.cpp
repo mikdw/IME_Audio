@@ -2,6 +2,7 @@
 
 #include <QEasingCurve>
 #include <QFontMetrics>
+#include "UiFont.h"
 #include <QGuiApplication>
 #include <QHelpEvent>
 #include <QMouseEvent>
@@ -90,18 +91,19 @@ void SnippetSuggestBar::setSuggestions(const QVector<Suggestion>& suggestions) {
 
     m_items.clear();
     const QFontMetrics fm(font());
+    const int buttonH = UiFont::px(kButtonH);
     int x = kMarginX;
     for (const Suggestion& s : suggestions) {
         Item item;
         item.id = s.id;
-        item.label = fm.elidedText(s.label, Qt::ElideRight, kMaxLabelWidth);
+        item.label = fm.elidedText(s.label, Qt::ElideRight, UiFont::px(kMaxLabelWidth));
         item.tooltip = s.tooltip;
         const int w = fm.horizontalAdvance(item.label) + 2 * kButtonPadX;
-        item.finalRect = QRectF(x, kMarginY, w, kButtonH);
+        item.finalRect = QRectF(x, kMarginY, w, buttonH);
         x += w + kSpacing;
         m_items.push_back(item);
     }
-    m_full = QSize(x - kSpacing + kMarginX, kButtonH + 2 * kMarginY).expandedTo(QSize(kCollapsedSize, kCollapsedSize));
+    m_full = QSize(x - kSpacing + kMarginX, buttonH + 2 * kMarginY).expandedTo(QSize(kCollapsedSize, kCollapsedSize));
     m_hover = -1;
 
     m_anim->stop();

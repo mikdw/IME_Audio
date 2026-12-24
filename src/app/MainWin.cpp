@@ -18,6 +18,7 @@
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
+#include <QFontDatabase>
 #include <QCheckBox>
 #include <QListWidget>
 #include <QDesktopServices>
@@ -84,6 +85,7 @@
 #include "ui/controls/ModelComboBox.h"
 #include "utils/OllamaApp.h"
 #include "ui/controls/SettingsBinder.h"
+#include "ui/controls/UiFont.h"
 #include "ui/controls/ExpandPanel.h"
 #include "ui/controls/FloatingWindow.h"
 #include "ui/controls/ToolIcon.h"
@@ -2048,14 +2050,15 @@ static void applyAppTheme(LiveOverlay::Theme theme) {
     QFile styleFile(qss);
     styleFile.open(QFile::ReadOnly | QFile::Text);
     QTextStream ts(&styleFile);
-    qApp->setStyleSheet(ts.readAll());
+    qApp->setStyleSheet(UiFont::styleSheet(ts.readAll()));
     styleFile.close();
+    UiFont::refresh();
 }
 
 void MainWin::readIni() {
   QString inifile = ConfigManager::configFilePath();
-  if (!QFile::exists(inifile)) return;
 
+  // 配置文件不存在时也照默认值走一遍：界面字体是随主题样式一起应用的
   QSettings settings(inifile, QSettings::IniFormat);
   style = settings.value("style", "dark").toString();
   setTheme(Appearance::themeFromKey(style), false);
@@ -2068,6 +2071,13 @@ void MainWin::readIni() {
 void MainWin::setupAppearanceUi() {
     for (int i = 0; i < Appearance::languageKeys().size(); ++i) ui->ui_language_comb->addItem(QString());
     for (int i = 0; i < Appearance::themeKeys().size(); ++i) ui->theme_comb->addItem(QString());
+
+    // 第一项是默认字体（数据为空串）。不给每项设 FontRole：几百个字体逐个加载会很慢
+    ui->ui_font_family_comb->addItem(QString(), QString());
+    const QStringList families = QFontDatabase::families();
+    for (const QString& family : families) {
+        if (!family.startsWith(QLatin1Char('.'))) ui->ui_font_family_comb->addItem(family, family);
+    }
 
     connect(ui->ui_language_comb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
         if (index < 0) return;
@@ -2088,6 +2098,7 @@ void MainWin::retranslateAppearanceItems() {
     ui->theme_comb->setItemText(0, tr("Light"));
     ui->theme_comb->setItemText(1, tr("Gray"));
     ui->theme_comb->setItemText(2, tr("Dark"));
+    ui->ui_font_family_comb->setItemText(0, tr("Default"));
 }
 
 void MainWin::syncAppearanceCombos() {
@@ -2097,13 +2108,18 @@ void MainWin::syncAppearanceCombos() {
     ui->theme_comb->setCurrentIndex(Appearance::themeIndex(Appearance::themeFromKey(style)));
 }
 
+void MainWin::applyUiFont() {
+    const AppConfig& config = ConfigManager::instance().config();
+    UiFont::setCurrent(config.uiFontFamily, config.uiFontSize);
+    setTheme(Appearance::themeFromKey(style), false);
+    alignSettingsCards();
+}
+
 void MainWin::setTheme(LiveOverlay::Theme theme, bool persist) {
     applyAppTheme(theme);
     m_liveOverlay->setTheme(theme);
     style = Appearance::themeKey(theme);
     if (persist) {
-        // 和原来菜单里的行为一致：深色、灰色会把全局字体设成 Arial 9，浅色不动
-        if (theme != LiveOverlay::Theme::Light) qApp->setFont(QFont("Arial", 9));
         QSettings setting(ConfigManager::configFilePath(), QSettings::IniFormat);
         setting.setValue("style", style);
     }
@@ -2396,6 +2412,8 @@ void MainWin::onLoadConfig()
 {
     LOG_DEBUG("Load Configuration");
     loadConfigToUI();
+    const AppConfig& config = ConfigManager::instance().config();
+    UiFont::setCurrent(config.uiFontFamily, config.uiFontSize);
     readIni();
 
     m_workflow->applyRecorderConfig();

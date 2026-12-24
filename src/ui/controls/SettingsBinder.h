@@ -23,6 +23,7 @@ public:
         LiveCaption = 1 << 1,
         Hotkey      = 1 << 2,
         MouseHold   = 1 << 3,
+        UiFont      = 1 << 4,
     };
 
     enum class Apply {

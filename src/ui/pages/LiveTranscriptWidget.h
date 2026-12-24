@@ -114,6 +114,8 @@ private:
     void updateSpeakPlaceholder();
     void fillSpeakTargets();
     void positionLanguagePill();
+    void updateLanguageLabels();
+    void updateCopyButtonWidth();
     void pickSourceLanguage();
     void pickTargetLanguage();
     QString chooseLanguage(QWidget* anchor, const QList<LanguageChoice>& choices, const QString& currentKey);
@@ -151,6 +153,8 @@ private:
     QString m_sourceKey;
     QList<LanguageChoice> m_targetChoices;
     QString m_targetKey;
+    QString m_sourceName;   // 语言按钮上显示的名称，字号变化时要按新宽度重新省略
+    QString m_targetName;
     // 顶栏右侧的「复制」：点按钮复制原文，悬停弹出原文/译文两项；名字和菜单项随选中行数更新
     HoverMenuButton* m_copyBtn = nullptr;
     QAction* m_copyOriginalAction = nullptr;

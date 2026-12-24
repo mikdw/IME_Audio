@@ -1,4 +1,5 @@
 #include "GpuBackendWidget.h"
+#include "ui/controls/UiFont.h"
 
 #include <QEvent>
 #include <QLabel>
@@ -70,7 +71,7 @@ void GpuBackendWidget::setupUi()
 
     m_cpuIconLabel = new QLabel(m_cpuCard);
     m_cpuIconLabel->setObjectName("cpuIconLabel");
-    m_cpuIconLabel->setFixedSize(28, 28);
+    UiFont::fixSize(m_cpuIconLabel, 28, 28);
     m_cpuIconLabel->setAlignment(Qt::AlignCenter);
     m_cpuIconLabel->setText("\u2699"); 
 
@@ -127,7 +128,7 @@ void GpuBackendWidget::setupUi()
 
     m_downloadButton = new QPushButton(m_downloadRow);
     m_downloadButton->setObjectName("downloadButton");
-    m_downloadButton->setFixedSize(120, 40);
+    UiFont::fixSize(m_downloadButton, 120, 40);
     m_downloadButton->setCursor(Qt::PointingHandCursor);
 
     downloadLayout->addLayout(downloadTextCol, 1);
@@ -150,7 +151,7 @@ void GpuBackendWidget::setupUi()
 
     m_modeSwitchButton = new QPushButton(m_modeSwitchRow);
     m_modeSwitchButton->setObjectName("modeSwitchButton");
-    m_modeSwitchButton->setFixedSize(200, 36);
+    UiFont::fixSize(m_modeSwitchButton, 200, 36);
     m_modeSwitchButton->setCursor(Qt::PointingHandCursor);
 
     modeLayout->addWidget(m_modeSwitchLabel, 1);

@@ -109,6 +109,18 @@ inline constexpr int kMouseHoldMinMs = 300;
 inline constexpr int kMouseHoldMaxMs = 5000;
 inline constexpr int kMouseHoldDefaultMs = 500;
 
+// 界面字号（磅）。macOS 是 72 逻辑 DPI，1pt 只有 1 像素；Windows / Linux 是 96 DPI，9pt 即 12 像素。
+// 版面尺寸按 12 像素文字设计，所以 mac 默认 12pt，其它平台维持原来的 9pt
+#ifdef Q_OS_MACOS
+inline constexpr int kUiFontBaseSize = 12;
+inline constexpr int kUiFontMinSize = 9;
+inline constexpr int kUiFontMaxSize = 18;
+#else
+inline constexpr int kUiFontBaseSize = 9;
+inline constexpr int kUiFontMinSize = 7;
+inline constexpr int kUiFontMaxSize = 14;
+#endif
+
 struct MouseHoldConfig {
     bool enabled = false;
     int holdMs = kMouseHoldDefaultMs;
@@ -145,6 +157,8 @@ struct AppConfig {
 
     QString style;
     QString Language;
+    QString uiFontFamily;            // 空串表示默认字体
+    int uiFontSize = kUiFontBaseSize;
     bool skipUpdateReminder = false;  
 
     AppConfig() = default;
@@ -174,6 +188,8 @@ struct AppConfig {
         mouseHold = other.mouseHold;
         style = other.style;
         Language = other.Language;
+        uiFontFamily = other.uiFontFamily;
+        uiFontSize = other.uiFontSize;
         skipUpdateReminder = other.skipUpdateReminder;
         return *this;
     }

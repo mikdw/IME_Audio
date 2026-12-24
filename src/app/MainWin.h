@@ -134,6 +134,7 @@ private:
     void syncAppearanceCombos();
     void fitToScreen();
     void alignSettingsCards();
+    void applyUiFont();
     bool m_fittedToScreen = false;
 
     void setSettingsLocked(bool locked);
@@ -259,6 +260,7 @@ private:
 
     WorkflowManager *m_workflow = nullptr;
     SettingsBinder* m_settings = nullptr;
+    QTimer* m_uiFontTimer = nullptr;
     QTimer* m_saveTimer = nullptr;   
     DocsBridge* m_docsBridge = nullptr;
     DocsSetupDialog* m_docsDialog = nullptr;

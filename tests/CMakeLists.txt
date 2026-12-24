@@ -110,6 +110,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/docs_bridge_delivery_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/mdx_dsp_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/mouse_hold_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/ui_font_test.cpp
 )
 
 # Production translation units needed by the hermetic tests (logic decoupling:
@@ -298,6 +299,9 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/MouseHoldGesture.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/HoldRecordingBadge.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/HoldRecordingBadge.h
+    # 界面字体与字号：改写主题 QSS、缩放版面尺寸（Q_OBJECT，.h 交给 AUTOMOC）
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/UiFont.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/UiFont.h
 )
 
 # 平台层实现按宿主平台选取，与主程序一致（ProcessManager.h 的 moc 代码引用

@@ -34,6 +34,7 @@
 #include <QVariantAnimation>
 #include <QVBoxLayout>
 #include "utils/Logger.h"
+#include "ui/controls/UiFont.h"
 
 TermWidget::TermWidget(QWidget *parent) : QWidget(parent) {
     setAcceptDrops(true);
@@ -43,14 +44,14 @@ TermWidget::TermWidget(QWidget *parent) : QWidget(parent) {
 QWidget* TermWidget::buildSidePanel() {
     auto* card = new QFrame(this);
     card->setProperty("card", true);
-    card->setFixedWidth(220);
+    UiFont::fixWidth(card, 220);
     auto* layout = new QVBoxLayout(card);
     layout->setContentsMargins(10, 10, 10, 10);
     layout->setSpacing(8);
 
     auto* tabs = new QFrame(card);
     tabs->setObjectName(QStringLiteral("dict_kind_tabs"));
-    tabs->setFixedHeight(32);
+    UiFont::fixHeight(tabs, 32);
     tabs->setStyleSheet(QStringLiteral(
         "QFrame#dict_kind_tabs { border: 1px solid palette(mid); border-radius: 6px; }"
         "QFrame#dict_kind_tabs QPushButton { border: none; border-radius: 0; background: transparent; padding: 0 6px; }"
@@ -72,6 +73,8 @@ QWidget* TermWidget::buildSidePanel() {
         b->setCursor(Qt::PointingHandCursor);
         b->setFocusPolicy(Qt::NoFocus);
         group->addButton(b);
+        // 按钮默认高度固定，外框更高时选中色填不满
+        b->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
         tabLayout->addWidget(b, 1);
     }
     m_recognitionTab->setChecked(true);
@@ -89,7 +92,7 @@ QWidget* TermWidget::buildSidePanel() {
     m_profileList->setItemDelegate(new DictionaryProfileDelegate(m_profileList));
 
     m_newBtn = new QPushButton(card);
-    m_newBtn->setFixedHeight(32);
+    UiFont::fixHeight(m_newBtn, 32);
     m_newBtn->setCursor(Qt::PointingHandCursor);
 
     layout->addWidget(tabs);
@@ -138,6 +141,12 @@ QWidget* TermWidget::buildContentPanel() {
     connect(m_batchAnim, &QPropertyAnimation::finished, this, [this]() {
         if (m_batchBtn->maximumWidth() == 0) m_batchBtn->hide();
     });
+    // 批量按钮展开后的宽度是按当时的文字量的，字号变了要重新量
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, [this]() {
+        if (m_batchBtn->maximumWidth() == 0) return;
+        m_batchAnim->stop();
+        m_batchBtn->setMaximumWidth(m_batchBtn->sizeHint().width());
+    });
     // 稍等一下再收回，鼠标从「添加」移到刚滑出的按钮时不会闪
     m_batchCollapseTimer = new QTimer(this);
     m_batchCollapseTimer->setSingleShot(true);
@@ -153,7 +162,7 @@ QWidget* TermWidget::buildContentPanel() {
     normalLayout->addWidget(m_heardEdit, 1);
     auto* addArrow = new QLabel(QStringLiteral("→"), normalBar);
     addArrow->setAlignment(Qt::AlignCenter);
-    addArrow->setFixedWidth(28);
+    UiFont::fixWidth(addArrow, 28);
     normalLayout->addWidget(addArrow);
     normalLayout->addWidget(m_correctEdit, 1);
     normalLayout->addWidget(m_addGroup);

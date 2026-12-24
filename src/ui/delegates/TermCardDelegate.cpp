@@ -1,5 +1,6 @@
 #include "TermCardDelegate.h"
 #include "ui/models/TermListModel.h"
+#include "ui/controls/UiFont.h"
 #include <QApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -61,7 +62,7 @@ QString TermEditor::correct() const { return m_correctEdit->text(); }
 
 QSize TermCardDelegate::sizeHint(const QStyleOptionViewItem& opt, const QModelIndex&) const
 {
-    return QSize(opt.rect.width(), kCardHeight + 2 * kGap);
+    return QSize(opt.rect.width(), UiFont::px(kCardHeight) + 2 * kGap);
 }
 
 void TermCardDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, const QModelIndex& index) const

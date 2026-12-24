@@ -1,4 +1,5 @@
 #include "BatchImportDialog.h"
+#include "ui/controls/UiFont.h"
 
 #include <QCheckBox>
 #include <QDialogButtonBox>
@@ -54,9 +55,10 @@ BatchImportDialog::BatchImportDialog(bool translation, const QString& langA, con
     auto* formatsBtn = new QToolButton(this);
     formatsBtn->setText(QStringLiteral("?"));
     formatsBtn->setToolTip(tr("Formats"));
-    formatsBtn->setFixedSize(20, 20);
-    formatsBtn->setStyleSheet(QStringLiteral("QToolButton { border: 1px solid gray; border-radius: 10px; padding: 0px; }"
-                                             "QToolButton:hover { border-color: palette(highlight); }"));
+    UiFont::fixSize(formatsBtn, 20, 20);
+    formatsBtn->setStyleSheet(QStringLiteral("QToolButton { border: 1px solid gray; border-radius: %1px; padding: 0px; }"
+                                             "QToolButton:hover { border-color: palette(highlight); }")
+                                  .arg(UiFont::px(20) / 2));
     // 弹出层本身不能是 QLabel：它重写了鼠标/按键处理，点外面和按 Esc 都关不掉
     auto* formatsPopup = new QFrame(this, Qt::Popup);
     formatsPopup->setFrameShape(QFrame::StyledPanel);
@@ -84,7 +86,7 @@ BatchImportDialog::BatchImportDialog(bool translation, const QString& langA, con
     m_summary = new QLabel(this);
     m_issues = new QPlainTextEdit(this);
     m_issues->setReadOnly(true);
-    m_issues->setMaximumHeight(90);
+    m_issues->setMaximumHeight(UiFont::px(90));
     m_issues->hide();
 
     m_buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);

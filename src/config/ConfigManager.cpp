@@ -84,6 +84,8 @@ bool ConfigManager::load() {
     m_config.mouseHold.enabled = s.value("mouseHoldEnabled", false).toBool();
     m_config.mouseHold.holdMs = std::clamp(s.value("mouseHoldMs", kMouseHoldDefaultMs).toInt(), kMouseHoldMinMs, kMouseHoldMaxMs);
     m_config.groqKey = s.value("groqKey").toString();
+    m_config.uiFontFamily = s.value("uiFontFamily").toString();
+    m_config.uiFontSize = std::clamp(s.value("uiFontSize", kUiFontBaseSize).toInt(), kUiFontMinSize, kUiFontMaxSize);
     m_config.replaceRules = s.value("replaceRules").toString();
     m_config.continuousMode = s.value("continuousMode", false).toBool();
     m_config.autoStopEnabled = s.value("autoStopEnabled", true).toBool();
@@ -182,6 +184,8 @@ bool ConfigManager::save() {
     s.setValue("mouseHoldEnabled", m_config.mouseHold.enabled);
     s.setValue("mouseHoldMs", m_config.mouseHold.holdMs);
     s.setValue("replaceRules", m_config.replaceRules);
+    s.setValue("uiFontFamily", m_config.uiFontFamily);
+    s.setValue("uiFontSize", m_config.uiFontSize);
     s.setValue("continuousMode", m_config.continuousMode.load());
     s.setValue("autoStopEnabled", m_config.autoStopEnabled.load());
     s.setValue("liveCaptionEnabled", m_config.liveCaptionEnabled.load());

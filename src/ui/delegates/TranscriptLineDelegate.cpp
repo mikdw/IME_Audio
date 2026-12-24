@@ -1,5 +1,6 @@
 #include "TranscriptLineDelegate.h"
 #include "ui/models/TranscriptLineModel.h"
+#include "ui/controls/UiFont.h"
 #include <QCoreApplication>
 #include <QListView>
 #include <QPainter>
@@ -43,7 +44,7 @@ int TranscriptLineDelegate::padY() const
 
 static int textLeftOffset(bool showTime)
 {
-    return showTime ? kPadX + kTimeWidth + kPadX : kGutterWidth;
+    return showTime ? kPadX + UiFont::px(kTimeWidth) + kPadX : kGutterWidth;
 }
 
 QRect TranscriptLineDelegate::gutterRect(const QRect& row) const
@@ -54,7 +55,7 @@ QRect TranscriptLineDelegate::gutterRect(const QRect& row) const
 QRect TranscriptLineDelegate::textRect(const QRect& row) const
 {
     const int left = row.left() + textLeftOffset(m_showTime);
-    const int right = row.right() - kPadX - (m_showVoice ? kVoiceWidth : 0);
+    const int right = row.right() - kPadX - (m_showVoice ? UiFont::px(kVoiceWidth) : 0);
     return QRect(left, row.top() + padY(), qMax(1, right - left), row.height() - 2 * padY());
 }
 
@@ -108,7 +109,7 @@ QSize TranscriptLineDelegate::sizeHint(const QStyleOptionViewItem&, const QModel
 {
     // QListView 计算行高时 opt.rect 不带宽度，按视口宽度换行
     const int width = m_view->viewport()->width();
-    const QRect probe(0, 0, width, kMinRowHeight);
+    const QRect probe(0, 0, width, UiFont::px(kMinRowHeight));
     const QString text = index.data().toString();
     const QString translation = index.data(TranscriptLineModel::TranslationRole).toString();
     int height;
@@ -119,7 +120,7 @@ QSize TranscriptLineDelegate::sizeHint(const QStyleOptionViewItem&, const QModel
         height = qMax(textHeight(columnRect(probe, false).width(), text),
                       textHeight(columnRect(probe, true).width(), translation));
     }
-    return QSize(width, qMax(kMinRowHeight, height + 2 * padY()));
+    return QSize(width, qMax(UiFont::px(kMinRowHeight), height + 2 * padY()));
 }
 
 void TranscriptLineDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, const QModelIndex& index) const
@@ -137,7 +138,8 @@ void TranscriptLineDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
 
     if (m_showTime) {
         p->setPen(pal.color(QPalette::PlaceholderText));
-        const QRect timeRect(r.left() + kPadX, r.top() + padY(), kTimeWidth, kMinRowHeight - 2 * kPadY);
+        const QRect timeRect(r.left() + kPadX, r.top() + padY(), UiFont::px(kTimeWidth),
+                             UiFont::px(kMinRowHeight) - 2 * kPadY);
         p->drawText(timeRect, Qt::AlignLeft | Qt::AlignVCenter,
                     index.data(TranscriptLineModel::TimeRole).toString());
     }
@@ -172,7 +174,7 @@ void TranscriptLineDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
         else if (state == VoiceState::Done) color = QColor(0x3f, 0xa3, 0x5b);
         else if (state == VoiceState::Failed) color = QColor(0xd9, 0x53, 0x4f);
         p->setPen(color);
-        p->drawText(QRect(r.right() - kVoiceWidth, r.top(), kVoiceWidth - kPadX, r.height()),
+        p->drawText(QRect(r.right() - UiFont::px(kVoiceWidth), r.top(), UiFont::px(kVoiceWidth) - kPadX, r.height()),
                     Qt::AlignRight | Qt::AlignVCenter, voiceLabel(state));
     }
 

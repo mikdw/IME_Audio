@@ -9,6 +9,7 @@
 
 #include "qhotkey.h"
 #include "utils/Logger.h"
+#include "UiFont.h"
 
 namespace {
 
@@ -71,6 +72,10 @@ ShortcutEdit::ShortcutEdit(QWidget* parent) : QWidget(parent)
     setMouseTracking(true);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     refreshToolTip();
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, [this]() {
+        updateGeometry();
+        update();
+    });
 }
 
 ShortcutEdit::~ShortcutEdit()
@@ -106,12 +111,12 @@ void ShortcutEdit::setClearable(bool on)
 
 QSize ShortcutEdit::sizeHint() const
 {
-    return QSize(260, kHeight);
+    return QSize(UiFont::px(260), UiFont::px(kHeight));
 }
 
 QSize ShortcutEdit::minimumSizeHint() const
 {
-    return QSize(170, kHeight);
+    return QSize(UiFont::px(170), UiFont::px(kHeight));
 }
 
 QStringList ShortcutEdit::captionsFor(const ShortcutParts& parts) const
@@ -156,7 +161,9 @@ void ShortcutEdit::paintEvent(QPaintEvent*)
     p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
 
     const QFontMetrics fm(font());
-    const int capY = (height() - kCapHeight) / 2;
+    const int capHeight = UiFont::px(kCapHeight);
+    const int plusWidth = UiFont::px(kPlusWidth);
+    const int capY = (height() - capHeight) / 2;
     const QColor textColor = pal.color(QPalette::WindowText);
     const QColor hintColor = pal.color(QPalette::PlaceholderText);
 
@@ -178,8 +185,8 @@ void ShortcutEdit::paintEvent(QPaintEvent*)
         p.drawText(QRect(x, 0, width() - x - kMargin, height()), textFlags, hint);
     } else {
         for (int i = 0; i < caps.size(); ++i) {
-            const int w = qMax(kCapHeight, fm.horizontalAdvance(caps[i]) + kCapPadding * 2);
-            const QRectF cap(x + 0.5, capY + 0.5, w - 1, kCapHeight - 1);
+            const int w = qMax(capHeight, fm.horizontalAdvance(caps[i]) + kCapPadding * 2);
+            const QRectF cap(x + 0.5, capY + 0.5, w - 1, capHeight - 1);
             p.setPen(QPen(pal.color(QPalette::Mid), 1));
             p.setBrush(pal.color(QPalette::Midlight));
             p.drawRoundedRect(cap, 5, 5);
@@ -188,14 +195,14 @@ void ShortcutEdit::paintEvent(QPaintEvent*)
             x += w;
             if (i + 1 < caps.size() || m_recording) {
                 p.setPen(hintColor);
-                p.drawText(QRect(x, 0, kPlusWidth, height()), Qt::AlignCenter, QStringLiteral("+"));
-                x += kPlusWidth;
+                p.drawText(QRect(x, 0, plusWidth, height()), Qt::AlignCenter, QStringLiteral("+"));
+                x += plusWidth;
             }
         }
         // 录制中修饰键后面还差主键，用省略号占位提示
         if (m_recording) {
             p.setPen(hintColor);
-            p.drawText(QRect(x, 0, kCapHeight, height()), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("…"));
+            p.drawText(QRect(x, 0, capHeight, height()), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("…"));
         }
     }
 

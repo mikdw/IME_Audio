@@ -1,4 +1,5 @@
 #include "AboutPage.h"
+#include "ui/controls/UiFont.h"
 #include "app/version.h"
 #include "services/UpdateManager.h"
 #include "sherpa/ModelLicenses.h"
@@ -128,7 +129,7 @@ void AboutPage::setupUi()
     titleCol->setSpacing(4);
     m_titleLabel = new QLabel(QApplication::applicationName().isEmpty() ? QStringLiteral("ImeAudio")
                                                                         : QApplication::applicationName(), this);
-    m_titleLabel->setStyleSheet("font-size: 22pt; font-weight: bold;");   // 应用样式表会盖掉 setFont
+    UiFont::setStyleSheet(m_titleLabel, QStringLiteral("font-size: 22pt; font-weight: bold;"));   // 应用样式表会盖掉 setFont
     m_versionLabel = new QLabel(this);
     m_versionLabel->setStyleSheet("color: gray;");
     m_descriptionLabel = new QLabel(this);

@@ -1,4 +1,5 @@
 #include "VoiceOutputCard.h"
+#include "ui/controls/UiFont.h"
 #include "ModelComboBox.h"
 #include "config/ConfigManager.h"
 #include "services/tts/PcmConvert.h"
@@ -68,7 +69,7 @@ void VoiceOutputCard::setupUi()
 
     m_hintLabel = new QLabel(this);
     m_hintLabel->setWordWrap(true);
-    m_hintLabel->setStyleSheet(QStringLiteral("color: gray; font-size: 8pt;"));
+    UiFont::setStyleSheet(m_hintLabel, QStringLiteral("color: gray; font-size: 8pt;"));
     m_statusLabel = new QLabel(this);
     m_statusLabel->setWordWrap(true);
 

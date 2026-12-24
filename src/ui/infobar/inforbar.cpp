@@ -1,6 +1,7 @@
 ﻿#include "inforbar.h"
 #include "inforbarmanager.h"
 #include "painttool.h"
+#include "ui/controls/UiFont.h"
 #include <QPainterPath>
 
 
@@ -30,7 +31,7 @@ void InforBar::initUI()
         setColor(QColor(255, 241, 240));
         break;
     }
-    resize(calculateWidth(), 40);
+    resize(calculateWidth(), UiFont::px(40));
 }
 
 
@@ -111,13 +112,13 @@ void InforBar::paintEvent(QPaintEvent*)
             currentX += m_icoSize + m_iconSpacing;
         }
 
-        QFont font(QStringLiteral("Roboto"));
-        font.setPointSize(10);
+        const QFont font = textFont();
+        const QFontMetrics fm(font);
         cachePainter.setFont(font);
         cachePainter.setPen(Qt::black);
-        cachePainter.drawText(currentX, yCenter + fontMetrics().ascent() / 2, m_title);
-        currentX += fontMetrics().horizontalAdvance(m_title) + m_textSpacing;
-        cachePainter.drawText(currentX, yCenter + fontMetrics().ascent() / 2, m_content);
+        cachePainter.drawText(currentX, yCenter + fm.ascent() / 2, m_title);
+        currentX += fm.horizontalAdvance(m_title) + m_textSpacing;
+        cachePainter.drawText(currentX, yCenter + fm.ascent() / 2, m_content);
     }
     QPainter painter(this);
     painter.setOpacity(m_opacity);
@@ -154,6 +155,14 @@ void InforBar::__fadeIn()
 }
 
 
+// 量宽和绘制必须用同一个字体，否则文字会超出气泡
+QFont InforBar::textFont() const
+{
+    QFont font = QApplication::font();
+    font.setPointSizeF(UiFont::pt(10));
+    return font;
+}
+
 int InforBar::calculateWidth() const {
     const int iconSize = m_icoSize;
     const int margin = m_margin;
@@ -161,9 +170,7 @@ int InforBar::calculateWidth() const {
     const int textSpacing = m_textSpacing;
     const int shadowAdjustment = 10; // 阴影调整（5px 每侧）
 
-    QFont font(QStringLiteral("Roboto"));
-    font.setPointSize(11);
-    QFontMetrics fm(font);
+    const QFontMetrics fm(textFont());
     int titleWidth = fm.horizontalAdvance(m_title);
     int contentWidth = fm.horizontalAdvance(m_content);
 

@@ -1,4 +1,5 @@
 #include "SnippetWidget.h"
+#include "ui/controls/UiFont.h"
 
 #include <QApplication>
 #include "ui/controls/AnimatedCheckbox.h"
@@ -47,14 +48,14 @@ void SnippetWidget::setupUi() {
     constexpr int kRowHeight = 32;
     auto makeIconBtn = [this]() {
         auto* btn = new QPushButton(this);
-        btn->setFixedSize(kIconBtnWidth, kRowHeight);
+        UiFont::fixSize(btn, kIconBtnWidth, kRowHeight);
         btn->setCursor(Qt::PointingHandCursor);
         return btn;
     };
     auto makeGroup = [this](const QList<QPushButton*>& buttons) {
         auto* frame = new QFrame(this);
         frame->setObjectName(QStringLiteral("snippet_group"));
-        frame->setFixedHeight(kRowHeight);
+        UiFont::fixHeight(frame, kRowHeight);
         frame->setStyleSheet(QStringLiteral(
             "QFrame#snippet_group { border: 1px solid palette(mid); border-radius: 6px; }"
             "QFrame#snippet_group QPushButton { border: none; border-radius: 0; background: transparent; padding: 0; }"
@@ -82,7 +83,7 @@ void SnippetWidget::setupUi() {
     m_refreshBtn = makeIconBtn();
     m_optionsBtn = makeIconBtn();
     for (QPushButton* b : { m_addBtn, m_googleBtn }) {
-        b->setFixedHeight(kRowHeight);
+        UiFont::fixHeight(b, kRowHeight);
         b->setCursor(Qt::PointingHandCursor);
     }
     sourceRow->addWidget(m_addBtn);
@@ -139,9 +140,11 @@ void SnippetWidget::setupUi() {
     auto* toolRow = new QHBoxLayout();
     toolRow->setSpacing(8);
     m_searchEdit = new QLineEdit(this);
-    m_searchEdit->setFixedHeight(kRowHeight);
+    UiFont::fixHeight(m_searchEdit, kRowHeight);
     m_searchEdit->setClearButtonEnabled(true);
-    m_searchEdit->setMinimumWidth(180);
+    const auto fitSearchWidth = [this]() { m_searchEdit->setMinimumWidth(UiFont::px(180)); };
+    fitSearchWidth();
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, fitSearchWidth);
     m_searchAction = m_searchEdit->addAction(QIcon(), QLineEdit::LeadingPosition);
     m_expandBtn = makeIconBtn();
     m_collapseBtn = makeIconBtn();

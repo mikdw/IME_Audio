@@ -1,12 +1,17 @@
 #include "AnimatedCheckbox.h"
+#include "UiFont.h"
 
 
 AnimatedCheckBox::AnimatedCheckBox(QWidget* parent) :
     QCheckBox(parent), m_animationProgress(1.0)
 {
     setStyleSheet("QCheckBox::indicator { width: 0px; height: 0px; }");
-    setMinimumSize(30, 30); 
-    setFixedSize(30, 30);
+    setFixedSize(sizeHint());
+    // 带文字时宽度按文字量出来，不能只按倍数放大
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, [this]() {
+        ensurePolished();
+        setFixedSize(sizeHint());
+    });
 
     m_animation = new QPropertyAnimation(this, "animationProgress", this);
     m_animation->setDuration(300);
@@ -80,14 +85,16 @@ void AnimatedCheckBox::paintEvent(QPaintEvent* event)
 
 QSize AnimatedCheckBox::sizeHint() const
 {
-    if (text().isEmpty()) return QSize(30, 30);
-    return QSize(28 + fontMetrics().horizontalAdvance(text()) + 6, 30);
+    const int side = UiFont::px(30);
+    if (text().isEmpty()) return QSize(side, side);
+    return QSize(UiFont::px(28) + fontMetrics().horizontalAdvance(text()) + 6, side);
 }
 
 void AnimatedCheckBox::setLabelText(const QString& text)
 {
     setText(text);
-    // 构造时固定了 30x30，带文字时按文字宽度重新固定，否则文字被裁掉
+    // 构造时固定成了方块，带文字时按文字宽度重新固定，否则文字被裁掉
+    ensurePolished();
     setFixedSize(sizeHint());
 }
 

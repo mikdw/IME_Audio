@@ -41,6 +41,8 @@ TEST(ConfigRoundTrip, EveryUserSettingSurvivesSaveAndLoad) {
     w.injectToForeground = false;   // 默认是开，设成关才能证明读写了这一项
     w.barAlwaysOnTop = false;
     w.barMode = true;               // 默认是设置窗口，设成横条才能证明读写了这一项
+    w.uiFontFamily = "Some Font";   // 本机没装也要原样保存：换回装了它的机器仍然生效
+    w.uiFontSize = kUiFontBaseSize + 2;
     ASSERT_TRUE(writer.save());
 
     ConfigManager reader;
@@ -63,6 +65,8 @@ TEST(ConfigRoundTrip, EveryUserSettingSurvivesSaveAndLoad) {
     EXPECT_FALSE(r.injectToForeground);
     EXPECT_FALSE(r.barAlwaysOnTop);
     EXPECT_TRUE(r.barMode);
+    EXPECT_EQ(r.uiFontFamily, "Some Font");
+    EXPECT_EQ(r.uiFontSize, kUiFontBaseSize + 2);
 
     // 赋值运算符同样要拷贝全部字段
     AppConfig copy;
@@ -71,6 +75,32 @@ TEST(ConfigRoundTrip, EveryUserSettingSurvivesSaveAndLoad) {
     EXPECT_FALSE(copy.injectToForeground);
     EXPECT_FALSE(copy.barAlwaysOnTop);
     EXPECT_TRUE(copy.barMode);
+    EXPECT_EQ(copy.uiFontFamily, "Some Font");
+    EXPECT_EQ(copy.uiFontSize, kUiFontBaseSize + 2);
+
+    ConfigManager::setConfigFilePath(oldPath);
+}
+
+// 旧版本配置里没有字号：用平台默认值；手改出界的值夹回范围，否则界面小到点不了
+TEST(ConfigRoundTrip, UiFontSizeIsDefaultedAndClamped) {
+    QTemporaryDir dir;
+    const QString oldPath = ConfigManager::configFilePath();
+    const QString ini = dir.filePath("font.ini");
+    ConfigManager::setConfigFilePath(ini);
+
+    const auto loadWith = [&ini](const QVariant& size) {
+        {
+            QSettings s(ini, QSettings::IniFormat);
+            if (size.isValid()) s.setValue("uiFontSize", size);
+            else s.remove("uiFontSize");
+        }
+        ConfigManager reader;
+        reader.load();
+        return reader.config().uiFontSize;
+    };
+    EXPECT_EQ(loadWith({}), kUiFontBaseSize);
+    EXPECT_EQ(loadWith(1), kUiFontMinSize);
+    EXPECT_EQ(loadWith(200), kUiFontMaxSize);
 
     ConfigManager::setConfigFilePath(oldPath);
 }

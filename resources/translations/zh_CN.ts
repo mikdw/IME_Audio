@@ -2478,6 +2478,18 @@
         <translation>界面语言</translation>
     </message>
     <message>
+        <source>Interface Font</source>
+        <translation>界面字体</translation>
+    </message>
+    <message>
+        <source>Interface Font Size</source>
+        <translation>界面字号</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>默认</translation>
+    </message>
+    <message>
         <location filename="../../src/app/MainWin.ui" line="1589"/>
         <source>Logs</source>
         <translation>日志</translation>

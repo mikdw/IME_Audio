@@ -28,6 +28,7 @@
 #include "services/PrefixWatcher.h"
 #include "services/SnippetPaster.h"
 #include "snippets/SnippetStore.h"
+#include "ui/controls/UiFont.h"
 
 namespace {
 
@@ -42,7 +43,7 @@ public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex& index) const override {
-        return QSize(0, index.data(kHeaderRole).toBool() ? 24 : 32);
+        return QSize(0, UiFont::px(index.data(kHeaderRole).toBool() ? 24 : 32));
     }
 
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
@@ -158,7 +159,11 @@ SnippetSearchPopup::SnippetSearchPopup(SnippetStore* store, SnippetPaster* paste
 
 void SnippetSearchPopup::setupUi() {
     setAttribute(Qt::WA_TranslucentBackground);
-    resize(kPopupW + 2 * kShadowMargin, kPopupH + 2 * kShadowMargin);
+    const auto fitToFont = [this]() {
+        resize(UiFont::px(kPopupW) + 2 * kShadowMargin, UiFont::px(kPopupH) + 2 * kShadowMargin);
+    };
+    fitToFont();
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, fitToFont);
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(kShadowMargin, kShadowMargin, kShadowMargin, kShadowMargin);

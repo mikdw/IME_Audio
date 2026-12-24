@@ -96,6 +96,7 @@ private:
     void __fadeOut();
     void __fadeIn();
     int calculateWidth() const;
+    QFont textFont() const;
 
 
     void setColor(const QColor color);

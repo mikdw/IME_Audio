@@ -1,5 +1,6 @@
 #include "FileTaskDelegate.h"
 #include "ui/models/FileTaskModel.h"
+#include "ui/controls/UiFont.h"
 #include <QPainter>
 #include <QPainterPath>
 #include <QDateTime>
@@ -15,7 +16,7 @@ const QColor kFailedColor(218, 54, 51);
 
 QSize FileTaskDelegate::sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const
 {
-    return QSize(kTileWidth, kTileHeight);
+    return QSize(UiFont::px(kTileWidth), UiFont::px(kTileHeight));
 }
 
 void FileTaskDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, const QModelIndex& index) const
@@ -57,8 +58,8 @@ void FileTaskDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, const
     case State::Transcribing: break;
     }
     constexpr int kPad = 10;
-    constexpr int kIconWidth = 40;
-    const QRect iconRect(card.right() - kPad - kIconWidth, card.top() + 50, kIconWidth, 18);
+    const int kIconWidth = UiFont::px(40);
+    const QRect iconRect(card.right() - kPad - kIconWidth, card.top() + UiFont::px(50), kIconWidth, UiFont::px(18));
     bool percent = false;
     // 下载和转录都是"已完成/总数"；下载在拿到第一条进度前 total 为 0，按未知进度处理
     const int progressTotal = index.data(FileTaskModel::TotalRole).toInt();
@@ -90,7 +91,7 @@ void FileTaskDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, const
     p->setPen(pal.color(QPalette::Text));
     // 按两行宽度截断，再按任意字符换行，中文长名也能正常显示
     const QString name = QFontMetrics(nameFont).elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, fullWidth * 2 - 12);
-    p->drawText(QRect(left, card.top() + 8, fullWidth, 40), Qt::AlignLeft | Qt::AlignTop | Qt::TextWrapAnywhere, name);
+    p->drawText(QRect(left, card.top() + UiFont::px(8), fullWidth, UiFont::px(40)), Qt::AlignLeft | Qt::AlignTop | Qt::TextWrapAnywhere, name);
 
     QFont subFont = opt.font;
     subFont.setPointSizeF(subFont.pointSizeF() * 0.9);
@@ -101,7 +102,7 @@ void FileTaskDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, const
     p->setPen(subColor);
     const int subWidth = fullWidth - (glyph.isEmpty() ? 0 : kIconWidth + 4);
     const QString sub = QFontMetrics(subFont).elidedText(index.data(FileTaskModel::StatusTextRole).toString(), Qt::ElideRight, subWidth);
-    p->drawText(QRect(left, card.top() + 50, subWidth, 18), Qt::AlignLeft | Qt::AlignVCenter, sub);
+    p->drawText(QRect(left, card.top() + UiFont::px(50), subWidth, UiFont::px(18)), Qt::AlignLeft | Qt::AlignVCenter, sub);
 
     const QString timing = index.data(FileTaskModel::TimingTextRole).toString();
     if (!timing.isEmpty()) {
@@ -109,13 +110,13 @@ void FileTaskDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, const
         tf.setPointSizeF(tf.pointSizeF() * 0.85);
         p->setFont(tf);
         p->setPen(pal.color(QPalette::PlaceholderText));
-        p->drawText(QRect(left, card.top() + 68, fullWidth, 16), Qt::AlignLeft | Qt::AlignVCenter,
+        p->drawText(QRect(left, card.top() + UiFont::px(68), fullWidth, UiFont::px(16)), Qt::AlignLeft | Qt::AlignVCenter,
                     QFontMetrics(tf).elidedText(timing, Qt::ElideRight, fullWidth));
     }
 
     if (state == State::Decoding || state == State::Transcribing || state == State::Downloading
         || state == State::DownloadingModel || state == State::Separating) {
-        const QRectF track(left, card.bottom() - 14, fullWidth, 5);
+        const QRectF track(left, card.bottom() - UiFont::px(14), fullWidth, 5);
         QPainterPath trackPath;
         trackPath.addRoundedRect(track, 2.5, 2.5);
         QColor trackColor = pal.color(QPalette::Mid);

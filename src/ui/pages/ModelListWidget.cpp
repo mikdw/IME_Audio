@@ -1,6 +1,7 @@
 #include "ModelListWidget.h"
 #include "ui/delegates/ModelInfoDelegate.h"
 #include "ui/models/ModelInfoModel.h"
+#include "ui/controls/UiFont.h"
 #include <QEvent>
 #include <QListView>
 #include <QMouseEvent>
@@ -41,7 +42,7 @@ public:
 
     explicit HeaderBar(QWidget* parent) : QWidget(parent)
     {
-        setFixedHeight(34);
+        UiFont::fixHeight(this, 34);
         setMouseTracking(true);
     }
 
@@ -177,6 +178,12 @@ void ModelListWidget::setupUi()
 
     connect(m_list, &QListView::clicked, this, [this](const QModelIndex& index) {
         emit modelActivated(index.data(Qt::DisplayRole).toString());
+    });
+
+    // 行高随字号变：列表按内容固定高度，要重新量
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, [this]() {
+        m_list->doItemsLayout();
+        fitHeight();
     });
 
     retranslateUi();

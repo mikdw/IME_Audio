@@ -19,6 +19,7 @@ using Opt = SettingsBinder::Options;
 constexpr auto kRecorder = SettingsBinder::Recorder;
 constexpr auto kCaption = SettingsBinder::LiveCaption;
 constexpr auto kMouseHold = SettingsBinder::MouseHold;
+constexpr auto kUiFont = SettingsBinder::UiFont;
 } 
 
 void MainWin::registerSettings()
@@ -98,6 +99,18 @@ void MainWin::registerSettings()
         cfg.liveCaptionY = p.y();
         applySettings(kCaption);
     });
+
+    s->bindData(ui->ui_font_family_comb,
+        [](const AppConfig& c) { return c.uiFontFamily; },
+        [](AppConfig& c, const QString& v) { c.uiFontFamily = v; },
+        Opt{ Apply::Instant, kUiFont });
+    // 范围随平台不同，由常量决定；须在读入配置之前设好，否则值会被 .ui 的默认范围截断
+    ui->ui_font_size_spin->setRange(kUiFontMinSize, kUiFontMaxSize);
+    ui->ui_font_size_spin->setSuffix(QStringLiteral(" pt"));
+    s->bind(ui->ui_font_size_spin,
+        [](const AppConfig& c) { return c.uiFontSize; },
+        [](AppConfig& c, int v) { c.uiFontSize = v; },
+        Opt{ Apply::OnCommit, kUiFont });
 
     s->bind(ui->inject_checkbox,
         [](const AppConfig& c) { return c.injectToForeground; },
@@ -225,5 +238,15 @@ void MainWin::applySettings(unsigned effects)
     if (effects & SettingsBinder::LiveCaption) {
         if (cfg.liveCaptionEnabled.load()) m_sherpaInstaller->ensureStreamingModel(cfg.sherpa.languageModel);
         syncLiveCaption();
+    }
+    // 换样式表要重新抛光全部控件（实测约 0.3 秒），连续点字号的上下箭头只在停手后应用一次
+    if (effects & SettingsBinder::UiFont) {
+        if (!m_uiFontTimer) {
+            m_uiFontTimer = new QTimer(this);
+            m_uiFontTimer->setSingleShot(true);
+            m_uiFontTimer->setInterval(250);
+            connect(m_uiFontTimer, &QTimer::timeout, this, &MainWin::applyUiFont);
+        }
+        m_uiFontTimer->start();
     }
 }

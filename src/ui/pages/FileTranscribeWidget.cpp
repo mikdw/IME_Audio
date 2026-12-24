@@ -1,4 +1,5 @@
 #include "FileTranscribeWidget.h"
+#include "ui/controls/UiFont.h"
 #include "ui/delegates/FileTaskDelegate.h"
 #include "ui/controls/AnimatedCheckbox.h"
 #include "ui/controls/LinkInputDialog.h"
@@ -234,10 +235,18 @@ void FileTranscribeWidget::setupUi()
     previewLayout->addWidget(textSplitter, 1);
 
     // 不再限制预览区和列表区的最大高度：高度由窗口和中间的分隔条决定，
-    const int tileHeight = m_list->itemDelegate()->sizeHint(QStyleOptionViewItem(), QModelIndex()).height();
-    m_listStack->setMinimumHeight(tileHeight);
-    m_preview->setMinimumHeight(m_preview->fontMetrics().lineSpacing() * 4);
-    m_translationPreview->setMinimumHeight(m_preview->minimumHeight());
+    const auto fitMinimumHeights = [this]() {
+        const int tileHeight = m_list->itemDelegate()->sizeHint(QStyleOptionViewItem(), QModelIndex()).height();
+        m_listStack->setMinimumHeight(tileHeight);
+        m_preview->ensurePolished();
+        m_preview->setMinimumHeight(m_preview->fontMetrics().lineSpacing() * 4);
+        m_translationPreview->setMinimumHeight(m_preview->minimumHeight());
+    };
+    fitMinimumHeights();
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, [this, fitMinimumHeights]() {
+        fitMinimumHeights();
+        m_list->doItemsLayout();
+    });
 
     auto* topCard = new QFrame(this);
     topCard->setProperty("card", true);

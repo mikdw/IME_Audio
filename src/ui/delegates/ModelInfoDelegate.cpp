@@ -2,6 +2,7 @@
 #include "ui/models/ModelInfoModel.h"
 #include "sherpa/GpuVariant.h"
 #include "ui/controls/ThemedIcon.h"
+#include "ui/controls/UiFont.h"
 #include <QAbstractItemView>
 #include <QHash>
 #include <QIcon>
@@ -29,9 +30,9 @@ ModelInfoDelegate::Columns ModelInfoDelegate::columns(const QRect& row)
 {
     Columns c;
     const QRect r = row.adjusted(kPad, 0, -kPad, 0);
-    const bool compact = r.width() < kCompactBelow;
-    const int featureW = compact ? kCompactFeatureWidth : kFeatureWidth;
-    const int metricW = compact ? kCompactMetricWidth : kMetricWidth;
+    const bool compact = r.width() < UiFont::px(kCompactBelow);
+    const int featureW = UiFont::px(compact ? kCompactFeatureWidth : kFeatureWidth);
+    const int metricW = UiFont::px(compact ? kCompactMetricWidth : kMetricWidth);
     c.radio = QRect(r.left(), r.top(), kRadioWidth, r.height());
     c.features = QRect(r.right() - featureW + 1, r.top(), featureW, r.height());
     c.speed = QRect(c.features.left() - metricW, r.top(), metricW, r.height());
@@ -43,7 +44,7 @@ ModelInfoDelegate::Columns ModelInfoDelegate::columns(const QRect& row)
 QRect ModelInfoDelegate::actionRect(const QRect& row)
 {
     const QRect f = columns(row).features;
-    constexpr int kActionHeight = 24;
+    const int kActionHeight = UiFont::px(24);
     return QRect(f.left(), f.center().y() - kActionHeight / 2, f.width(), kActionHeight);
 }
 
@@ -104,7 +105,7 @@ void ModelInfoDelegate::drawBars(QPainter* p, const QRect& area, int level, cons
 
 QSize ModelInfoDelegate::sizeHint(const QStyleOptionViewItem& opt, const QModelIndex&) const
 {
-    return QSize(opt.rect.width(), kRowHeight);
+    return QSize(opt.rect.width(), UiFont::px(kRowHeight));
 }
 
 void ModelInfoDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, const QModelIndex& index) const
@@ -145,7 +146,7 @@ void ModelInfoDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, cons
     nameFont.setBold(true);
     p->setFont(nameFont);
     p->setPen(pal.color(QPalette::Text));
-    const QRect nameRect(c.name.left(), c.name.top() + 9, c.name.width(), 20);
+    const QRect nameRect(c.name.left(), c.name.top() + UiFont::px(9), c.name.width(), UiFont::px(20));
     p->drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter,
                 QFontMetrics(nameFont).elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, nameRect.width()));
 
@@ -175,7 +176,7 @@ void ModelInfoDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, cons
         break;
     }
     p->setPen(subColor);
-    const QRect langRect(c.name.left(), nameRect.bottom() + 2, c.name.width(), 18);
+    const QRect langRect(c.name.left(), nameRect.bottom() + 2, c.name.width(), UiFont::px(18));
     p->drawText(langRect, Qt::AlignLeft | Qt::AlignVCenter,
                 QFontMetrics(subFont).elidedText(subText, Qt::ElideRight, langRect.width()));
 
@@ -259,7 +260,7 @@ void ModelInfoDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, cons
     p->setClipRect(c.features);   // 必须先于 translate：裁剪区按设置当下的坐标系计算
     p->translate(-slide, 0);
     // 项多时行高收紧，保证在 58px 的行内放得下
-    const int lineH = features.size() > 3 ? 14 : (features.size() > 2 ? 16 : 18);
+    const int lineH = UiFont::px(features.size() > 3 ? 14 : (features.size() > 2 ? 16 : 18));
     int y = c.features.center().y() - features.size() * lineH / 2;
     for (int i = 0; i < features.size(); ++i, y += lineH) {
         p->setPen(Qt::NoPen);

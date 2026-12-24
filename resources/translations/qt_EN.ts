@@ -2443,6 +2443,18 @@
         <translation>Interface Language</translation>
     </message>
     <message>
+        <source>Interface Font</source>
+        <translation>Interface Font</translation>
+    </message>
+    <message>
+        <source>Interface Font Size</source>
+        <translation>Interface Font Size</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>Default</translation>
+    </message>
+    <message>
         <location filename="../../src/app/MainWin.cpp" line="1926"/>
         <source>Light</source>
         <translation>Light</translation>

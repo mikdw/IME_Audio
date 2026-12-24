@@ -1,4 +1,5 @@
 #include "HoldRecordingBadge.h"
+#include "UiFont.h"
 
 #include <QCursor>
 #include <QGuiApplication>
@@ -41,7 +42,7 @@ HoldRecordingBadge::HoldRecordingBadge(QWidget* parent)
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setAttribute(Qt::WA_TransparentForMouseEvents);
-    setFixedSize(kWidth, kHeight);
+    UiFont::fixSize(this, kWidth, kHeight);
 
     m_tick.setInterval(kTickMs);
     m_tick.setTimerType(Qt::PreciseTimer);
@@ -119,12 +120,13 @@ QPointF HoldRecordingBadge::targetFor(const QPoint& anchor) const
     const QRect area = screen->availableGeometry();
 
     // 胶囊居中落在指针正上方；上方放不下（指针贴着屏幕顶）就改放到指针下方，避开光标本身
-    const qreal margin = (kHeight - kPillH) / 2.0;
-    qreal top = anchor.y() - kGap - kPillH - margin;
+    const qreal pillH = UiFont::px(int(kPillH));
+    const qreal margin = (height() - pillH) / 2.0;
+    qreal top = anchor.y() - kGap - pillH - margin;
     if (top < area.top()) top = anchor.y() + 22 - margin;
-    qreal left = anchor.x() - kWidth / 2.0;
-    left = std::clamp(left, qreal(area.left()), qreal(area.right() - kWidth + 1));
-    top = std::clamp(top, qreal(area.top()), qreal(area.bottom() - kHeight + 1));
+    qreal left = anchor.x() - width() / 2.0;
+    left = std::clamp(left, qreal(area.left()), qreal(area.right() - width() + 1));
+    top = std::clamp(top, qreal(area.top()), qreal(area.bottom() - height() + 1));
     return { left, top };
 }
 
@@ -140,30 +142,31 @@ void HoldRecordingBadge::paintEvent(QPaintEvent*)
 
     // 文字决定胶囊宽度：翻译长短不同，胶囊随之伸缩，始终水平居中
     QFont f = font();
-    f.setPointSizeF(8.5);
+    f.setPointSizeF(UiFont::pt(8.5));
     f.setWeight(QFont::DemiBold);
     p.setFont(f);
     const QString text = timerText();
     const QFontMetricsF fm(f);
     const qreal textW = fm.horizontalAdvance(text);
     const qreal padL = 7.0 + kDot * 2 + 6.0;
-    const qreal pillW = std::min(qreal(kWidth - 6), padL + textW + 11.0);
+    const qreal pillH = UiFont::px(int(kPillH));
+    const qreal pillW = std::min(qreal(width() - 6), padL + textW + 11.0);
 
     // 进出场：淡入时由下往上浮起并从 0.94 放大到 1；淡出时反向。没有回弹，观感更柔和
-    p.translate(kWidth / 2.0, kHeight / 2.0 + (1.0 - lv) * kRise);
+    p.translate(width() / 2.0, height() / 2.0 + (1.0 - lv) * kRise);
     const qreal scale = 0.94 + 0.06 * lv;
     p.scale(scale, scale);
 
-    const QRectF pill(-pillW / 2.0, -kPillH / 2.0, pillW, kPillH);
+    const QRectF pill(-pillW / 2.0, -pillH / 2.0, pillW, pillH);
     // 柔和投影：两层半透明圆角矩形叠出来，不用模糊滤镜，每帧开销很小
     p.setPen(Qt::NoPen);
     for (int i = 2; i >= 1; --i) {
         p.setBrush(QColor(80, 60, 140, 14 * i));
-        p.drawRoundedRect(pill.translated(0, 1.5).adjusted(-i, -i + 1, i, i), kPillH / 2 + i, kPillH / 2 + i);
+        p.drawRoundedRect(pill.translated(0, 1.5).adjusted(-i, -i + 1, i, i), pillH / 2 + i, pillH / 2 + i);
     }
     p.setPen(QPen(kPillBorder, 1));
     p.setBrush(kPillFill);
-    p.drawRoundedRect(pill, kPillH / 2, kPillH / 2);
+    p.drawRoundedRect(pill, pillH / 2, pillH / 2);
 
     // 麦克风圆点：余弦呼吸驱动光晕的大小和浓淡，表示"正在收音"
     const QPointF dot(pill.left() + 7.0 + kDot, 0);
@@ -192,5 +195,5 @@ void HoldRecordingBadge::paintEvent(QPaintEvent*)
     p.restore();
 
     p.setPen(kText);
-    p.drawText(QRectF(pill.left() + padL, pill.top(), textW + 2, kPillH), Qt::AlignVCenter | Qt::AlignLeft, text);
+    p.drawText(QRectF(pill.left() + padL, pill.top(), textW + 2, pillH), Qt::AlignVCenter | Qt::AlignLeft, text);
 }

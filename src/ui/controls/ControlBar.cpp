@@ -1,4 +1,5 @@
 #include "ControlBar.h"
+#include "UiFont.h"
 #include "BubbleTip.h"
 #include "ControlBarState.h"
 #include "FloatingWindow.h"
@@ -111,7 +112,11 @@ ControlBar::ControlBar(QWidget* parent)
     m_settingsBtn = makeButton(this);
 
     m_timerLabel = new QLabel(this);
-    m_timerLabel->setMinimumWidth(42);
+    m_timerLabel->setMinimumWidth(UiFont::px(42));
+    connect(UiFont::notifier(), &UiFont::Notifier::changed, this, [this]() {
+        m_timerLabel->setMinimumWidth(UiFont::px(42));
+        if (isVisible()) adjustSize();
+    });
     m_timerLabel->setAlignment(Qt::AlignCenter);
     QFont mono = m_timerLabel->font();
     mono.setStyleHint(QFont::Monospace);
