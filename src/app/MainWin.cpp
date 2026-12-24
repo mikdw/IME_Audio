@@ -802,11 +802,7 @@ void MainWin::setupUiConnections(){
     connect(m_liveOverlay, &LiveOverlay::pauseClicked, this, [this]() {
         if (m_workflow->state() == WorkflowState::Idle) return;   // 放大的悬浮窗停止听写后还留着
         m_workflow->togglePause();
-        if (m_recorderService->isPaused()) {
-            m_liveOverlay->setPaused();
-        } else {
-            m_liveOverlay->setListening();
-        }
+        m_liveOverlay->setPaused(m_recorderService->isPaused());
     });
 
     connect(m_dictionaries, &DictionaryProfiles::rulesChanged, this, [this]() { applyDictionaryRules(true); });
@@ -2265,7 +2261,14 @@ void MainWin::onStateChanged(WorkflowState state)
     setSettingsLocked(state != WorkflowState::Idle);
     m_transcriptWidget->setRecording(state != WorkflowState::Idle || (m_listen && m_listen->isActive()));
     m_controlBar->setWorkflowState(state);
-    m_liveOverlay->setPauseEnabled(state != WorkflowState::Idle && state != WorkflowState::Error);
+    // 按了停止之后录音器已经关掉，还在识别剩下的句子时暂停按钮点了没用
+    if (state == WorkflowState::Stopping) {
+        m_dictationStopping = true;
+        m_liveOverlay->setPaused(false);
+    } else if (state == WorkflowState::Loading || state == WorkflowState::Idle) {
+        m_dictationStopping = false;
+    }
+    m_liveOverlay->setPauseEnabled(!m_dictationStopping && state != WorkflowState::Idle && state != WorkflowState::Error);
 
     switch (state) {
     case WorkflowState::Loading:
@@ -2305,6 +2308,7 @@ void MainWin::onStateChanged(WorkflowState state)
         break;
     case WorkflowState::Idle:
         setDictationIndicator(false);
+        m_liveOverlay->endRecording();
         // 录音被别的途径结束（快捷键、出错）时浮标不能留着
         m_holdBadge->end();
         m_holdOwned = false;
@@ -2316,7 +2320,7 @@ void MainWin::onStateChanged(WorkflowState state)
         // 有字幕时多留一会儿，让用户看清最终结果；期间若又开始了新一轮录音就不能再隐藏
         QTimer::singleShot(m_liveOverlay->hasCaption() ? 1800 : 200, this, [this]() {
             if (m_workflow->state() != WorkflowState::Idle) return;
-            if (m_suggestBar->isVisible()) m_liveOverlay->setPaused();
+            if (m_suggestBar->isVisible()) m_liveOverlay->setResting();
             m_liveOverlay->hideOverlay();
         });
         break;

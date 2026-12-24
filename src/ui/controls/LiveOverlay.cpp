@@ -158,9 +158,7 @@ LiveOverlay::LiveOverlay(QWidget *parent)
             m_idleFadeTimer->start();
             return;
         }
-        if (m_state != Paused) {
-            hideOverlay();
-        }
+        if (!m_paused) hideOverlay();
     });
 }
 
@@ -174,19 +172,49 @@ void LiveOverlay::setSpectrumLevels(const QVector<float>& bands)
     m_levels = bands;
 }
 
+LiveOverlay::State LiveOverlay::state() const
+{
+    if (m_paused) return Paused;
+    // 放大的悬浮窗停止听写后还留着给人翻历史，不能一直像在听或在转录
+    if (m_ended && enlargedLayout()) return Resting;
+    return m_state;
+}
+
+qreal LiveOverlay::shownLevel() const
+{
+    const State s = state();
+    return s == Paused || s == Resting ? 0.0 : m_level;
+}
+
 void LiveOverlay::setState(State s)
 {
-    // 转录中不改暂停与否：暂停时排队的句子出结果，麦克风仍然是停着的
-    if (s == Paused) m_paused = true;
-    else if (s != Transcribe) m_paused = false;
-    if (m_state == s) return;
+    m_ended = false;
     m_state = s;
     update();   // 暂停 / 转录中的圆点颜色是瞬时切换，不会触发动画量变化
 }
-void LiveOverlay::setLoading()   { setState(Loading); }
+void LiveOverlay::setLoading()
+{
+    m_paused = false;   // 新一轮录音
+    setState(Loading);
+}
 void LiveOverlay::setListening() { setState(Listening); }
 void LiveOverlay::setTranscribe(){ setState(Transcribe); }
-void LiveOverlay::setPaused()    { setState(Paused); }
+void LiveOverlay::setPaused(bool paused)
+{
+    m_paused = paused;
+    update();
+}
+void LiveOverlay::endRecording()
+{
+    m_paused = false;
+    m_ended = true;
+    update();
+}
+void LiveOverlay::setResting()
+{
+    m_state = Resting;
+    update();
+}
 
 void LiveOverlay::setTheme(Theme theme)
 {
@@ -305,6 +333,7 @@ void LiveOverlay::hideTimerStop() { m_idleFadeTimer->stop(); }
 
 void LiveOverlay::onVoiceStarted()
 {
+    if (m_ended) return;   // 停止后才排队送到的
     m_idleFadeTimer->stop();
     setState(Listening);
     showOnScreen();
@@ -353,6 +382,7 @@ void LiveOverlay::setCaptionModel(LiveCaptionModel *model)
     m_caption = model;
     if (m_caption) {
         connect(m_caption, &LiveCaptionModel::changed, this, &LiveOverlay::relayoutCaption);
+        connect(m_caption, &LiveCaptionModel::liveTextChanged, this, &LiveOverlay::relayoutCaption);
     }
     relayoutCaption();
 }
@@ -422,19 +452,19 @@ void LiveOverlay::tick()
         v = next;
     };
 
-    const qreal levelTarget = (m_state == Paused) ? 0.0 : m_level;
-    step(m_smoothedLevel, approach(m_smoothedLevel, levelTarget, 0.07, dt));
+    const State shown = state();
+    step(m_smoothedLevel, approach(m_smoothedLevel, shownLevel(), 0.07, dt));
     const qreal scaleTarget = 0.7 + std::pow(m_smoothedLevel, 1.3) * 0.3;
     step(m_scale, approach(m_scale, scaleTarget, 0.025, dt));
 
     for (int i = 0; i < kBarCount; ++i) {
-        const qreal target = i < m_levels.size() ? m_levels[i] : 0.0;
+        const qreal target = shown != Resting && i < m_levels.size() ? m_levels[i] : 0.0;
         step(m_barEnergy[i], approach(m_barEnergy[i], target, 0.025, dt));
     }
 
-    step(m_loadingOpacity, fade(m_loadingOpacity, m_state == Loading, 0.15, dt));
-    step(m_transcribeOpacity, fade(m_transcribeOpacity, m_state == Transcribe, 0.10, dt));
-    step(m_spectrumOpacity, fade(m_spectrumOpacity, m_state == Listening || m_state == Paused, 0.45, dt));
+    step(m_loadingOpacity, fade(m_loadingOpacity, shown == Loading, 0.15, dt));
+    step(m_transcribeOpacity, fade(m_transcribeOpacity, shown == Transcribe, 0.10, dt));
+    step(m_spectrumOpacity, fade(m_spectrumOpacity, shown == Listening || shown == Paused || shown == Resting, 0.45, dt));
 
     if (!enlargedLayout()) {
         step(m_cardW, approach(m_cardW, m_targetW, 0.07, dt));
@@ -610,11 +640,12 @@ void LiveOverlay::mouseReleaseEvent(QMouseEvent *event)
             return;
         }
         if (pressed == Btn::Pause && m_pauseEnabled) {
+            const bool was = m_paused;
             emit pauseClicked();
             update();
             // 小卡片中央闪一下图标；放大后中央是历史文字，按钮自己换图标就够了
-            if (!enlargedLayout() && (m_state == Paused || m_state == Listening)) {
-                m_icon = m_state == Paused ? Icon::Pause : Icon::Play;
+            if (!enlargedLayout() && m_paused != was) {
+                m_icon = m_paused ? Icon::Pause : Icon::Play;
                 m_iconHoldSec = kIconHoldSec;
             }
             return;
@@ -700,11 +731,15 @@ QSize LiveOverlay::clampedUserSize() const
 
 void LiveOverlay::beginResize()
 {
+    // 从画出来的大小起步（胶囊是缩小着画的），否则一拖就跳一下
+    const qreal s = lerp(m_scale, 1.0, m_capT);
+    QRectF painted(0, 0, m_cardW * s, m_cardH * s);
+    painted.moveCenter(m_cardAbs.center());
     // 按整数尺寸起步，被固定的那条边保持原位（松手后存的就是整数尺寸）
-    const qreal w = qRound(m_cardW), h = qRound(m_cardH);
+    const qreal w = qRound(painted.width()), h = qRound(painted.height());
     const bool keepTop = (m_edges & Qt::BottomEdge) || (!(m_edges & Qt::TopEdge) && m_atTop);
-    m_resizeStart = QRectF((m_edges & Qt::LeftEdge) ? m_cardAbs.right() - w : m_cardAbs.left(),
-                           keepTop ? m_cardAbs.top() : m_cardAbs.bottom() - h, w, h);
+    m_resizeStart = QRectF((m_edges & Qt::LeftEdge) ? painted.right() - w : painted.left(),
+                           keepTop ? painted.top() : painted.bottom() - h, w, h);
     m_resizeRect = m_resizeStart;
     m_resizing = true;
     // 窗口一次扩到整个可用范围，拖动过程中不再动：原生窗口改位置和重绘不同步，不动的那条边会跟着抖
@@ -730,10 +765,11 @@ void LiveOverlay::resizeTo(const QPointF &global)
     const auto limited = [](qreal v, qreal lo, qreal hi) { return std::clamp(v, lo, std::max(lo, hi)); };
 
     qreal w = start.width(), h = start.height();
-    if (left) w = limited(w - d.x(), kResizeFloorW, std::min<qreal>(most.width(), start.right() - area.left()));
-    if (right) w = limited(w + d.x(), kResizeFloorW, std::min<qreal>(most.width(), area.right() - start.left()));
-    if (top) h = limited(h - d.y(), kResizeFloorH, std::min<qreal>(most.height(), start.bottom() - area.top()));
-    if (bottom) h = limited(h + d.y(), kResizeFloorH, std::min<qreal>(most.height(), area.bottom() - start.top()));
+    const qreal floorW = std::min(kResizeFloorW, w), floorH = std::min(kResizeFloorH, h);
+    if (left) w = limited(w - d.x(), floorW, std::min<qreal>(most.width(), start.right() - area.left()));
+    if (right) w = limited(w + d.x(), floorW, std::min<qreal>(most.width(), area.right() - start.left()));
+    if (top) h = limited(h - d.y(), floorH, std::min<qreal>(most.height(), start.bottom() - area.top()));
+    if (bottom) h = limited(h + d.y(), floorH, std::min<qreal>(most.height(), area.bottom() - start.top()));
     // 从小卡片只拖一条边：另一个方向本来就小于下限，拖够了就一起放到默认大小，否则永远放不大
     if (!isEnlarged()) {
         if (!left && !right && h >= kMinEnlargedH) w = std::min(std::max<qreal>(w, kDefaultEnlargedW), qreal(most.width()));
@@ -769,7 +805,13 @@ void LiveOverlay::endResize()
         if (wasEnlarged) emit userSizeChanged(m_userSize);
         return;
     }
-    m_userSize = size;
+    // 没拖动的那个方向是按当前屏幕夹过的值，不能拿它覆盖存着的大小
+    QSize stored = size;
+    if (wasEnlarged) {
+        if (size.width() == qRound(m_resizeStart.width())) stored.setWidth(m_userSize.width());
+        if (size.height() == qRound(m_resizeStart.height())) stored.setHeight(m_userSize.height());
+    }
+    m_userSize = stored;
     if (const QScreen *s = targetScreen()) {
         m_placement = CaptionPlacement::fromCardCenter(s->availableGeometry(), size, r.center());
         m_atTop = CaptionPlacement::atTop(m_placement);
@@ -898,11 +940,14 @@ void LiveOverlay::relayoutEnlarged()
     m_capT = 1.0;
 
     m_targetScroll = 0;
-    if (hasCaption()) {
+    // 已经成为列表里一行的句子不在下面重复显示
+    const QString live = m_caption ? m_caption->liveText() : QString();
+    if (!live.isEmpty()) {
         m_doc.setDefaultFont(captionFont());
         m_doc.setDocumentMargin(0);
         m_doc.setTextWidth(m_targetW - 2 * kPadH);
-        m_doc.setHtml(captionHtml(*m_caption, styleFor(m_theme)));
+        m_doc.setHtml(QStringLiteral("<span style=\"color:%1\">%2</span>")
+                          .arg(styleFor(m_theme).pendingText.name(), live.toHtmlEscaped()));
         const qreal docH = m_doc.size().height();
         qreal lineH = m_liveLineH;
         if (QTextLayout *layout = m_doc.firstBlock().layout(); layout && layout->lineCount() > 0) {
@@ -993,7 +1038,7 @@ void LiveOverlay::paintButtons(QPainter &p) const
 void LiveOverlay::paintCard(QPainter &p, const QPointF &center, qreal opacity) const
 {
     const qreal t = m_capT;
-    const qreal level = (m_state == Paused) ? 0.0 : m_level;
+    const qreal level = shownLevel();
     const qreal s = lerp(m_scale, 1.0, t);
     const qreal w = m_cardW * s, h = m_cardH * s;
     const QRectF r(center.x() - w / 2.0, center.y() - h / 2.0, w, h);
@@ -1064,7 +1109,7 @@ void LiveOverlay::paintCaptionContent(QPainter &p, const QRectF &card, qreal opa
             const qreal y = textTop - kTextBarsGap / 2.0;
             p.drawLine(QPointF(card.left() + kPadH, y), QPointF(card.right() - kPadH, y));
         }
-        if (!hasCaption()) textH = 0;
+        if (m_doc.isEmpty()) textH = 0;
     }
     if (textH > 1) {
         const QRectF textRect(card.left() + kPadH, textTop, card.width() - 2 * kPadH, textH);
@@ -1088,7 +1133,8 @@ void LiveOverlay::paintBarsRow(QPainter &p, const QRectF &card) const
     const int n = std::max(8, int((rowW + gap) / (dotW + gap)));
     const qreal rowLeft = card.left() + (card.width() - (n * dotW + (n - 1) * gap)) / 2.0;
     const qreal cy = card.bottom() - kPadBottom - kBarsRowHeight / 2.0;
-    const qreal level = (m_state == Paused) ? 0.0 : m_level;
+    const qreal level = shownLevel();
+    const State shown = state();
     for (int i = 0; i < n; ++i) {
         const qreal pos = i * (kBarCount - 1.0) / (n - 1);
         const int i0 = std::clamp(int(pos), 0, kBarCount - 1), i1 = std::min(i0 + 1, kBarCount - 1);
@@ -1097,9 +1143,9 @@ void LiveOverlay::paintBarsRow(QPainter &p, const QRectF &card) const
         const qreal h = dotW + energy * (kBarsRowHeight - dotW);
 
         QColor dot = accentAt(double(i) / (n - 1));
-        if (m_state == Loading) dot = st.barLoading;
-        else if (m_state == Transcribe) dot = st.barTranscribe;
-        else if (m_state == Paused) dot = st.barPaused;
+        if (shown == Loading) dot = st.barLoading;
+        else if (shown == Transcribe) dot = st.barTranscribe;
+        else if (shown == Paused || shown == Resting) dot = st.barPaused;
         p.setBrush(dot);
         p.drawRoundedRect(QRectF(rowLeft + i * (dotW + gap), cy - h / 2.0, dotW, h), dotW / 2.0, dotW / 2.0);
     }

@@ -19,6 +19,16 @@ constexpr int kStackGap = 3;
 constexpr int kStackPadY = 10;    // 上下排列时句与句之间要比句内两行离得更开
 constexpr int kCompactPadY = 6;
 constexpr int kVoiceWidth = 84;
+constexpr int kMaxCachedWords = 50000;
+
+// 破折号、引号、省略号这类中西文共用的标点，挨着汉字时会换用中文字体而变宽，单独量的宽度不作数
+bool widthDependsOnNeighbours(QStringView text)
+{
+    for (const QChar c : text) {
+        if (c.unicode() >= 0x80 && c.unicode() < 0x3000 && c.script() == QChar::Script_Common) return true;
+    }
+    return false;
+}
 
 QString voiceLabel(VoiceState state)
 {
@@ -108,6 +118,10 @@ const QList<TranscriptLineDelegate::Piece>& TranscriptLineDelegate::pieces(const
     }
     auto it = m_pieces.find(text);
     if (it != m_pieces.end()) return *it;
+    if (m_pieces.size() >= kMaxCachedTexts || m_words.size() >= kMaxCachedWords) {
+        m_pieces.clear();
+        m_words.clear();
+    }
 
     const QFontMetricsF fm(m_measureFont);
     const auto measured = [&](const QString& word) {
@@ -144,37 +158,46 @@ const QList<TranscriptLineDelegate::Piece>& TranscriptLineDelegate::pieces(const
 
 QList<TranscriptLineDelegate::Line> TranscriptLineDelegate::wrap(const QString& text, int width) const
 {
-    QList<Line> lines;
-    Line line;
-    qreal used = 0;
-    const auto flush = [&]() {
-        if (line.length > 0) lines.append(line);
-        line = Line{ line.start + line.length, 0, 0 };
-        used = 0;
-    };
-    const auto take = [&](int length, qreal advance, qreal height) {
-        line.length += length;
-        used += advance;
-        line.height = qMax(line.height, height);
-    };
-    for (const Piece& piece : pieces(text)) {
-        if (used + piece.ink > width) flush();
+    const QList<Piece>& words = pieces(text);
+    const QFontMetricsF fm(m_measureFont);
+    // 一整段比一行还宽（长网址）：按字素切，组合记号、代理对、拼成一个的表情不能拆开
+    QList<Piece> units;
+    for (const Piece& piece : words) {
         if (piece.ink <= width) {
-            take(piece.length, piece.advance, piece.height);
+            units.append(piece);
             continue;
         }
-        // 一整段比一行还宽（长网址）：按字切
-        const QFontMetricsF fm(m_measureFont);
-        const QStringView word = QStringView(text).mid(piece.start, piece.length);
-        for (int i = 0; i < word.size();) {
-            const int n = word.at(i).isHighSurrogate() && i + 1 < word.size() ? 2 : 1;
-            const qreal advance = fm.horizontalAdvance(word.mid(i, n).toString());
-            if (line.length > 0 && used + advance > width) flush();
-            take(n, advance, piece.height);
-            i += n;
+        const QString word = text.mid(piece.start, piece.length);
+        QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, word);
+        int from = 0;
+        for (int to = finder.toNextBoundary(); to >= 0; to = finder.toNextBoundary()) {
+            const qreal advance = fm.horizontalAdvance(word.mid(from, to - from));
+            units.append({ piece.start + from, to - from, advance, advance, piece.height, from == 0 });
+            from = to;
         }
     }
-    flush();
+
+    QList<Line> lines;
+    const auto lengthOf = [&units](int first, int end) {
+        return units[end - 1].start + units[end - 1].length - units[first].start;
+    };
+    for (int first = 0; first < units.size();) {
+        int end = first;
+        qreal used = 0;
+        while (end < units.size() && (end == first || (!units[end].head && used + units[end].ink <= width)))
+            used += units[end++].advance;
+        // 逐段相加可能比整行排版窄，这样的行整行量一次，放不下就往下一行挪
+        while (end > first + 1) {
+            QStringView line = QStringView(text).mid(units[first].start, lengthOf(first, end));
+            while (!line.isEmpty() && line.back().isSpace()) line.chop(1);
+            if (!widthDependsOnNeighbours(line) || fm.horizontalAdvance(line.toString()) <= width) break;
+            --end;
+        }
+        Line line{ units[first].start, lengthOf(first, end), 0 };
+        for (int i = first; i < end; ++i) line.height = qMax(line.height, units[i].height);
+        lines.append(line);
+        first = end;
+    }
     if (lines.isEmpty()) lines.append({ 0, 0, qreal(m_view->fontMetrics().height()) });
     return lines;
 }

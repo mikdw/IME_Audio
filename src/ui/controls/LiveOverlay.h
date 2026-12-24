@@ -22,12 +22,13 @@ class LiveOverlay : public QWidget
 {
     Q_OBJECT
 public:
-    enum State { Loading, Listening, Paused, Transcribe };
+    enum State { Loading, Listening, Paused, Transcribe, Resting };
     enum class Theme { Dark, Gray, Light };
 
     explicit LiveOverlay(QWidget *parent = nullptr);
 
-    State state() const { return m_state; }
+    // 眼下画出来的样子：暂停盖过流程状态；录音结束后放大着的是静止样子
+    State state() const;
     void setTheme(Theme theme);
     void setCaptionFontSize(int pt);
     // 字幕位置：屏幕可用区域里的比例坐标，含义见 CaptionPlacement.h；拖动手柄松手或双击手柄时发 placementChanged
@@ -69,7 +70,12 @@ public slots:
     void setLoading();
     void setListening();
     void setTranscribe();
-    void setPaused();
+    // 录音器暂停与否。只有恢复或新一轮录音能解除，流程状态怎么走都不动它
+    void setPaused(bool paused = true);
+    // 录音结束：不再算暂停，小卡片照常收起
+    void endRecording();
+    // 录音结束后因为指令条还留着的卡片
+    void setResting();
     void showOnScreen();
     void hideOverlay();
     // 留住悬浮窗：期间的隐藏请求先记下，放开时才执行。指令条显示时用，两者一起消失
@@ -102,6 +108,7 @@ private:
     enum class Icon { None, Play, Pause };
 
     void setState(State s);
+    qreal shownLevel() const;
     void tick();
     void relayoutCaption();
     void relayoutEnlarged();
@@ -174,6 +181,7 @@ private:
     bool m_dragging = false;
     QPoint m_dragStartGlobal, m_dragStartCenter;   // 起拖时的鼠标位置、卡片中心（都是屏幕坐标）
     bool m_paused = false;
+    bool m_ended = false;   // 录音已结束
     bool m_pauseEnabled = true;
     QSize m_userSize;
     Qt::Edges m_edges;               // 按在哪条边/角上

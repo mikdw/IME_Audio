@@ -184,6 +184,7 @@ private:
     bool startDictation();
 
     quint64 m_dictationSession = 0;
+    bool m_dictationStopping = false;   // 已按停止，还在识别剩下的句子
     void setDictationIndicator(bool recording);
     void stopDictation();
 

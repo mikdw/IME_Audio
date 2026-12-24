@@ -33,9 +33,13 @@ QVariant TranscriptLineModel::data(const QModelIndex& index, int role) const
 
 QString TranscriptLineModel::singleLine(const QString& text)
 {
-    static const QRegularExpression kLineBreaks(QStringLiteral("\\s*[\\r\\n\\x{2029}]+\\s*"));
+    // U+2028 这些行分隔符排版时同样会换行
+    static const QRegularExpression kLineBreaks(
+        QStringLiteral("\\s*[\\r\\n\\x{000B}\\x{000C}\\x{0085}\\x{2028}\\x{2029}]+\\s*"));
     QString t = text.trimmed();
     t.replace(kLineBreaks, QStringLiteral(" "));
+    // 制表符画出来和量出来的宽度对不上
+    t.replace(QLatin1Char('\t'), QLatin1Char(' '));
     return t;
 }
 
@@ -220,7 +224,7 @@ void TranscriptLineModel::restore(const QString& serialized)
         const QRegularExpressionMatch m = kPrefixed.match(line);
         const QTime time = m.hasMatch() ? QTime::fromString(m.captured(1), kTimeFormat) : QTime();
         const QString text = time.isValid() ? m.captured(2).trimmed() : line;
-        if (!text.isEmpty()) entries.append({ time, text });
+        if (!text.isEmpty()) entries.append({ time, singleLine(text) });
     }
     beginResetModel();
     m_entries = std::move(entries);

@@ -26,6 +26,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent* event) override;
 
 private:
+    bool atEnd() const;
     void remember();
     void restorePosition();
     void relayout();

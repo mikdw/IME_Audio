@@ -304,6 +304,8 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/docs/DocsBridge.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/docs/DocsBridge.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/extension.qrc
+    # 图标：悬浮窗按钮的测试要看画出来的是哪个
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/res.qrc
     # 人声分离的 STFT / ISTFT（纯 DSP，用 kissfft）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/audio/separation/MdxDsp.cpp
     # 鼠标长按听写：手势识别（纯逻辑，不含钩子）、长按时间滑块、录音浮标（Q_OBJECT，.h 交给 AUTOMOC）
@@ -437,6 +439,9 @@ else()
         imeaudio_archive
     )
 endif()
+
+# 界面回归测试用 QWindowSystemInterface 改屏幕分辨率
+target_link_libraries(imeaudio_tests Qt6::GuiPrivate)
 
 # 测试不链接 sherpa-onnx 运行库，但编进来的 GpuRuntime.cpp 要读 sherpa 版本宏（见 cmake/SherpaOnnx.cmake），
 # 所以只取目标上的编译定义，不取库

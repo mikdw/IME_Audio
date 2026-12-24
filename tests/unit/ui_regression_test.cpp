@@ -25,6 +25,9 @@
 #include <QTabWidget>
 #include <QVBoxLayout>
 #include <QTemporaryDir>
+#include <QHelpEvent>
+#include <QToolTip>
+#include <qpa/qwindowsysteminterface.h>
 
 #include "../support/pump_until.h"
 #include "config/ConfigManager.h"
@@ -34,6 +37,7 @@
 #include "ui/models/TranscriptLineModel.h"
 #include "ui/controls/ExpandPanel.h"
 #include "ui/controls/LiveOverlay.h"
+#include "ui/controls/ToolIcon.h"
 #include "ui/controls/UiFont.h"
 #include "ui/format/CaptionPlacement.h"
 #include "ui/delegates/TranscriptLineDelegate.h"
@@ -918,6 +922,7 @@ struct HistoryFixture : OverlayFixture {
         return { i.data().toString(), list()->visualRect(i).top() };
     }
     bool atBottom() { return bar()->value() >= bar()->maximum(); }
+    double cardBottomGap() { return ov.cardRect().bottom() - list()->geometry().bottom(); }
 };
 } // namespace
 
@@ -974,9 +979,9 @@ TEST(OverlayResize, TheSmallCardCanBeEnlargedByDraggingASingleEdge) {
     const QPointF topEdge(f.ov.cardRect().center().x(), f.ov.cardRect().center().y() - f.ov.cardRect().height() * s / 2 + 2);
     dragCard(f.ov, topEdge, QPointF(0, -220));
     ASSERT_TRUE(f.ov.isEnlarged());
-    EXPECT_EQ(f.ov.userSize().height(), 280);
+    EXPECT_EQ(f.ov.userSize().height(), 42 + 220);   // 胶囊画出来只有 0.7 倍高
     EXPECT_GE(f.ov.userSize().width(), LiveOverlay::kMinEnlargedW);
-    EXPECT_NEAR(globalCard(f.ov).bottom(), pill.bottom(), 1.0);
+    EXPECT_NEAR(globalCard(f.ov).bottom(), pill.center().y() + 21, 1.0);
 }
 
 TEST(OverlayResize, ShrinkingBelowTheMinimumSnapsBackToTheAutomaticCard) {
@@ -1301,6 +1306,330 @@ TEST(OverlayResize, TallestCardAlwaysLeavesRoomForTheSnippetBarOnOneSide) {
         const int need = UiFont::px(28) + 16 + 8;
         EXPECT_TRUE(card.top() - geo.top() >= need || geo.bottom() - card.bottom() >= need) << y;
     }
+}
+
+// ---------- 悬浮窗：暂停与录音结束 ----------
+namespace {
+// 卡片底部那排电平点里有彩色（在听 / 转录 / 加载）还是只有灰色（暂停 / 静止）
+int colouredPixels(LiveOverlay& ov) {
+    const QImage image = ov.grab().toImage();
+    const QRectF c = ov.cardRect();
+    int n = 0;
+    for (int y = int(c.bottom()) - 26; y < int(c.bottom()) - 12; ++y)
+        for (int x = int(c.left()) + 18; x < int(c.right()) - 18; ++x)
+            if (image.pixelColor(x, y).hsvSaturation() > 90) ++n;
+    return n;
+}
+// 暂停按钮上画的更像哪个图标
+QString pauseButtonIcon(LiveOverlay& ov) {
+    const QImage image = ov.grab().toImage();
+    const QRectF r = ov.pauseButtonRect();
+    const QPoint at = (r.center() - QPointF(7, 7)).toPoint();
+    const int background = image.pixelColor(r.center().toPoint() - QPoint(9, 9)).lightness();
+    const auto distance = [&](const QString& name) {
+        const QImage icon = ToolIcon::render(name, Qt::white, 14);
+        double sum = 0, peak = 1;
+        for (int y = 0; y < 14; ++y)
+            for (int x = 0; x < 14; ++x) peak = std::max<double>(peak, std::abs(image.pixelColor(at + QPoint(x, y)).lightness() - background));
+        for (int y = 0; y < 14; ++y)
+            for (int x = 0; x < 14; ++x)
+                sum += std::abs(std::abs(image.pixelColor(at + QPoint(x, y)).lightness() - background) / peak - icon.pixelColor(x, y).alphaF());
+        return sum;
+    };
+    return distance(":/overlay_play") < distance(":/overlay_pause") ? "play" : "pause";
+}
+QString pauseTooltip(LiveOverlay& ov) {
+    QToolTip::hideText();
+    const QPoint p = ov.pauseButtonRect().center().toPoint();
+    QHelpEvent e(QEvent::ToolTip, p, ov.mapToGlobal(p));
+    QApplication::sendEvent(&ov, &e);
+    return QToolTip::text();
+}
+} // namespace
+
+TEST(OverlayPause, StaysPausedWhateverTheWorkflowDoes) {
+    for (const bool enlarged : { false, true }) {
+        SCOPED_TRACE(enlarged);
+        OverlayFixture f;
+        if (enlarged) f.ov.setUserSize(QSize(420, 320));
+        f.ov.setPaused();
+        f.ov.setTranscribe();   // 暂停前那句开始识别
+        EXPECT_EQ(f.ov.state(), LiveOverlay::Paused);
+        f.ov.setListening();    // 识别完回到录音状态
+        EXPECT_EQ(f.ov.state(), LiveOverlay::Paused);
+        f.ov.onVoiceStarted();
+        EXPECT_EQ(f.ov.state(), LiveOverlay::Paused);
+        f.hover();
+        EXPECT_EQ(pauseButtonIcon(f.ov), "play");
+        EXPECT_EQ(pauseTooltip(f.ov), "Resume");
+        f.ov.setPaused(false);
+        EXPECT_EQ(f.ov.state(), LiveOverlay::Listening);
+        pump(30);
+        EXPECT_EQ(pauseButtonIcon(f.ov), "pause");
+        EXPECT_EQ(pauseTooltip(f.ov), "Pause");
+        f.ov.setPaused();
+        f.ov.setLoading();      // 新一轮录音
+        EXPECT_EQ(f.ov.state(), LiveOverlay::Loading);
+    }
+}
+
+TEST(OverlayPause, DoesNotHideItselfWhilePausedAndHidesOnceTheRecordingEnded) {
+    OverlayFixture f;
+    f.ov.setUserSize(QSize(420, 320));
+    f.ov.setPaused();
+    f.ov.setUserSize(QSize());
+    f.ov.setListening();
+    f.ov.hideTimerStart();
+    pump(4300);
+    EXPECT_TRUE(f.ov.isVisible());
+    // 放大、暂停、停止，再缩回小卡片
+    f.ov.setUserSize(QSize(420, 320));
+    f.ov.endRecording();
+    f.ov.setResting();      // 停止时指令条还开着
+    f.ov.hideOverlay();
+    f.ov.setUserSize(QSize());
+    EXPECT_TRUE(pumpUntil([&] { return !f.ov.isVisible(); }, 5000));
+}
+
+TEST(OverlayPause, EnlargedLooksAtRestAfterTheRecordingEnded) {
+    for (const auto state : { &LiveOverlay::setListening, &LiveOverlay::setTranscribe, &LiveOverlay::setLoading }) {
+        OverlayFixture f;
+        f.ov.setUserSize(QSize(420, 320));
+        (f.ov.*state)();
+        pump(700);
+        EXPECT_GT(colouredPixels(f.ov), 0);
+        f.ov.endRecording();
+        EXPECT_EQ(f.ov.state(), LiveOverlay::Resting);
+        pump(700);
+        EXPECT_EQ(colouredPixels(f.ov), 0);
+        f.ov.onVoiceStarted();   // 停止后才从断句线程排队过来的
+        EXPECT_EQ(f.ov.state(), LiveOverlay::Resting);
+        f.ov.setListening();
+        EXPECT_EQ(f.ov.state(), LiveOverlay::Listening);
+    }
+    OverlayFixture small;
+    small.ov.setTranscribe();
+    small.ov.endRecording();
+    EXPECT_EQ(small.ov.state(), LiveOverlay::Transcribe) << "小卡片收起前样子不变";
+}
+
+// ---------- 悬浮窗：历史列表 ----------
+TEST(OverlayHistory, ReachingTheEndByResizingTurnsFollowingOnAgain) {
+    for (const int height : { 250, 500, 2000 }) {
+        SCOPED_TRACE(height);
+        HistoryFixture f(8, QSize(420, 220));
+        f.bar()->setValue(f.bar()->maximum() - 20);
+        pump(30);
+        f.ov.setUserSize(QSize(420, height));
+        pump(60);
+        ASSERT_TRUE(f.atBottom());
+        for (int i = 0; i < 40; ++i) f.model.add(QStringLiteral("new one"));
+        pump(30);
+        EXPECT_TRUE(f.atBottom());
+    }
+}
+
+TEST(OverlayHistory, ChangingTheCaptionSizeKeepsTheReadingPosition) {
+    for (const double fraction : { 0.3, 0.5, 0.7 }) {
+        SCOPED_TRACE(fraction);
+        HistoryFixture f;
+        f.ov.setCaptionFontSize(24);
+        pump(60);
+        f.bar()->setValue(int(f.bar()->maximum() * fraction));
+        pump(30);
+        const QString before = f.top().first;
+        for (const int pt : { 12, 20, 9 }) {
+            f.ov.setCaptionFontSize(pt);
+            pump(60);
+            EXPECT_EQ(f.top().first, before) << pt;
+            EXPECT_FALSE(f.atBottom()) << pt;
+        }
+    }
+}
+
+TEST(OverlayHistory, RowsShrinkingAboveTheReaderDoNotMoveTheReadingPosition) {
+    HistoryFixture f(0);
+    const QString longText(400, QChar(0x8bd1));
+    for (int i = 0; i < 30; ++i) f.model.add(QStringLiteral("sentence %1").arg(i), QTime(10, 0), i < 20 ? longText : QString());
+    pump(30);
+    f.bar()->setValue(f.bar()->maximum() - 60);
+    pump(30);
+    const auto before = f.top();
+    for (int i = 0; i < 20; ++i) f.model.setTranslation(i, {});
+    pump(30);
+    EXPECT_EQ(f.top().first, before.first);
+}
+
+TEST(OverlayHistory, AReloadedTranscriptFollowsTheEnd) {
+    HistoryFixture f;
+    f.bar()->setValue(f.bar()->maximum() / 2);
+    pump(30);
+    f.model.restore(f.model.serialize());
+    pump(30);
+    EXPECT_TRUE(f.atBottom());
+}
+
+TEST(OverlayHistory, ThemeChangeReachesTheList) {
+    HistoryFixture f(20);
+    f.ov.setTheme(LiveOverlay::Theme::Light);
+    pump(60);
+    const QImage image = f.ov.grab(f.list()->geometry().adjusted(0, 0, -12, 0)).toImage();
+    int dark = 0;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (image.pixelColor(x, y).lightness() < 80) ++dark;
+    EXPECT_GT(dark, 100) << "浅色卡片上要是深色字";
+}
+
+TEST(OverlayHistory, ScrollBarHasNoContextMenu) {
+    HistoryFixture f;
+    EXPECT_EQ(f.bar()->contextMenuPolicy(), Qt::NoContextMenu);
+}
+
+TEST(OverlayHistory, StripShowsOnlyTextWithoutARow) {
+    HistoryFixture f(3);
+    const auto stripInk = [&f]() {
+        const QRectF c = f.ov.cardRect();
+        const int top = f.list()->geometry().bottom() + 7;   // 分隔线以下
+        const QImage image = f.ov.grab(QRect(int(c.left()) + 18, top, int(c.width()) - 36, int(c.bottom()) - 26 - top)).toImage();
+        int n = 0;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (image.pixelColor(x, y).lightness() > 90) ++n;
+        return n;
+    };
+    f.caption.setSpeaking(true);
+    f.caption.setPartial(f.caption.epoch(), "words still being said");
+    pump(200);
+    EXPECT_GT(f.cardBottomGap(), 40) << "字幕开着时列表下面留两行";
+    EXPECT_GT(stripInk(), 0);
+    f.caption.onUtteranceReady(1);
+    f.caption.onTranscribed(1, "words still being said");
+    f.caption.markRow(1);
+    pump(200);
+    ASSERT_FALSE(f.caption.plainText().isEmpty()) << "小卡片字幕还留着这一句";
+    EXPECT_EQ(stripInk(), 0);
+}
+
+TEST(OverlayHistory, SentenceCacheIsBoundedAndDroppedWithTheTranscript) {
+    HistoryFixture f(5);
+    auto* delegate = static_cast<TranscriptLineDelegate*>(f.list()->itemDelegate());
+    EXPECT_GT(delegate->cachedTexts(), 0);
+    for (int i = 0; i <= TranscriptLineDelegate::kMaxCachedTexts; ++i) delegate->wrap(QString::number(i), 200);
+    EXPECT_LE(delegate->cachedTexts(), TranscriptLineDelegate::kMaxCachedTexts);
+    f.model.clear();
+    EXPECT_EQ(delegate->cachedTexts(), 0);
+}
+
+TEST(OverlayHistory, LineSeparatorsAndTabsDoNotReachTheRows) {
+    TranscriptLineModel model;
+    for (const ushort c : { 0x2028, 0x2029, 0x0085, 0x000B, 0x000C, 0x0009 }) {
+        model.add(QStringLiteral("one") + QChar(c) + "two");
+        EXPECT_EQ(model.textAt(model.rowCount() - 1), "one two") << c;
+    }
+    model.restore(QString::fromUtf8("[10:00:00] one\xe2\x80\xa8two"));
+    EXPECT_EQ(model.textAt(0), "one two");
+}
+
+TEST(OverlayHistory, CompactRowsNeverCutAGraphemeOrGrowWiderThanTheRow) {
+    QListView view;
+    view.ensurePolished();
+    TranscriptLineDelegate delegate(&view);
+    delegate.setCompact(QPalette());
+    const QFontMetricsF fm(view.font());
+    const QStringList clusters = { QString::fromUtf8("e\xcc\x81"), QString::fromUtf8("\xf0\x9f\x98\x80"),
+                                   QString::fromUtf8("\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7"),
+                                   QString::fromUtf8("\xf0\x9f\x87\xa8\xf0\x9f\x87\xb3") };
+    for (const QString& cluster : clusters) {
+        const QString word = cluster.repeated(30);
+        for (const int width : { 1, 40, 57, 101 })   // 1：比一个表情还窄
+            for (const auto& line : delegate.wrap(word, width)) {
+                EXPECT_EQ(line.start % cluster.size(), 0) << width;
+                EXPECT_EQ(line.length % cluster.size(), 0) << width;
+            }
+    }
+    for (const char* sample : { "他说——这样——不行——真的——不行——我们——换一个——办法——吧——好——的——",
+                                "mixed 中英混排 text——with CJK——字符 and English——words 中文——English——中文 together" }) {
+        const QString text = QString::fromUtf8(sample);
+        for (int width = 60; width < 520; ++width) {
+            int covered = 0;
+            for (const auto& line : delegate.wrap(text, width)) {
+                EXPECT_EQ(line.start, covered);
+                covered += line.length;
+                EXPECT_LE(fm.horizontalAdvance(text.mid(line.start, line.length).trimmed()), width) << width;
+            }
+            EXPECT_EQ(covered, text.size());
+        }
+    }
+}
+
+// ---------- 悬浮窗：改尺寸 ----------
+TEST(OverlayResize, DraggingOneEdgeOnASmallerScreenKeepsTheOtherStoredDimension) {
+    for (const bool vertical : { true, false }) {
+        OverlayFixture f;
+        f.ov.setPlacement(QPointF(0.5, 0.5));
+        const QSize stored = vertical ? QSize(5000, 300) : QSize(400, 5000);
+        f.ov.setUserSize(stored);
+        pump(60);
+        f.hover();
+        const QRectF c = f.ov.cardRect();
+        if (vertical) dragCard(f.ov, QPointF(c.center().x(), c.bottom() - 2), QPointF(0, 40));
+        else dragCard(f.ov, QPointF(c.right() - 2, c.center().y()), QPointF(40, 0));
+        EXPECT_EQ(f.ov.userSize(), vertical ? QSize(5000, 340) : QSize(440, 5000));
+    }
+}
+
+TEST(OverlayResize, DraggingAnEdgeOfThePillStartsFromWhatIsPainted) {
+    OverlayFixture f;
+    f.hover();
+    const QRectF full = globalCard(f.ov);   // 120x60，胶囊画成 0.7 倍
+    const QRectF c = f.ov.cardRect();
+    const QPointF grab(c.center().x() + c.width() * 0.35 - 2, c.center().y());
+    dragCard(f.ov, grab, QPointF(5, 0), false);
+    const QRectF now = globalCard(f.ov);
+    EXPECT_NEAR(now.width(), 84 + 5, 1);
+    EXPECT_NEAR(now.height(), 42, 1);
+    EXPECT_NEAR(now.left(), full.center().x() - 42, 1);
+    EXPECT_NEAR(now.center().y(), full.center().y(), 1);
+    mouse(&f.ov, QEvent::MouseButtonRelease, grab, Qt::LeftButton, {}, f.ov.mapToGlobal(grab));
+    EXPECT_FALSE(f.ov.isEnlarged());
+}
+
+TEST(OverlayResize, SidewaysDragOfATopPlacedPillKeepsItsTop) {
+    OverlayFixture f;
+    f.ov.setPlacement(QPointF(0.5, 0.0));
+    pump(60);
+    f.hover();
+    const double top = globalCard(f.ov).center().y() - 21;
+    const QRectF c = f.ov.cardRect();
+    dragCard(f.ov, QPointF(c.center().x() + c.width() * 0.35 - 2, c.center().y()), QPointF(300, 0), false);
+    EXPECT_NEAR(globalCard(f.ov).height(), 300, 1);
+    EXPECT_NEAR(globalCard(f.ov).top(), top, 1);
+}
+
+TEST(OverlayResize, MovingAFewPixelsOnAnEdgeIsStillAClick) {
+    OverlayFixture f;
+    f.ov.setUserSize(QSize(420, 320));
+    pump(60);
+    f.hover();
+    SignalCount sized(&f.ov, &LiveOverlay::userSizeChanged);
+    dragCard(f.ov, QPointF(f.ov.cardRect().left() + 2, f.ov.cardRect().center().y()), QPointF(-3, 0));
+    EXPECT_EQ(sized.count(), 0);
+    EXPECT_EQ(f.ov.userSize(), QSize(420, 320));
+}
+
+TEST(OverlayResize, EnlargedCardIsClampedAgainWhenTheScreenChanges) {
+    OverlayFixture f;
+    f.ov.setUserSize(QSize(600, 500));
+    pump(60);
+    QScreen* screen = f.ov.screen();
+    const QRect geometry = screen->geometry(), available = screen->availableGeometry();
+    QWindowSystemInterface::handleScreenGeometryChange(screen, QRect(0, 0, 520, 420), QRect(0, 0, 520, 420));
+    const bool shrunk = pumpUntil([&] { return f.ov.cardRect().width() < 521 && f.ov.cardRect().height() < 421; }, 2000);
+    QWindowSystemInterface::handleScreenGeometryChange(screen, geometry, available);
+    pump(100);
+    EXPECT_TRUE(shrunk);
+    EXPECT_EQ(f.ov.userSize(), QSize(600, 500));
 }
 
 // ---------- 三个页面在横条面板与设置窗口之间来回借用 ----------

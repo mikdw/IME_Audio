@@ -23,6 +23,7 @@ OverlayHistoryView::OverlayHistoryView(QWidget* parent)
     setFocusPolicy(Qt::NoFocus);
     viewport()->setFocusPolicy(Qt::NoFocus);
     verticalScrollBar()->setFocusPolicy(Qt::NoFocus);
+    verticalScrollBar()->setContextMenuPolicy(Qt::NoContextMenu);   // Qt 自带的滚动菜单会弹出来
     setFrameShape(QFrame::NoFrame);
     setSelectionMode(QAbstractItemView::NoSelection);
     setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -51,6 +52,7 @@ void OverlayHistoryView::setHistory(TranscriptLineModel* model)
     m_follow = true;
     m_anchor = QPersistentModelIndex();
     setModel(model);
+    m_delegate->clearCache();
     if (!model) return;
     // 在 setModel 之后连：视图自己先处理完这次变化，这里再排版、归位
     connect(model, &QAbstractItemModel::rowsInserted, this, [this]() { relayout(); });
@@ -59,6 +61,7 @@ void OverlayHistoryView::setHistory(TranscriptLineModel* model)
     connect(model, &QAbstractItemModel::dataChanged, this, [this]() { relayout(); });
     connect(model, &QAbstractItemModel::modelReset, this, [this]() {
         m_follow = true;
+        m_delegate->clearCache();
         relayout();
     });
     connect(model, &QObject::destroyed, this, [this]() { m_history = nullptr; });
@@ -67,6 +70,8 @@ void OverlayHistoryView::setHistory(TranscriptLineModel* model)
 
 void OverlayHistoryView::setAppearance(const QFont& font, const QColor& text, const QColor& muted, const QColor& handle)
 {
+    // 换字号时 Qt 自己会重排、夹滚动值，那些不是用户翻的
+    QScopedValueRollback<bool> guard(m_restoring, true);
     QPalette palette = this->palette();
     palette.setColor(QPalette::Text, text);
     palette.setColor(QPalette::PlaceholderText, muted);
@@ -90,10 +95,15 @@ void OverlayHistoryView::setAppearance(const QFont& font, const QColor& text, co
     relayout();
 }
 
-void OverlayHistoryView::remember()
+bool OverlayHistoryView::atEnd() const
 {
     const QScrollBar* bar = verticalScrollBar();
-    m_follow = bar->value() >= bar->maximum() - kBottomSlack;
+    return bar->value() >= bar->maximum() - kBottomSlack;
+}
+
+void OverlayHistoryView::remember()
+{
+    m_follow = atEnd();
     const QModelIndex top = indexAt(QPoint(viewport()->width() / 2, 0));
     m_anchor = top;
     m_anchorTop = top.isValid() ? visualRect(top).top() : 0;
@@ -102,8 +112,17 @@ void OverlayHistoryView::remember()
 void OverlayHistoryView::restorePosition()
 {
     QScrollBar* bar = verticalScrollBar();
-    if (m_follow) bar->setValue(bar->maximum());
-    else if (m_anchor.isValid()) bar->setValue(bar->value() + visualRect(m_anchor).top() - m_anchorTop);
+    if (m_follow) {
+        bar->setValue(bar->maximum());
+        return;
+    }
+    if (m_anchor.isValid()) {
+        const QRect r = visualRect(m_anchor);
+        // 字号改小后这一行可能比原来露在外面的部分还矮，至少留它在视口里
+        bar->setValue(bar->value() + r.top() - std::max(m_anchorTop, 1 - r.height()));
+    }
+    // 放大、行变矮也能把人带到底部，之后照样跟随
+    m_follow = atEnd();
 }
 
 void OverlayHistoryView::relayout()

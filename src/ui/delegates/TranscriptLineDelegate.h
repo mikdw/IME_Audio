@@ -19,6 +19,13 @@ public:
     // 颜色用给定的调色板。长稿子拖动改尺寸时每一行都要重新量高：用 Qt 的自动换行量几千行要大半秒，
     // 这种样式下改成按词缓存宽度、自己断行，画的时候也照同样的断行画
     void setCompact(const QPalette& palette) { m_compactPalette = palette; }
+    // 紧凑样式的一行。行高保留小数，整句加完再进位：逐行取整的话几行下来就比 Qt 排出来的矮几像素
+    struct Line { int start = 0, length = 0; qreal height = 0; };
+    QList<Line> wrap(const QString& text, int width) const;
+    // 断行缓存只为改尺寸时少重复量，换了稿子或攒得太多就整个丢掉
+    static constexpr int kMaxCachedTexts = 20000;
+    void clearCache() { m_pieces.clear(); m_words.clear(); }
+    int cachedTexts() const { return int(m_pieces.size()); }
 
     // 点在行内哪个区域
     enum class Hit { None, Gutter, Original, Translation };
@@ -49,11 +56,9 @@ private:
     bool m_showVoice = false;
     std::optional<QPalette> m_compactPalette;
     // 紧凑样式的断行缓存。一段是两个可断点之间的文字：advance 含尾随空格，ink 不含
-    struct Piece { int start = 0, length = 0; qreal ink = 0, advance = 0, height = 0; };
-    // 行高保留小数，整句加完再进位：逐行取整的话几行下来就比 Qt 排出来的矮几像素
-    struct Line { int start = 0, length = 0; qreal height = 0; };
+    // head：超宽的段按字拆开后的第一个字，另起一行
+    struct Piece { int start = 0, length = 0; qreal ink = 0, advance = 0, height = 0; bool head = false; };
     const QList<Piece>& pieces(const QString& text) const;
-    QList<Line> wrap(const QString& text, int width) const;
     void drawWrapped(QPainter* p, const QRect& rect, const QString& text) const;
     mutable QHash<QString, QList<Piece>> m_pieces;   // 整句 → 各段
     mutable QHash<QString, Piece> m_words;           // 段的文字 → 宽高（词和汉字大量重复）
