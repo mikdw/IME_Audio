@@ -128,6 +128,7 @@ LiveOverlay::LiveOverlay(QWidget *parent)
 {
     // 只做状态显示，不能成为焦点窗口，否则听写结果会注入到它自己身上
     FloatingWindow::applyToolWindowFlags(this);
+    FloatingWindow::keepForegroundOnClick(this);
     setCursor(Qt::ArrowCursor);
     setMouseTracking(true);
     setFocusPolicy(Qt::NoFocus);

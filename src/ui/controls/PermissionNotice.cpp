@@ -12,6 +12,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 
+#include "FloatingWindow.h"
 #include "PermissionGuideDialog.h"
 #include "UiFont.h"
 #include "utils/Logger.h"
@@ -44,6 +45,7 @@ PermissionNotice::PermissionNotice(QWidget* parent, System system)
 #ifdef Q_OS_MACOS
     setAttribute(Qt::WA_MacAlwaysShowToolWindow);
 #endif
+    FloatingWindow::keepForegroundOnClick(this);
     // 主窗口收在托盘时关掉本窗口不能把整个程序带退出
     setAttribute(Qt::WA_QuitOnClose, false);
     setupUi();

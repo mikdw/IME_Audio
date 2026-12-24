@@ -14,6 +14,9 @@ namespace FloatingWindow {
 // 置顶、无边框、透明、不接受焦点：避免点击它切走前台窗口、导致听写结果注入到自己；须在显示前调用
 void applyToolWindowFlags(QWidget* window);
 
+// 点击、拖动这个窗口时前台应用不变（macOS 上仅靠上面的标志还不够）；每次显示时重新设置
+void keepForegroundOnClick(QWidget* window);
+
 void setAlwaysOnTop(QWidget* window, bool on);
 
 QPoint place(const std::optional<QPoint>& saved, const QSize& size,

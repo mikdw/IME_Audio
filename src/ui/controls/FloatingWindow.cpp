@@ -1,5 +1,7 @@
 #include "FloatingWindow.h"
 #include "config/ConfigManager.h"
+#include "services/ForegroundWindow.h"
+#include <QEvent>
 #include <QGuiApplication>
 #include <QScreen>
 #include <QSettings>
@@ -30,6 +32,17 @@ QSettings openSettings()
     // 和 ConfigManager 读写同一个 ini：QSettings 保留不认识的分组，互不覆盖
     return QSettings(ConfigManager::configFilePath(), QSettings::IniFormat);
 }
+
+class ForegroundKeeper : public QObject
+{
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Show) ForegroundWindow::keepForegroundOnClick(static_cast<QWidget*>(watched)->winId());
+        return false;
+    }
+};
 }
 
 void applyToolWindowFlags(QWidget* window)
@@ -42,6 +55,11 @@ void applyToolWindowFlags(QWidget* window)
 #ifdef Q_OS_MACOS
     window->setAttribute(Qt::WA_MacAlwaysShowToolWindow);
 #endif
+}
+
+void keepForegroundOnClick(QWidget* window)
+{
+    window->installEventFilter(new ForegroundKeeper(window));
 }
 
 void setAlwaysOnTop(QWidget* window, bool on)

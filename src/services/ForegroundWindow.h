@@ -20,4 +20,8 @@ bool bringToFront(quintptr winId);
 // 靠轮询它判断用户是否点了弹窗外面；平台不支持时恒为 false
 bool isMouseButtonDown();
 
+// 点击本应用的这个窗口（winId）时，前台应用保持不变。只有 macOS 需要额外处理，
+// Windows / Linux 由 Qt::WindowDoesNotAcceptFocus 保证
+void keepForegroundOnClick(quintptr winId);
+
 }

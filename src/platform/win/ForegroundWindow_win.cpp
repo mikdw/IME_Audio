@@ -50,4 +50,6 @@ bool isMouseButtonDown() {
     return (::GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (::GetAsyncKeyState(VK_RBUTTON) & 0x8000);
 }
 
+void keepForegroundOnClick(quintptr) {}
+
 }

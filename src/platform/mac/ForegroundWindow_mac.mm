@@ -1,6 +1,10 @@
 #include "services/ForegroundWindow.h"
 
 #import <AppKit/AppKit.h>
+#include <QGuiApplication>
+#include <objc/message.h>
+
+#include "utils/Logger.h"
 
 namespace ForegroundWindow {
 
@@ -24,6 +28,19 @@ bool bringToFront(quintptr) {
 
 bool isMouseButtonDown() {
     return ([NSEvent pressedMouseButtons] & 0x3) != 0;   // bit0 左键，bit1 右键
+}
+
+void keepForegroundOnClick(quintptr winId) {
+    if (QGuiApplication::platformName() != QLatin1String("cocoa")) return;
+    NSWindow* window = reinterpret_cast<NSView*>(winId).window;
+    if (![window isKindOfClass:[NSPanel class]]) return;
+    window.styleMask |= NSWindowStyleMaskNonactivatingPanel;
+    // 这个样式只有创建窗口时带上才会通知窗口服务器，而窗口由 Qt 创建；补发通知只有这个私有方法
+    const SEL prevent = NSSelectorFromString(@"_setPreventsActivation:");
+    if ([window respondsToSelector:prevent])
+        reinterpret_cast<void (*)(id, SEL, BOOL)>(objc_msgSend)(window, prevent, YES);
+    else
+        LOG_WARN("Clicking a floating window may activate the app: _setPreventsActivation: is unavailable");
 }
 
 }
