@@ -471,12 +471,16 @@ TEST(LiveEdit, EndingItByClickingElsewhereDoesNotScrollButKeepsFollowing)
     EXPECT_TRUE(atEnd(list));
 }
 
-// 一直在跟随、从没自己滚动过时开始编辑：新句子来了，编辑的那一行不动
+// 自己滚回末尾之后又跟随了一阵才开始编辑：新句子来了，编辑的那一行不动
 TEST(LiveEdit, TheRowBeingEditedStaysPutAfterFollowingTheEnd)
 {
     LiveTranscriptWidget page;
     fill(page, LiveTranscriptWidget::Mode::ListenOnly);
     QListView* list = view(page);
+    readUp(list);
+    toEnd(list);
+    for (int i = 0; i < 20; ++i) page.appendListenResult(QString("followed %1").arg(i));
+    ASSERT_TRUE(atEnd(list));
     const int row = list->model()->rowCount() - 3;
     QPlainTextEdit* editor = editRow(page, row);
     ASSERT_TRUE(editor);
@@ -485,6 +489,23 @@ TEST(LiveEdit, TheRowBeingEditedStaysPutAfterFollowingTheEnd)
     settle();
     EXPECT_EQ(editor->geometry(), before);
     EXPECT_TRUE(covers(editor, page, row));
+}
+
+TEST(LiveEdit, AWindowThatGrewToTheEndCountsAsTheEndWhenEditingStarts)
+{
+    LiveTranscriptWidget page;
+    fill(page, LiveTranscriptWidget::Mode::ListenOnly);
+    QListView* list = view(page);
+    toEnd(list);
+    list->verticalScrollBar()->setValue(list->verticalScrollBar()->maximum() - 40);
+    page.resize(700, 500);
+    ASSERT_TRUE(atEnd(list));
+    QPlainTextEdit* editor = editRow(page, list->model()->rowCount() - 1);
+    ASSERT_TRUE(editor);
+    for (int i = 0; i < 10; ++i) page.appendListenResult(QString("more %1").arg(i));
+    EXPECT_FALSE(atEnd(list));
+    press(editor, Qt::Key_Return);
+    EXPECT_TRUE(atEnd(list));
 }
 
 TEST(LiveEdit, ScrollingAwayCommitsItAndStopsFollowing)
