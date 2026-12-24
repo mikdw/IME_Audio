@@ -19,7 +19,7 @@ class RevealHandle;
 class QFrame;
 class QLabel;
 class QPlainTextEdit;
-class QListView;
+class TranscriptListView;
 class QPushButton;
 class QTimer;
 class TranscriptLineDelegate;
@@ -115,7 +115,6 @@ private:
     QWidget* createPanes();
     void applyLayoutMode();
     TranscriptLineModel* dictationModel() const;
-    QListView* dictationList() const;
     void retranslateUi();
     void updateButtons();
     void refreshSwapIcon();
@@ -127,7 +126,6 @@ private:
     void positionLanguagePill();
     void updateLiveTails();
     // 列表停在末尾时才跟随新内容；用户往上翻看、或正在改某一句时不抢走位置
-    bool followsEnd(const QListView* list) const;
     void updateLanguageLabels();
     void updateCopyButtonWidth();
     void pickSourceLanguage();
@@ -142,7 +140,7 @@ private:
     void beginEdit(int row, bool translation);
     void endEdit(bool commit);
     // 重新排版左栏，编辑框跟着它那一行走
-    void relayoutList();
+    void placeEditor();
     void exportText();
     void scheduleSave();
     void flushSave();
@@ -187,14 +185,14 @@ private:
     QAction* m_copyTranslationAction = nullptr;
     QPushButton* m_exportBtn = nullptr;
     QPushButton* m_clearBtn = nullptr;
-    QListView* m_list = nullptr;
+    TranscriptListView* m_list = nullptr;
     Mode m_mode = Mode::Single;
     // m_list / m_model 是左栏（对方说，会保存）；m_mine* 是翻译打开后我说的话
     QWidget* m_listPane = nullptr;
     QWidget* m_minePane = nullptr;
     QLabel* m_mineTitle = nullptr;
     QLabel* m_listenTitle = nullptr;
-    QListView* m_mineList = nullptr;
+    TranscriptListView* m_mineList = nullptr;
     TranscriptLineModel* m_mineModel = nullptr;
     TranscriptLineDelegate* m_mineDelegate = nullptr;
     QComboBox* m_listenCombo = nullptr;
@@ -207,8 +205,6 @@ private:
     QTimer* m_saveTimer = nullptr;
     QPlainTextEdit* m_editor = nullptr;
     QPersistentModelIndex m_editIndex;
-    bool m_editFollowedEnd = false;   // 开始编辑时列表停在末尾，改完接着跟随
-    bool m_relayingOut = false;       // 排版引起的滚动不算用户翻页，不能提交编辑
     bool m_editTranslation = false;
 
     bool m_recording = false;

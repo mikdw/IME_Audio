@@ -26,6 +26,9 @@ public:
 
     bool isReady() const { return m_ready.load(); }
 
+    // 这段录音里有没有人声（须在本对象所在线程调用）。比断句用的检测灵敏得多：只用来分辨「说了话」和「只有噪声」
+    bool hearsSpeech(const QByteArray& pcm);
+
 public slots:
     // position：这一块第一个采样在整个录音过程中的绝对位置（单调递增，跨会话不归零）
     void processChunk(const QByteArray chunk, qint64 position);
@@ -71,6 +74,10 @@ private:
 
     static constexpr int kCutSearchMs = 10000;
     static constexpr int kPauseSilenceMs = 150;   // 找切点时，多长的静音算一次停顿
+    // 实测按住 1.8 秒、噪声比人声响 7 dB：断句用的门槛只认得出一半，这一组认得出 93%；
+    // 只有噪声时，嘈杂人群般的噪声误报约 4%，其他噪声没有误报
+    static constexpr float kFaintThreshold = 0.15f;
+    static constexpr float kFaintSpeechSeconds = 0.2f;
     static constexpr int kPrePadMs = 300;
     static constexpr int kPostPadMs = 200;
     static constexpr int kPreRollLookbackMs = 1300;
@@ -80,6 +87,7 @@ private:
 
     std::unique_ptr<sherpa_onnx::cxx::VoiceActivityDetector> m_vad;
     std::unique_ptr<sherpa_onnx::cxx::VoiceActivityDetector> m_pauseVad;
+    std::unique_ptr<sherpa_onnx::cxx::VoiceActivityDetector> m_faintVad;
     std::atomic<bool> m_ready{ false };                                   // m_vad 已创建，供录音线程查询
 
     bool m_isSpeaking = false;        // VAD 的判断

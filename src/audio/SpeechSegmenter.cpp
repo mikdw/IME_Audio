@@ -47,6 +47,9 @@ void SpeechSegmenter::reloadDetector()
     sherpa_onnx::cxx::VadModelConfig pauseConfig = vadConfig;
     pauseConfig.silero_vad.min_silence_duration = static_cast<float>(kPauseSilenceMs) / 1000;
     pauseConfig.silero_vad.min_speech_duration = 0.1f;
+    sherpa_onnx::cxx::VadModelConfig faintConfig = pauseConfig;
+    faintConfig.silero_vad.threshold = kFaintThreshold;
+    faintConfig.silero_vad.min_speech_duration = kFaintSpeechSeconds;
 
     std::unique_ptr<sherpa_onnx::cxx::VoiceActivityDetector> newVad;
     try {
@@ -54,6 +57,8 @@ void SpeechSegmenter::reloadDetector()
             sherpa_onnx::cxx::VoiceActivityDetector::Create(vadConfig, static_cast<float>(segmentLimitMs) / 1000.0f + 5.0f));
         m_pauseVad = std::make_unique<sherpa_onnx::cxx::VoiceActivityDetector>(
             sherpa_onnx::cxx::VoiceActivityDetector::Create(pauseConfig, pauseConfig.silero_vad.max_speech_duration));
+        m_faintVad = std::make_unique<sherpa_onnx::cxx::VoiceActivityDetector>(
+            sherpa_onnx::cxx::VoiceActivityDetector::Create(faintConfig, faintConfig.silero_vad.max_speech_duration));
     }
     catch (const std::exception& e) {
         LOG_ERROR(QString("VAD | create failed: %1").arg(e.what()));
@@ -383,6 +388,21 @@ QList<QByteArray> SpeechSegmenter::finishSession(QList<qint64>* ends)
 
     resetState();
     return out;
+}
+
+bool SpeechSegmenter::hearsSpeech(const QByteArray& pcm)
+{
+    if (!m_faintVad) return true;
+    const auto* samples = reinterpret_cast<const int16_t*>(pcm.constData());
+    const qsizetype count = pcm.size() / 2;
+    std::vector<float> window(512);
+    m_faintVad->Reset();
+    for (qsizetype i = 0; i + qsizetype(window.size()) <= count; i += qsizetype(window.size())) {
+        for (size_t k = 0; k < window.size(); ++k) window[k] = samples[i + qsizetype(k)] / 32768.0f;
+        m_faintVad->AcceptWaveform(window.data(), static_cast<int32_t>(window.size()));
+        if (m_faintVad->IsDetected()) return true;
+    }
+    return false;
 }
 
 void SpeechSegmenter::resetState()

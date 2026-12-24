@@ -50,7 +50,6 @@ private:
         QString reported;
         qint64 audioBegin = -1;     // 切出后才知道
         QChar finalTail;            // 正式结果的末字
-        bool headChecked = false;   // 开头是不是上一句迟到的末字，只判一次
     };
 
     qsizetype indexAt(qint64 pos) const;

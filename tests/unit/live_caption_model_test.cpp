@@ -335,3 +335,13 @@ TEST_F(LiveCaptionModelTest, DroppingLiveTextAlsoEndsSpeaking) {
     speak("noise words");
     EXPECT_EQ(model.liveText(), "");
 }
+
+// 开口之前先出的字又被上一句认领走：开口后不能再当成这一句的开头
+TEST_F(LiveCaptionModelTest, TextTakenBackBeforeSpeechStartsDoesNotReturn) {
+    model.setSpeaking(false);
+    speak("用");
+    speak("");
+    model.setSpeaking(true);
+    EXPECT_EQ(model.liveText(), "");
+    EXPECT_EQ(model.plainText(), "");
+}

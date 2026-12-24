@@ -90,7 +90,11 @@ void LiveCaptionModel::applyPartial(quint64 epoch, const QString &text)
         touch();
         return;
     }
-    if (epoch != m_epoch || t.isEmpty()) return;
+    if (epoch != m_epoch) return;
+    if (t.isEmpty()) {
+        m_held = {};   // 字已经归了上一句，开口后不能再从这里补出来
+        return;
+    }
     // VAD 判定开口比流式出字晚，且引擎只在文字变化时发结果：这段时间的结果先留着，确认在说话后补上，静音噪声不会进字幕
     if (!m_speaking) {
         m_held = { epoch, text };

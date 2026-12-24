@@ -102,6 +102,27 @@ TEST(CaptionTokenTrack, AnEmptyResultKeepsTheJoiningRules)
     EXPECT_EQ(track.textOf(0), "morning");
 }
 
+// 前移的位置不能早于这条识别流的开头，否则会算到换流之前那一句
+TEST(CaptionTokenTrack, EstimatedPositionsStartNoEarlierThanTheStream)
+{
+    CaptionTokenTrack track;
+    const auto words = track.update({ "好" }, {}, 32000, 32000, 35200);
+    EXPECT_EQ(words[0].pos, 32000);
+}
+
+// 下一句真的以同一个字开头：迟到的那个归上一句，自己的这个留下
+TEST(CaptionTokenTrack, OnlyOneCharacterIsClaimed)
+{
+    CaptionTokenTrack track;
+    Tokens all;
+    feed(track, all, { { 30400, { "都", "很" } } });
+    track.cut(1, 32000);
+    track.setFinalText(0, "都很好。");
+    feed(track, all, { { 68800, { "好", "好", "的" } }, { 78400, { "谢" } } });
+    EXPECT_EQ(track.textOf(0), "都很好");
+    EXPECT_EQ(track.textOf(1), "好的谢");
+}
+
 TEST(CaptionTokenTrack, TimedModelsKeepTheirTimestampsAndIgnoreFinalText)
 {
     CaptionTokenTrack track;

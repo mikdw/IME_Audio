@@ -87,6 +87,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/audio_normalizer_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/segment_padding_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/speech_span_tracker_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/hold_recording_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/caption_token_track_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/stream_fallback_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/transcript_line_model_test.cpp
@@ -241,6 +242,8 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/LiveOverlay.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/LiveOverlay.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/OverlayHistoryView.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/TranscriptListView.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/TranscriptListView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/HoverMenuButton.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/HoverMenuButton.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/RevealHandle.cpp

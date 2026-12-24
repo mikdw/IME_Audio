@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <functional>
 
 #include "config/ConfigManager.h"
 #include "services/WorkflowManager.h"
@@ -223,6 +224,72 @@ TEST(LiveListFollow, NewAndLateRowsFollowOnlyWhenTheListWasAtTheEnd)
     }
 }
 
+// 停在末尾时，内容高度因为别的原因变了也算还在末尾：之后的新句子照样看得见
+TEST(LiveListFollow, StaysAtTheEndWhenTheWindowTheFontOrTheLayoutChanges)
+{
+    using Mode = LiveTranscriptWidget::Mode;
+    for (const Mode mode : { Mode::ListenOnly, Mode::Dual }) {
+        LiveTranscriptWidget page;
+        fill(page, mode);
+        for (int i = 0; i < 10; ++i) {
+            page.appendUtterance(kLong, kLong);
+            page.completeListenPending(100 + i, kLong, kLong + "!");
+        }
+        const QList<QListView*> lists = mode == Mode::Dual ? QList<QListView*>{ view(page), view(page, "live_listen_list") }
+                                                           : QList<QListView*>{ view(page) };
+        for (QListView* list : lists) toEnd(list);
+        auto* layout = page.findChild<QComboBox*>("live_layout_combo");
+        ASSERT_TRUE(layout);
+        const std::vector<std::pair<const char*, std::function<void()>>> changes = {
+            { "lower", [&]() { page.resize(700, 300); } },
+            { "narrower", [&]() { page.resize(560, 300); } },
+            { "wider", [&]() { page.resize(900, 300); } },
+            { "layout", [&]() { layout->setCurrentIndex(1 - layout->currentIndex()); } },
+            { "layout back", [&]() { layout->setCurrentIndex(1 - layout->currentIndex()); } },
+            { "font", [&]() { for (QListView* list : lists) { QFont f = list->font(); f.setPixelSize(24); list->setFont(f); } } },
+            { "font back", [&]() { for (QListView* list : lists) { QFont f = list->font(); f.setPixelSize(12); list->setFont(f); } } },
+        };
+        for (const auto& [name, change] : changes) {
+            SCOPED_TRACE(name);
+            change();
+            for (QListView* list : lists) EXPECT_TRUE(atEnd(list));
+            page.appendUtterance("mine");
+            page.appendListenResult("theirs");
+            for (QListView* list : lists) EXPECT_TRUE(atEnd(list)) << "下一句";
+        }
+    }
+}
+
+TEST(LiveListFollow, NothingMovesTheRowBeingRead)
+{
+    LiveTranscriptWidget page;
+    fill(page, LiveTranscriptWidget::Mode::ListenOnly);
+    page.appendPending(0, "waiting for its translation");
+    const int pending = rows(page)->rowCount() - 1;
+    for (int i = 0; i < 40; ++i) page.appendListenResult(QString("later line %1").arg(i));
+    QListView* list = view(page);
+    const QModelIndex reading = list->model()->index(pending + 12, 0);
+    toEnd(list);
+    list->scrollTo(reading, QAbstractItemView::PositionAtTop);
+    list->verticalScrollBar()->setValue(list->verticalScrollBar()->value() + 5);   // 顶上那一行露出一部分
+    settle();
+    const int top = list->visualRect(reading).top();
+    ASSERT_EQ(top, -5);
+
+    page.completePending(0, "waiting for its translation", kLong);
+    settle();
+    EXPECT_EQ(list->visualRect(reading).top(), top) << "上面那句的译文";
+    page.resize(700, 300);
+    settle();
+    EXPECT_EQ(list->visualRect(reading).top(), top) << "窗口变矮";
+    page.setRecording(true);
+    settle();
+    EXPECT_EQ(list->visualRect(reading).top(), top) << "正在说的话占了两行";
+    page.appendListenResult("new");
+    settle();
+    EXPECT_EQ(list->visualRect(reading).top(), top) << "新句子";
+}
+
 TEST(LiveListFollow, TranslationAfterAModeChangeStillFollowsTheRowsOwnList)
 {
     LiveTranscriptWidget page;
@@ -382,6 +449,60 @@ TEST(LiveEdit, StaysOnItsRowWhenAnEarlierSentenceIsInsertedAbove)
     EXPECT_TRUE(atEnd(list)) << "开始编辑时停在末尾，改完接着跟随";
 }
 
+// 点别处结束编辑：当场滚走的话，这一下会点到别的行上；但下一句来了要接着跟随
+TEST(LiveEdit, EndingItByClickingElsewhereDoesNotScrollButKeepsFollowing)
+{
+    LiveTranscriptWidget page;
+    fill(page, LiveTranscriptWidget::Mode::ListenOnly);
+    QListView* list = view(page);
+    toEnd(list);
+    const int row = list->model()->rowCount() - 1;
+    QPlainTextEdit* editor = editRow(page, row);
+    ASSERT_TRUE(editor);
+    editor->setPlainText("edited");
+    for (int i = 0; i < 10; ++i) page.appendListenResult(QString("more %1").arg(i));
+    const int before = value(list);
+    QFocusEvent out(QEvent::FocusOut, Qt::MouseFocusReason);
+    QCoreApplication::sendEvent(editor, &out);
+    EXPECT_EQ(rows(page)->textAt(row), "edited");
+    EXPECT_EQ(value(list), before);
+    EXPECT_FALSE(atEnd(list));
+    page.appendListenResult("next");
+    EXPECT_TRUE(atEnd(list));
+}
+
+// 一直在跟随、从没自己滚动过时开始编辑：新句子来了，编辑的那一行不动
+TEST(LiveEdit, TheRowBeingEditedStaysPutAfterFollowingTheEnd)
+{
+    LiveTranscriptWidget page;
+    fill(page, LiveTranscriptWidget::Mode::ListenOnly);
+    QListView* list = view(page);
+    const int row = list->model()->rowCount() - 3;
+    QPlainTextEdit* editor = editRow(page, row);
+    ASSERT_TRUE(editor);
+    const QRect before = editor->geometry();
+    for (int i = 0; i < 10; ++i) page.appendListenResult(QString("more %1").arg(i));
+    settle();
+    EXPECT_EQ(editor->geometry(), before);
+    EXPECT_TRUE(covers(editor, page, row));
+}
+
+TEST(LiveEdit, ScrollingAwayCommitsItAndStopsFollowing)
+{
+    LiveTranscriptWidget page;
+    fill(page, LiveTranscriptWidget::Mode::ListenOnly);
+    QListView* list = view(page);
+    toEnd(list);
+    const int row = list->model()->rowCount() - 1;
+    QPlainTextEdit* editor = editRow(page, row);
+    ASSERT_TRUE(editor);
+    editor->setPlainText("edited");
+    list->verticalScrollBar()->setValue(0);
+    EXPECT_EQ(rows(page)->textAt(row), "edited");
+    page.appendListenResult("next");
+    EXPECT_EQ(value(list), 0);
+}
+
 TEST(LiveEdit, InTheMiddleOfTheListTheInsertMovesTheEditorWithItsRow)
 {
     LiveTranscriptWidget page;
@@ -400,7 +521,8 @@ TEST(LiveEdit, InTheMiddleOfTheListTheInsertMovesTheEditorWithItsRow)
     press(editor, Qt::Key_Return);
     EXPECT_EQ(rows(page)->textAt(0), "fourth");
     EXPECT_EQ(rows(page)->textAt(1), "edited");
-    EXPECT_EQ(value(view(page)), 0) << "开始编辑时就没停在末尾";
+    EXPECT_EQ(view(page)->visualRect(view(page)->model()->index(1, 0)).top(), 0) << "眼前那一行原地不动";
+    EXPECT_FALSE(atEnd(view(page))) << "开始编辑时就没停在末尾";
 }
 
 TEST(LiveEdit, IsGivenUpWhenTheTranscriptIsCleared)

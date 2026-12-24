@@ -140,19 +140,17 @@ void CaptionTokenTrack::claimLateTokens()
 {
     if (!m_wordPieces) return;
     for (qsizetype i = 1; i < m_epochs.size(); ++i) {
-        Epoch& e = m_epochs[i];
         const QChar expected = m_epochs[i - 1].finalTail;
-        if (e.headChecked || expected.isNull()) continue;
+        if (expected.isNull()) continue;
         QChar tail;
         for (Token& token : m_tokens) {
             if (!hasLetterOrNumber(token.text)) continue;
             const qsizetype owner = indexAt(token.pos);
             if (owner == i - 1) tail = token.text.back();
             if (owner != i) continue;
-            e.headChecked = true;
             if (token.text.size() == 1 && sameSound(token.text[0], expected)
                 && (tail.isNull() || !sameSound(tail, expected))) {
-                token.pos = e.from - 1;
+                token.pos = m_epochs[i].from - 1;
             }
             break;
         }
