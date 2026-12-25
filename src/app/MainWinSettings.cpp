@@ -151,6 +151,7 @@ void MainWin::registerSettings()
         AppConfig& c = ConfigManager::instance().config();
         c.sherpa.languageModel = currentLanguageKey();
         c.sherpa.localModelRepoId = ui->model_list_widget->currentModel();
+        leaveAutoLanguage(QStringLiteral("识别语言改成了手动选择"));
         applyDictionaryRules(true);
         applySettings(kCaption);
         if (m_eouModels) m_eouModels->ensure(LanguageCatalog::codeOf(currentLanguageKey()));

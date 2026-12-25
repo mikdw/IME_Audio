@@ -34,6 +34,7 @@ TEST(ConfigRoundTrip, EveryUserSettingSurvivesSaveAndLoad) {
     w.hotkey = "Ctrl+Shift+K";
     w.audio.deviceId = 3; w.audio.deviceName = "mic";
     w.audio.voiceThreshold = 901; w.audio.silenceTimeoutMs = 1234; w.audio.minRecordMs = 456; w.audio.maxSegmentMs = 7890;
+    w.sherpa.autoLanguage = "tl";
     w.sherpa.useGpu = true; w.sherpa.threads = 7; w.sherpa.languageModel = "Spanish"; w.sherpa.localModelRepoId = "a/b";
     w.polish.engine = AiEngine::Ollama; w.polish.enableAiEnhancement = true; w.polish.editCurrent().key = "k"; w.polish.editCurrent().url = "u";
     w.polish.editCurrent().model = "m"; w.polish.prompt = "p"; w.polish.aiStyle = "s"; w.polish.targetLang = "t";
@@ -56,6 +57,7 @@ TEST(ConfigRoundTrip, EveryUserSettingSurvivesSaveAndLoad) {
     EXPECT_EQ(r.audio.deviceId, 3); EXPECT_EQ(r.audio.deviceName, "mic");
     EXPECT_EQ(r.audio.voiceThreshold, 901); EXPECT_EQ(r.audio.silenceTimeoutMs, 1234);
     EXPECT_EQ(r.audio.minRecordMs, 456); EXPECT_EQ(r.audio.maxSegmentMs, 7890);
+    EXPECT_EQ(r.sherpa.autoLanguage, "tl");
     EXPECT_TRUE(r.sherpa.useGpu); EXPECT_EQ(r.sherpa.threads, 7);
     EXPECT_EQ(r.sherpa.languageModel, "Spanish"); EXPECT_EQ(r.sherpa.localModelRepoId, "a/b");
     EXPECT_EQ(r.polish.engine, AiEngine::Ollama); EXPECT_TRUE(r.polish.enableAiEnhancement);

@@ -739,7 +739,7 @@ void FileTranscribeWidget::startRun(const QList<int>& rows)
             return;
         }
         self->beginRun(rows);
-    });
+    }, true);
 }
 
 void FileTranscribeWidget::beginRun(const QList<int>& rows)

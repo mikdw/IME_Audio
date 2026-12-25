@@ -44,8 +44,8 @@ class Transcription : public ITranscription {
 public:
     void transcribe(const QByteArray&, int, int, int) override { ++next; }
     std::optional<quint64> nextSequence() const override { return next; }
-    void pending(quint64 seq, const QString& text) { emit transcriptionPending(seq, text); }
-    void translated(quint64 seq, const QString& source, const QString& result) { emit transcriptionTranslated(seq, source, result); }
+    void pending(quint64 seq, const QString& text) { emit transcriptionPending(seq, text, {}); }
+    void translated(quint64 seq, const QString& source, const QString& result) { emit transcriptionTranslated(seq, source, result, {}); }
     void finished(const QString& text) { emit transcriptionFinished(true, text, text, {}); }
     quint64 next = 0;
 };

@@ -45,6 +45,8 @@ AppConfig ListenChannel::makeConfig(const AppConfig& base, const QString& device
     c.sherpa.languageModel = LanguageCatalog::keyOfCode(theirs);
     c.sherpa.localModelRepoId.clear();
     c.sherpa.hotwords = {};
+    // 这个通道的语言按语言对固定，不做自动识别
+    c.sherpa.autoLanguage.clear();
 
     const QString mine = resolveSourceCode(QStringLiteral("auto"), LanguageCatalog::codeOf(base.sherpa.languageModel));
     const QString display = displayNameForLanguageCode(mine);

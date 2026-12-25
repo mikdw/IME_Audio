@@ -26,7 +26,7 @@ QString GeminiProvider::buildEndpoint(const TextPolishService::RequestParams& pa
 
 QString GeminiProvider::buildPolishPrompt(const QString& inputText, const TextPolishService::RequestParams& params) {
     if (params.translateOnly) {
-        return QStringLiteral("%1\n\n【原文】:\n\"%2\"").arg(translateOnlyPrompt(params.targetLang, params.glossary, inputText), inputText);
+        return QStringLiteral("%1\n\n【原文】:\n\"%2\"").arg(translateOnlyPrompt(params.targetLang, params.glossary, inputText, params.spokenLanguage), inputText);
     }
     const PolishInstructionParts p = buildPolishInstructionParts(params);
 

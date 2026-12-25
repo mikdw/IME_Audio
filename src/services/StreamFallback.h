@@ -7,10 +7,12 @@
 // @brief 识别器对一句话返回空时，用实时字幕的流式文字顶上的判定。纯逻辑，便于单测。
 namespace StreamFallback {
 
-// Gemini 按提示词对纯噪音返回空串，是有意的；文件转录没有流式文字
-inline bool allowed(AsrBackendKind backend, bool fileMode)
+// Gemini 按提示词对纯噪音返回空串，是有意的；文件转录没有流式文字。
+// autoPair 是自动识别语言模式的组合：实时字幕只认得出一种语言，外语组合下顶上来的文字不可信，只有中英组合可用
+inline bool allowed(AsrBackendKind backend, bool fileMode, const QString& autoPair = {})
 {
-    return !fileMode && backend != AsrBackendKind::Gemini;
+    return !fileMode && backend != AsrBackendKind::Gemini
+        && (autoPair.isEmpty() || autoPair == QLatin1String("en"));
 }
 
 // 只有标点、符号也算空

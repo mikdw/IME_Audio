@@ -322,8 +322,8 @@ public:
 class StubTranscription : public ITranscription {
 public:
     void transcribe(const QByteArray&, int, int, int) override {}
-    void pending(quint64 s, const QString& t) { emit transcriptionPending(s, t); }
-    void translated(quint64 s, const QString& a, const QString& b) { emit transcriptionTranslated(s, a, b); }
+    void pending(quint64 s, const QString& t) { emit transcriptionPending(s, t, {}); }
+    void translated(quint64 s, const QString& a, const QString& b) { emit transcriptionTranslated(s, a, b, {}); }
     void finished(const QString& t) { emit transcriptionFinished(true, t, t, {}); }
 };
 class StubSherpa : public ISherpaModel {

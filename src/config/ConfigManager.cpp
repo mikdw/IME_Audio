@@ -108,6 +108,8 @@ bool ConfigManager::load() {
     m_config.gladiaKey = s.value("gladiaKey").toString();
     m_config.groqKey = s.value("groqKey").toString();
     m_config.skipUpdateReminder = s.value("skipUpdateReminder", false).toBool();
+    const QString autoLanguage = s.value("liveTranscript/autoLanguage").toString();
+    m_config.sherpa.autoLanguage = AutoLanguage::isPair(autoLanguage) ? autoLanguage : QString();
 
     s.beginGroup("audio");
     m_config.audio.deviceId = s.value("deviceId", -1).toInt();
@@ -204,6 +206,7 @@ bool ConfigManager::save() {
     s.setValue("gladiaKey", m_config.gladiaKey);
     s.setValue("groqKey", m_config.groqKey);
     s.setValue("skipUpdateReminder", m_config.skipUpdateReminder);
+    s.setValue("liveTranscript/autoLanguage", m_config.sherpa.autoLanguage);
 
     s.beginGroup("audio");
     s.setValue("deviceId", m_config.audio.deviceId);

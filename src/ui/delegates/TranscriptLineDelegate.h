@@ -48,6 +48,9 @@ private:
     QRect translationRect(const QRect& row, const QModelIndex& index) const;
     int textHeight(int width, const QString& text) const;
     int leftOffset() const;
+    // 语言小标签占掉的宽度：原文让出这么多；没有语言代码的行为 0，外观和没有这个功能时一样
+    int tagWidth(const QModelIndex& index) const;
+    void drawTag(QPainter* p, const QRect& original, const QModelIndex& index, const QPalette& pal) const;
 
     QListView* m_view;
     bool m_showTime = false;

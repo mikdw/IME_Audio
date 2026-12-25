@@ -73,8 +73,9 @@ public:
 signals:
     void stateChanged(WorkflowState newState);
     void transcriptionResultReady(const QString &finalText);
-    void utterancePending(quint64 seq, const QString &sourceText);
-    void utteranceTranslated(quint64 seq, const QString &sourceText, const QString &finalText);
+    // language：自动识别语言模式下这一句的语言代码，普通模式为空
+    void utterancePending(quint64 seq, const QString &sourceText, const QString &language);
+    void utteranceTranslated(quint64 seq, const QString &sourceText, const QString &finalText, const QString &language);
     // id 供实时字幕把正式结果对回原来那一句；对不上号的结果 id 为 0
     // merged：这一句是扣下的上一段拼上本段重识别的
     void utteranceAccepted(quint64 id, bool merged);

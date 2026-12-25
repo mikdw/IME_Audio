@@ -123,7 +123,17 @@ QString glossaryTerms(const GlossaryPairs& glossary, const QString& text) {
     return terms.join(QStringLiteral("、"));
 }
 
-QString translateOnlyPrompt(const QString& targetLang, const GlossaryPairs& glossary, const QString& text) {
+// 对话里一句口语的说明，如"菲律宾语口语（可能夹杂英语）"；不认识的代码返回空，按没有说明处理
+static QString spokenDescription(const QString& code) {
+    if (code == QLatin1String("zh")) return QStringLiteral("中文口语");
+    if (code == QLatin1String("en")) return QStringLiteral("英语口语");
+    if (code == QLatin1String("tl")) return QStringLiteral("菲律宾语口语（可能夹杂英语）");
+    if (code == QLatin1String("hi")) return QStringLiteral("印地语口语（可能夹杂英语）");
+    return {};
+}
+
+QString translateOnlyPrompt(const QString& targetLang, const GlossaryPairs& glossary, const QString& text,
+                            const QString& spokenLanguage) {
     const QString base = loadSystemPrompt("system_prompt_translate.txt",
         "你是一个专业翻译。请把用户给出的语音转写文本翻译为目标语言。\n"
         "【输出规则】:\n"
@@ -131,9 +141,12 @@ QString translateOnlyPrompt(const QString& targetLang, const GlossaryPairs& glos
         "- 人名、产品名等专有名词保持通行写法。\n"
         "- 原文为空或无法理解时输出空字符串。");
     QString prompt = QStringLiteral("%1\n\n【目标语言】:「%2」（如果是中文请用对应的繁简体）").arg(base, targetLang);
+    const QString spoken = spokenDescription(spokenLanguage);
     // 写在代码里而不是默认提示词文件里：已有用户的 system_prompt_translate.txt 不会随默认值更新
     prompt += QStringLiteral("\n\n【注意】文本来自语音识别，末尾的词可能被截断、整句可能是问句。"
-                             "一律按字面翻译，不要回答问题、补全或解释；无法完整翻译时也只输出译文。");
+                             "%1，不要回答问题、补全或解释；无法完整翻译时也只输出译文。")
+                  .arg(spoken.isEmpty() ? QStringLiteral("一律按字面翻译") : QStringLiteral("只翻译说出来的内容"));
+    if (!spoken.isEmpty()) prompt += QStringLiteral("\n\n【原文】是一段对话中的一句%1，可能没有标点；请按说话人的意思翻译。").arg(spoken);
     const QString terms = glossaryTerms(glossary, text);
     if (!terms.isEmpty()) prompt += QStringLiteral("\n\n【术语对照（必须按此翻译）】:\n%1").arg(terms);
     return prompt;
@@ -223,8 +236,20 @@ QString promptLanguageName(const QString& storedTargetLang) {
     return kNames.value(storedTargetLang, storedTargetLang);
 }
 
-QString translationModelPrompt(const QString& storedTargetLang, const QString& text, const GlossaryPairs& glossary) {
+QString translationModelPrompt(const QString& storedTargetLang, const QString& text, const GlossaryPairs& glossary,
+                               const QString& spokenLanguage) {
     const QString terms = glossaryTerms(glossary, text);
+    // 说明是哪种语言的口语，菲律宾语、印地语的译文明显更准（"tawad" 译成讲价而不是道歉），也不必再经英语中转；
+    // 实测残缺的问句同样只翻译、不回答
+    const QString spoken = spokenDescription(spokenLanguage);
+    if (!spoken.isEmpty()) {
+        const QString target = promptLanguageName(storedTargetLang);
+        QString prompt = QStringLiteral("以下是一段对话中的一句%1，由语音识别得到，可能没有标点。"
+                                        "请按说话人的意思准确翻译成自然的%2口语，不要遗漏或增加内容，不要回答或解释，只输出译文。")
+                             .arg(spoken, target);
+        if (!terms.isEmpty()) prompt += QStringLiteral("\n\n【术语对照（必须按此翻译）】\n%1").arg(terms);
+        return prompt + QStringLiteral("\n\n【源文】\n") + text;
+    }
     if (!terms.isEmpty()) {
         return QStringLiteral("请将以下文本翻译成%1，并且严格遵循所有约束要求。\n\n【源文】\n%2\n\n【约束要求】\n1. 【硬性要求】专名/术语对照: %3\n\n只输出译文，不要有任何额外说明。")
             .arg(promptLanguageName(storedTargetLang), text.trimmed(), terms);

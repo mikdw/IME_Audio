@@ -29,6 +29,7 @@
 #include "config/ConfigManager.h"
 #include "config/AppConfig.h"
 #include "services/WorkflowManager.h"
+#include "services/AutoModeRules.h"
 #include "services/RecorderService.h"
 #include "services/call/CallSceneController.h"
 #include "services/eou/EouClassifier.h"
@@ -63,6 +64,7 @@
 #include "sherpa/GpuRuntime.h"
 #include "installers/CudaInstaller.h"
 #include "sherpa/LanguageCatalog.h"
+#include "sherpa/AutoLanguage.h"
 #include "services/LiveCaptionPipeline.h"
 #include "ui/controls/LiveOverlay.h"
 #include "ui/controls/ControlBar.h"
@@ -97,6 +99,13 @@
 #include "ui/infobar/inforbarmanager.h"
 #include "ui/infobar/inforposmanager.h"
 #include "ui/infobar/inforbar.h"
+
+namespace {
+QStringList recognitionRepos(const AppConfig& cfg) {
+    return AutoModeRules::recognitionRepos(
+        cfg, ModelRegistry::FindByDisplayName(cfg.sherpa.languageModel, cfg.sherpa.localModelRepoId));
+}
+}
 
 MainWin::MainWin(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWin) {
   ui->setupUi(this);
@@ -419,6 +428,7 @@ void MainWin::setupUiConnections(){
     connect(m_sherpaInstaller, &SherpaInstaller::extractProgress, m_downloadTracker, &ModelDownloadTracker::onExtractProgress);
     connect(m_sherpaInstaller, &SherpaInstaller::installGroupFinished, m_downloadTracker, &ModelDownloadTracker::onGroupFinished);
     connect(m_sherpaInstaller, &SherpaInstaller::installCancelled, m_downloadTracker, &ModelDownloadTracker::markCancelled);
+    connect(m_downloadTracker, &ModelDownloadTracker::changed, this, &MainWin::refreshAutoDownloadProgress);
     connect(ui->model_list_widget, &ModelListWidget::uninstallRequested, this, &MainWin::onModelUninstallRequested);
     connect(ui->model_list_widget, &ModelListWidget::cancelRequested, m_sherpaInstaller, &SherpaInstaller::cancelInstall);
     connect(ui->model_list_widget, &ModelListWidget::retryRequested, m_sherpaInstaller, &SherpaInstaller::installModel);
@@ -569,6 +579,8 @@ void MainWin::setupUiConnections(){
         if (!m_loadingSettings) onAiEngineChosen(static_cast<AiEngine>(index));
         updateAiEngineUi();
         if (m_loadingSettings) return;
+        if (static_cast<AiEngine>(index) == AiEngine::Local)
+            leaveAutoLanguage(QStringLiteral("本地离线翻译引擎不支持自动识别语言"));
         if (static_cast<AiEngine>(index) == AiEngine::Ollama) {
             m_ollamaClient->setBaseUrl(ConfigManager::instance().config().polish.current().url);
             m_ollamaClient->checkService();
@@ -610,10 +622,12 @@ void MainWin::setupUiConnections(){
 
     // utteranceTranslated 在 transcriptionResultReady 之前同步发出：先补全并记下最终文字，结果到达时据此不再另起一行
     connect(m_workflow, &WorkflowManager::utterancePending, this,
-            [this](quint64 seq, const QString& source) { m_transcriptWidget->appendPending(seq, source); });
+            [this](quint64 seq, const QString& source, const QString& language) {
+                m_transcriptWidget->appendPending(seq, source, language);
+            });
     connect(m_workflow, &WorkflowManager::utteranceTranslated, this,
-            [this](quint64 seq, const QString& source, const QString& finalText) {
-                m_transcriptWidget->completePending(seq, source, finalText);
+            [this](quint64 seq, const QString& source, const QString& finalText, const QString& language) {
+                m_transcriptWidget->completePending(seq, source, finalText, language);
                 m_liveShownText = finalText;
                 m_liveShownValid = true;
             });
@@ -623,8 +637,9 @@ void MainWin::setupUiConnections(){
     connect(m_eouModels, &EouModelManager::ready, this, &MainWin::loadEouClassifier);
     m_eouModels->ensure(LanguageCatalog::codeOf(currentLanguageKey()));
     connect(m_workflow, &WorkflowManager::utteranceTranslated, this,
-            [this](quint64 seq, const QString& source, const QString& finalText) {
-                ui->voice_card->speakTranslation(seq, source, finalText);
+            [this](quint64 seq, const QString& source, const QString& finalText, const QString& language) {
+                // 自动模式下译文的语言逐句在变，音色只有一种，不朗读
+                if (language.isEmpty()) ui->voice_card->speakTranslation(seq, source, finalText);
             });
     connect(ui->voice_card, &VoiceOutputCard::voiceStateChanged, m_transcriptWidget, &LiveTranscriptWidget::setVoiceState);
     connect(ui->voice_card, &VoiceOutputCard::activeChanged, m_transcriptWidget, &LiveTranscriptWidget::setVoiceColumnVisible);
@@ -689,11 +704,24 @@ void MainWin::setupUiConnections(){
     connect(m_transcriptWidget, &LiveTranscriptWidget::swapLanguagesRequested, this, &MainWin::swapRecognitionAndTarget);
     connect(m_transcriptWidget, &LiveTranscriptWidget::sourceLanguageChosen, this, [this](const QString& key) {
         const int i = ui->language_comb->findData(key);
-        if (i < 0 || i == ui->language_comb->currentIndex()) return;
-        runWhenIdle([this, i]() {
+        if (i < 0) return;
+        const bool leavingAuto = ConfigManager::instance().config().autoLanguageActive();
+        // 有切换在等时点回现在这个，是反悔了：要顶掉等着的那个
+        if (!leavingAuto && i == ui->language_comb->currentIndex() && !m_pendingSwitch.pending()) return;
+        runWhenIdle([this, i, leavingAuto]() {
+            const bool changed = i != ui->language_comb->currentIndex();
+            // 先退出自动模式再改下拉框，否则会当成“在设置页改了语言”弹提示
+            if (leavingAuto) setAutoLanguage({}, !changed);
+            if (!changed) return;
             ui->language_comb->setCurrentIndex(i);
             onLocalModelActivated();
-        });
+        }, !leavingAuto);   // 手动模式可能改录麦克风、把字打进别的软件，不能不问就接着录
+    });
+    connect(m_transcriptWidget, &LiveTranscriptWidget::autoLanguageChosen, this, &MainWin::chooseAutoLanguage);
+    // 自动模式只用本地识别和 AI 翻译引擎。这里比写配置的绑定先执行，看下拉框的新值
+    connect(ui->identification_backend_comb, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (!m_loadingSettings && static_cast<AsrBackendKind>(index) != AsrBackendKind::Sherpa)
+            leaveAutoLanguage(QStringLiteral("自动识别语言只支持本地识别"));
     });
     connect(m_controlBar, &ControlBar::hideRequested, this, &MainWin::hideControlBar);
     m_controlBar->hideAction()->setEnabled(QSystemTrayIcon::isSystemTrayAvailable());
@@ -786,8 +814,9 @@ void MainWin::setupUiConnections(){
             notify(NotifyLevel::Warning, tr("实时字幕不可用"), tr("流式识别模型加载或解码失败，听写不受影响"));
         }
     });
-    m_transcriptionService->setGlossaryProvider([this](const QString& stored) {
-        return m_dictionaries->translationGlossary(LanguageCatalog::codeOf(currentLanguageKey()), languageCodeForStored(stored));
+    m_transcriptionService->setGlossaryProvider([this](const QString& source, const QString& stored) {
+        return m_dictionaries->translationGlossary(source.isEmpty() ? LanguageCatalog::codeOf(currentLanguageKey()) : source,
+                                                   languageCodeForStored(stored));
     });
     connect(m_sherpaInstaller, &SherpaInstaller::streamingModelReady, this, &MainWin::syncLiveCaption);
     connect(m_sherpaManager, &SherpaManager::idleUnloaded, this, [this]() {
@@ -797,6 +826,15 @@ void MainWin::setupUiConnections(){
     connect(m_sherpaInstaller, &SherpaInstaller::loadModel,
         this, [this](const QString& repoId, bool success, const QString& msg) {
             if (success && !repoId.isEmpty()) {
+                // 自动模式要两个模型：第一个下完时还加载不了，别报“加载成功”
+                const AppConfig& cfg = ConfigManager::instance().config();
+                if (cfg.autoLanguageActive()) {
+                    const QStringList repos = recognitionRepos(cfg);
+                    if (!std::all_of(repos.begin(), repos.end(), &SherpaInstaller::isInstalled)) return;
+                    // 装的是手动模式的模型，现在用不上；文件转录中不能把它的模型换成自动模式的，
+                    // 下次开始录音时会加载
+                    if (!repos.contains(repoId) || m_fileWidget->isBusy()) return;
+                }
                 requestPreload();
                 notify(NotifyLevel::Info, tr("模型加载成功"));
             }
@@ -1003,7 +1041,7 @@ void MainWin::syncLiveCaption()
     // 勾选框只管悬浮条上显不显示文字；流式模型装着就一直运行，断句要靠它
     m_liveOverlay->setCaptionModel(cfg.liveCaptionEnabled.load() ? m_captionModel : nullptr);
 
-    const QString repoId = ModelRegistry::StreamingModelFor(cfg.sherpa.languageModel);
+    const QString repoId = ModelRegistry::StreamingModelFor(AutoModeRules::captionLanguage(cfg));
     if (!repoId.isEmpty() && SherpaInstaller::isInstalled(repoId) && !m_sherpaInstaller->isInstalling(repoId)) {
         // 主模型优先：字幕最多用一半线程，且不超过 2
         m_liveCaption->load(repoId, std::clamp(cfg.sherpa.threads / 2, 1, 2));
@@ -1125,7 +1163,8 @@ void MainWin::releaseRecognizersFor(const QStringList& repoIds)
     const auto affects = [&repoIds](const QString& loaded) {
         return !loaded.isEmpty() && (repoIds.isEmpty() || repoIds.contains(loaded));
     };
-    if (affects(m_sherpaManager->loadedRepoId())) {
+    const QStringList loaded = m_sherpaManager->loadedRepoIds();
+    if (std::any_of(loaded.begin(), loaded.end(), affects)) {
         m_sherpaManager->unloadModel();
     }
     if (affects(m_liveCaption->loadedRepoId())) {
@@ -1167,7 +1206,7 @@ void MainWin::onModelUninstallRequested(const QString& repoId)
         return;
     }
     const AppConfig& cfg = ConfigManager::instance().config();
-    if (ModelRegistry::FindByDisplayName(cfg.sherpa.languageModel, cfg.sherpa.localModelRepoId) == repoId) {
+    if (recognitionRepos(cfg).contains(repoId)) {
         // 选中项保持不变，下次听写会因模型缺失而无法识别，所以明确提示一次
         notify(NotifyLevel::Warning, QStringLiteral("当前所选模型已卸载"), QStringLiteral("请重新下载，或换一个已安装的模型"));
     }
@@ -1324,11 +1363,11 @@ void MainWin::loadConfigToUI() {
     if (cfg.backend == AsrBackendKind::Sherpa) {
         QString repoId = ModelRegistry::FindByDisplayName(cfg.sherpa.languageModel,
                                                           cfg.sherpa.localModelRepoId);
-        if (!repoId.isEmpty()) {
-            m_sherpaInstaller->installModel(repoId);
-            requestPreload();
-        }
+        if (!repoId.isEmpty()) m_sherpaInstaller->installModel(repoId);
+        // 上次停在自动模式：缺模型时不在启动时静默下载，开始录音会提示
+        if (!repoId.isEmpty() || cfg.autoLanguageActive()) requestPreload();
     }
+    updateLiveMode();   // 恢复的自动模式要换页面模式；翻译开关没变时不会有信号触发它
 
     updateAiEngineUi();
     m_ollamaClient->setBaseUrl(cfg.polish.current().url);
@@ -1675,6 +1714,8 @@ void MainWin::applyDictionaryRules(bool full) {
 void MainWin::refreshTranscriptLanguages() {
     if (!m_transcriptWidget) return;
     m_transcriptWidget->setTranslationEnabled(ui->translate_enabled_checkbox->isChecked());
+    const AppConfig& config = ConfigManager::instance().config();
+    m_transcriptWidget->setAutoLanguage(config.autoLanguageActive() ? config.sherpa.autoLanguage : QString());
     const bool local = selectedAiEngine() == AiEngine::Local;
     auto targetText = [local](const QString& text, const QString& key) {
         return local ? plainLanguageLabel(languageCodeForStored(key)) : text;
@@ -1728,6 +1769,10 @@ void MainWin::setupListenChannel() {
     connect(m_transcriptWidget, &LiveTranscriptWidget::listenDeviceChosen, this, [this](const QString& device) {
         m_listen->stop();
         QSettings(ConfigManager::configFilePath(), QSettings::IniFormat).setValue("liveTranscript/listenDevice", device);
+        // 自动模式录的就是这个设备，正在录的话停下重开。已经在收尾就不用管：
+        // 要么用户按了停止，要么有别的切换在等，它重开时自然用新设备
+        if (ConfigManager::instance().config().autoLanguageActive()
+            && m_workflow->state() != WorkflowState::Idle && !m_dictationStopping) runWhenIdle([]() {});
     });
 
     connect(ui->translate_enabled_checkbox, &QCheckBox::toggled, this, &MainWin::updateLiveMode);
@@ -1740,7 +1785,9 @@ void MainWin::setupListenChannel() {
 
 void MainWin::updateLiveMode() {
     using Mode = LiveTranscriptWidget::Mode;
-    const Mode mode = !ui->translate_enabled_checkbox->isChecked() ? Mode::Single
+    // 自动模式每句都有译文、只录一路，按一栏带译文显示
+    const Mode mode = ConfigManager::instance().config().autoLanguageActive() ? Mode::ListenOnly
+                    : !ui->translate_enabled_checkbox->isChecked() ? Mode::Single
                     : ui->voice_card->isActive() ? Mode::Dual : Mode::ListenOnly;
     if (mode != m_transcriptWidget->mode()) {
         m_listen->stop();
@@ -1754,6 +1801,11 @@ void MainWin::startLive() {
     const Mode mode = m_transcriptWidget->mode();
     const AppConfig& config = ConfigManager::instance().config();
     const QString device = m_transcriptWidget->listenDevice();
+    // 自动模式两种语言走同一路录音，不开听对方通道；录哪个设备在 startDictation 里定
+    if (config.autoLanguageActive()) {
+        startDictation();
+        return;
+    }
     if (mode == Mode::ListenOnly) {
         // 没选收对方声音的设备，或选的就是录音设备（比如直接录虚拟声卡）：按听写来，用我的识别语言，结果照样上页面。
         // 录音设备是「系统默认」时不去猜它此刻是哪一个：明确选了听对方的设备，就按对方的语言识别
@@ -1797,26 +1849,128 @@ void MainWin::swapRecognitionAndTarget() {
     });
 }
 
-void MainWin::runWhenIdle(const std::function<void()>& apply) {
+void MainWin::runWhenIdle(const std::function<void()>& apply, bool resume) {
     if (m_workflow->state() == WorkflowState::Idle) {
         apply();
         return;
     }
-    m_pendingSwitch = [this, apply]() {
-        apply();
-        resumeDictationAfterSwitch();
-    };
-    stopDictation();
+    // 不能只看是不是 Stopping：停止时交出的最后一段还在识别，状态会再走一遍识别、翻译
+    m_pendingSwitch.request(apply, m_dictationStopping, resume);
+    haltDictation();
 }
 
 void MainWin::resumeDictationAfterSwitch() {
     const AppConfig& cfg = ConfigManager::instance().config();
-    const QString repoId = ModelRegistry::FindByDisplayName(cfg.sherpa.languageModel, cfg.sherpa.localModelRepoId);
-    if (!repoId.isEmpty() && m_sherpaInstaller->isInstalled(repoId) && !m_sherpaInstaller->isInstalling(repoId)) {
+    const QStringList repos = recognitionRepos(cfg);
+    const bool ready = std::all_of(repos.begin(), repos.end(), [this](const QString& repoId) {
+        return !repoId.isEmpty() && SherpaInstaller::isInstalled(repoId) && !m_sherpaInstaller->isInstalling(repoId);
+    });
+    if (ready) {
         startDictation();
         return;
     }
     notify(NotifyLevel::Info, QStringLiteral("已停止听写"), QStringLiteral("新语言的模型下载完成后，请重新开始听写"));
+}
+
+bool MainWin::autoLanguageBlocked(const AppConfig& config) {
+    QString cause = AutoModeRules::blocker(
+        config, m_textPolishService->capabilities(config.polish.engine).canTranslate);
+    if (cause.isEmpty() && m_callScene->scene() != CallScene::Daily)
+        cause = QStringLiteral("通话场景需要朗读译文，请先切回日常场景");
+    if (cause.isEmpty()) return false;
+    LOG_WARN("Auto language is not usable with the current recognition / translation settings");
+    notify(NotifyLevel::Warning, QStringLiteral("无法使用自动识别语言"), cause);
+    return true;
+}
+
+void MainWin::chooseAutoLanguage(const QString& pair) {
+    AppConfig& cfg = ConfigManager::instance().config();
+    if (autoLanguageBlocked(cfg)) return;
+
+    // 只下载缺的；下载可能有几百 MB，先问
+    QStringList missing;
+    int sizeMb = 0;
+    bool installing = false;
+    for (const QString& repoId : AutoLanguage::modelsFor(pair)) {
+        if (m_sherpaInstaller->isInstalling(repoId)) {
+            installing = true;
+        } else if (!SherpaInstaller::isInstalled(repoId)) {
+            missing << repoId;
+            sizeMb += AutoLanguage::downloadSizeMb(repoId);
+        }
+    }
+    if (pair == cfg.sherpa.autoLanguage && missing.isEmpty() && !m_pendingSwitch.pending()) {
+        if (installing) notify(NotifyLevel::Info, tr("该模型正在安装...."));
+        return;
+    }
+    if (!missing.isEmpty()
+        && QMessageBox::question(m_transcriptWidget->window(), tr("Download Models"),
+                                 tr("Automatic language needs %1 more recognition model(s), about %2 MB. Download now?")
+                                     .arg(missing.size()).arg(sizeMb),
+                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes) return;
+
+    runWhenIdle([this, pair, missing, installing]() {
+        // 等最后几句的时候可能进了通话场景、换了翻译引擎
+        if (autoLanguageBlocked(ConfigManager::instance().config())) return;
+        // 先记下组合再下载：下载完成的回调按自动模式处理，不会去动手动选的语言和模型
+        setAutoLanguage(pair);
+        for (const QString& repoId : missing) m_sherpaInstaller->installModel(repoId);
+        if (missing.isEmpty() && installing) notify(NotifyLevel::Info, tr("该模型正在安装...."));
+    });
+}
+
+void MainWin::setAutoLanguage(const QString& pair, bool preload) {
+    AppConfig& cfg = ConfigManager::instance().config();
+    LOG_INFO(QString("Auto language -> '%1'").arg(pair));
+    cfg.sherpa.autoLanguage = pair;
+    if (!ConfigManager::instance().save()) LOG_ERROR("Save Configuration Failed");
+    m_listen->stop();
+    refreshTranscriptLanguages();
+    refreshAutoDownloadProgress();
+    updateLiveMode();
+    syncLiveCaption();
+    m_workflow->applyRecorderConfig();   // 断句静音时长和是否逐句断句都变了
+    // 文件转录进行中不插队换模型，下次开始录音时会重新加载
+    if (preload && cfg.backend == AsrBackendKind::Sherpa && !m_fileWidget->isBusy()) requestPreload();
+}
+
+void MainWin::refreshAutoDownloadProgress() {
+    // 设置页的模型列表按手动语言显示，看不到自动模式的模型，进度放在实时转录页的语言按钮上
+    const AppConfig& cfg = ConfigManager::instance().config();
+    QList<AutoModeRules::Download> downloads;
+    bool anyRunning = false;
+    if (cfg.autoLanguageActive()) {
+        for (const QString& repoId : recognitionRepos(cfg)) {
+            const auto info = m_downloadTracker->info(repoId);
+            const bool running = info.state == ModelDownloadTracker::State::Downloading
+                              || info.state == ModelDownloadTracker::State::Extracting;
+            if (running) m_autoDownloads.insert(repoId);
+            // 这一批里先下完的按 100% 算，不然总进度会倒退；早就装好的不算进来
+            else if (!m_autoDownloads.contains(repoId) || !SherpaInstaller::isInstalled(repoId)) continue;
+            anyRunning |= running;
+            downloads << AutoModeRules::Download{ AutoLanguage::downloadSizeMb(repoId), running ? info.percent : 100 };
+        }
+    }
+    if (!anyRunning) {
+        m_autoDownloads.clear();
+        downloads.clear();
+    }
+    m_transcriptWidget->setAutoDownloadProgress(AutoModeRules::downloadPercent(downloads));
+}
+
+void MainWin::leaveAutoLanguage(const QString& why) {
+    if (ConfigManager::instance().config().sherpa.autoLanguage.isEmpty()) return;
+    // 翻译引擎在录音时也能改；断句方式不能半路换，所以先停下再退出
+    runWhenIdle([this, why]() {
+        setAutoLanguage({}, false);
+        notify(NotifyLevel::Info, QStringLiteral("已退出自动识别语言"), why);
+        // 调用处可能还没把别的设置写进配置，下一轮事件循环再预加载，顺带释放自动模式的模型
+        QTimer::singleShot(0, this, [this]() {
+            const AppConfig& cfg = ConfigManager::instance().config();
+            if (cfg.backend == AsrBackendKind::Sherpa && m_workflow->state() == WorkflowState::Idle
+                && !m_fileWidget->isBusy()) requestPreload();
+        });
+    }, false);
 }
 
 TranslationRoute MainWin::currentTranslationRoute() const {
@@ -2229,8 +2383,26 @@ bool MainWin::startDictation() {
         return false;
     }
     const auto& config = ConfigManager::instance().config();
-
-    if (config.backend == AsrBackendKind::Sherpa) {
+    if (config.autoLanguageActive()) {
+        if (autoLanguageBlocked(config)) {
+            m_liveOverlay->hideOverlay();
+            return false;
+        }
+        const QStringList repos = recognitionRepos(config);
+        if (std::any_of(repos.begin(), repos.end(),
+                        [this](const QString& r) { return m_sherpaInstaller->isInstalling(r); })) {
+            LOG_ERROR("Auto language model is being installed");
+            notify(NotifyLevel::Info, tr("模型正在下载"), tr("下载完成后即可开始听写"));
+            m_liveOverlay->hideOverlay();
+            return false;
+        }
+        if (!std::all_of(repos.begin(), repos.end(), &SherpaInstaller::isInstalled)) {
+            LOG_ERROR("Auto language model is not installed");
+            notify(NotifyLevel::Warning, tr("本地模型未安装"), tr("请在实时转录页重新选一次自动识别的组合，下载所需模型"));
+            m_liveOverlay->hideOverlay();
+            return false;
+        }
+    } else if (config.backend == AsrBackendKind::Sherpa) {
         const QString repoId = ModelRegistry::FindByDisplayName(config.sherpa.languageModel,
                                                                 config.sherpa.localModelRepoId);
         if (!m_sherpaInstaller->isInstalled(repoId)) {
@@ -2247,6 +2419,8 @@ bool MainWin::startDictation() {
         }
     }
 
+    m_recorderService->setDeviceOverride(AutoModeRules::recordingOverride(
+        config, m_callScene->microphone(), m_transcriptWidget->listenDevice()));
     m_workflow->start();
     setDictationIndicator(m_workflow->state() != WorkflowState::Idle);
 
@@ -2263,6 +2437,11 @@ bool MainWin::startDictation() {
 }
 
 void MainWin::stopDictation() {
+    m_pendingSwitch.userStopped();
+    haltDictation();
+}
+
+void MainWin::haltDictation() {
     m_workflow->stop();
     setDictationIndicator(false);
 }
@@ -2294,7 +2473,7 @@ void MainWin::onStateChanged(WorkflowState state)
     case WorkflowState::Recording:
         m_liveOverlay->setListening();
         m_liveOverlay->showOnScreen();
-        if (ConfigManager::instance().config().continuousMode.load()
+        if (ConfigManager::instance().config().effectiveContinuousMode()
             && !m_recorderService->isVoiceActive()) {
             m_liveOverlay->hideTimerStart();
         }
@@ -2323,10 +2502,14 @@ void MainWin::onStateChanged(WorkflowState state)
         // 录音被别的途径结束（快捷键、出错）时浮标不能留着
         m_holdBadge->end();
         m_holdOwned = false;
-        if (m_pendingSwitch) {
-            const auto pending = std::move(m_pendingSwitch);
-            m_pendingSwitch = nullptr;
-            QTimer::singleShot(0, this, pending);
+        if (m_pendingSwitch.pending()) {
+            QTimer::singleShot(0, this, [this, todo = m_pendingSwitch.take()]() {
+                todo.apply();
+                if (todo.resume) resumeDictationAfterSwitch();
+                else if (todo.interrupted)
+                    notify(NotifyLevel::Info, QStringLiteral("已停止录音"),
+                           QStringLiteral("录音设备和输入方式已恢复为原来的设置，需要时请重新开始"));
+            });
         }
         // 有字幕时多留一会儿，让用户看清最终结果；期间若又开始了新一轮录音就不能再隐藏
         QTimer::singleShot(m_liveOverlay->hasCaption() ? 1800 : 200, this, [this]() {
@@ -2748,6 +2931,9 @@ void MainWin::switchCallScene(CallScene scene)
 void MainWin::applyCallScene(CallScene scene)
 {
     const bool inCall = scene != CallScene::Daily;
+
+    // 通话场景要朗读自己的译文，自动模式不朗读
+    if (inCall) leaveAutoLanguage(QStringLiteral("通话场景需要朗读译文"));
 
     const bool wasInCall = !ui->output_equ_comb->isEnabled();
     ui->output_equ_comb->setEnabled(!inCall);

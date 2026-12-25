@@ -27,11 +27,12 @@ public:
         QNetworkAccessManager* mgr,
         ResultCallback done);
 
+    static QString buildPolishPrompt(const QString& inputText, const TextPolishService::RequestParams& params);
+
 private:
     static QString buildEndpoint(const TextPolishService::RequestParams& params);
     static QByteArray buildTextRequestBody(const QString& text, const TextPolishService::RequestParams& params);
     static QByteArray buildAudioRequestBody(const QByteArray& audioBase64, const TextPolishService::RequestParams& params);
-    static QString buildPolishPrompt(const QString& inputText, const TextPolishService::RequestParams& params);
     static QString buildTranscribePromptText(const TextPolishService::RequestParams& params);
     static QString extractTextFromResponse(const QByteArray& responseJson, QString* error);
 };

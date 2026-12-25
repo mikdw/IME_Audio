@@ -65,6 +65,7 @@ AudioRecorderService::~AudioRecorderService()
 
 void AudioRecorderService::updateConfig()
 {
+    m_segmenter->setSilenceMs(m_config.effectiveSilenceTimeoutMs());
     QMetaObject::invokeMethod(m_segmenter, "reloadDetector", Qt::QueuedConnection);
 }
 
@@ -92,7 +93,7 @@ void AudioRecorderService::stopListening()
 
     readAndDispatch();
 
-    if (m_config.continuousMode) {
+    if (m_config.effectiveContinuousMode()) {
         emitUnfinishedSentences();
     } else {
         emitSingleUtterance();
@@ -157,8 +158,9 @@ bool AudioRecorderService::ensureMicrophonePermission()
 
 bool AudioRecorderService::ensureSegmenterReady()
 {
-    if (!m_config.continuousMode.load() || m_segmenter->isReady()) return true;
+    if (!m_config.effectiveContinuousMode() || m_segmenter->isReady()) return true;
 
+    m_segmenter->setSilenceMs(m_config.effectiveSilenceTimeoutMs());
     QMetaObject::invokeMethod(m_segmenter, "reloadDetector", Qt::BlockingQueuedConnection);
     if (m_segmenter->isReady()) return true;
     LOG_ERROR("Recorder | VAD not ready, continuous mode cannot start");
@@ -253,7 +255,7 @@ void AudioRecorderService::readAndDispatch()
         emit audioChunk(chunk, position);
     }
 
-    if (m_config.continuousMode.load()) {
+    if (m_config.effectiveContinuousMode()) {
         QMetaObject::invokeMethod(m_segmenter, "processChunk", Qt::QueuedConnection,
             Q_ARG(QByteArray, chunk), Q_ARG(qint64, position));
         m_hold.append(chunk);
@@ -276,7 +278,7 @@ void AudioRecorderService::onSpeechEnded()
 
 void AudioRecorderService::onSentenceReady(const QByteArray& pcmData, int sampleRate)
 {
-    if (m_config.continuousMode.load() && !pcmData.isEmpty()) {
+    if (m_config.effectiveContinuousMode() && !pcmData.isEmpty()) {
         emitSentence(pcmData, sampleRate, m_pendingEnd);
     }
 }

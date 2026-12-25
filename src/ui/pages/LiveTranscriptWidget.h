@@ -15,6 +15,7 @@ class QCheckBox;
 class QComboBox;
 class QHBoxLayout;
 class QLineEdit;
+class QMenu;
 class RevealHandle;
 class QFrame;
 class QLabel;
@@ -62,14 +63,22 @@ public:
     void setSourceChoices(const QList<LanguageChoice>& choices, const QString& currentKey);
     void setTargetChoices(const QList<LanguageChoice>& choices, const QString& currentKey);
     void setTranslationEnabled(bool enabled);
+    // 自动识别语言模式的组合（en / tl / hi），空串 = 普通模式。只改显示：语言、翻译开关等设置原样留着
+    void setAutoLanguage(const QString& pair);
+    // 自动模式的模型下载到百分之几，写在语言按钮上；-1 = 没有在下载
+    void setAutoDownloadProgress(int percent);
+    // 识别语言按钮弹出的菜单：最上面是自动识别的三个组合，下面是普通语言，整个菜单单选
+    void fillSourceMenu(QMenu& menu);
 
     // 原文（左栏），译文（右栏）
     void appendUtterance(const QString& text, const QString& translation = {},
                          const QDateTime& time = QDateTime::currentDateTime());
     
     // 要翻译的句子：识别出来先放原文（左栏，右栏先空着），译文好了再补。
-    void appendPending(quint64 seq, const QString& sourceText);
-    void completePending(quint64 seq, const QString& sourceText, const QString& finalText);
+    // language：自动识别语言模式下这一句的语言代码，显示成原文前的小标签
+    void appendPending(quint64 seq, const QString& sourceText, const QString& language = {});
+    void completePending(quint64 seq, const QString& sourceText, const QString& finalText,
+                         const QString& language = {});
     // 语音输出开着时右侧多一列，逐句显示朗读进度
     void setVoiceColumnVisible(bool visible);
     void setVoiceState(quint64 seq, VoiceState state);
@@ -93,6 +102,7 @@ signals:
     void stopRequested();
     void swapLanguagesRequested();
     void sourceLanguageChosen(const QString& key);
+    void autoLanguageChosen(const QString& pair);
     void targetLanguageChosen(const QString& key);
     // title/cause 为中文，由宿主统一弹出
     void errorOccurred(const QString& title, const QString& cause);
@@ -167,6 +177,11 @@ private:
     QPushButton* m_speakBtn = nullptr;
     QComboBox* m_speakTargetCombo = nullptr;
     bool m_translationEnabled = true;
+    QString m_autoPair;
+    int m_autoDownload = -1;
+    // 胶囊两端的按钮和相关提示：普通模式与自动模式的不同都在这里
+    void applyLanguageControls();
+    QString autoPairName() const;
     QString m_settingsFile;
     QFrame* m_langPill = nullptr;
     QPushButton* m_sourceBtn = nullptr;

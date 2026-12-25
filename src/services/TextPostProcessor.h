@@ -12,6 +12,7 @@ public:
     void setReplaceRules(const QString& rules);
     void setLanguage(const QString& lang);
     void setAutoPunctuation(bool on) { m_autoPunctuation = on; }
+    void setKeepFillers(bool on) { m_keepFillers = on; }
 
     QString postProcess(const QString& rawText);
     QString addAutoPunctuation(const QString& text, const QString& language);
@@ -27,4 +28,5 @@ private:
     QString m_replaceRules;
     QString m_language;
     bool m_autoPunctuation = true;
+    bool m_keepFillers = false;
 };

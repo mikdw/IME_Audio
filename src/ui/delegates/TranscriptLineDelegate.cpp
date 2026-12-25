@@ -20,6 +20,8 @@ constexpr int kStackPadY = 10;    // 上下排列时句与句之间要比句内�
 constexpr int kCompactPadY = 6;
 constexpr int kVoiceWidth = 84;
 constexpr int kMaxCachedWords = 50000;
+constexpr int kTagPadX = 4;
+constexpr int kTagGap = 6;
 
 // 破折号、引号、省略号这类中西文共用的标点，挨着汉字时会换用中文字体而变宽，单独量的宽度不作数
 bool widthDependsOnNeighbours(QStringView text)
@@ -41,6 +43,20 @@ QString voiceLabel(VoiceState state)
     case VoiceState::Failed:       text = QT_TRANSLATE_NOOP("TranscriptLineDelegate", "Failed"); break;
     }
     return QCoreApplication::translate("TranscriptLineDelegate", text);
+}
+QString languageTag(const QString& code) {
+    const char* text = nullptr;
+    if (code == QLatin1String("zh")) text = QT_TRANSLATE_NOOP("TranscriptLineDelegate", "ZH");
+    else if (code == QLatin1String("en")) text = QT_TRANSLATE_NOOP("TranscriptLineDelegate", "EN");
+    else if (code == QLatin1String("tl")) text = QT_TRANSLATE_NOOP("TranscriptLineDelegate", "TL");
+    else if (code == QLatin1String("hi")) text = QT_TRANSLATE_NOOP("TranscriptLineDelegate", "HI");
+    return text ? QCoreApplication::translate("TranscriptLineDelegate", text) : QString();
+}
+
+QFont tagFont(QFont font) {
+    if (font.pointSizeF() > 0) font.setPointSizeF(font.pointSizeF() * 0.8);
+    else font.setPixelSize(qMax(1, qRound(font.pixelSize() * 0.8)));
+    return font;
 }
 constexpr int kTextFlags = Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap;
 }
@@ -73,6 +89,44 @@ QRect TranscriptLineDelegate::textRect(const QRect& row) const
     const int left = row.left() + leftOffset();
     const int right = row.right() - kPadX - (m_showVoice ? UiFont::px(kVoiceWidth) : 0);
     return QRect(left, row.top() + padY(), qMax(1, right - left), row.height() - 2 * padY());
+}
+
+int TranscriptLineDelegate::tagWidth(const QModelIndex& index) const
+{
+    if (index.data(TranscriptLineModel::LanguageRole).toString().isEmpty()) return 0;
+    // 四种语言按最宽的那个留位，各行的原文才能对齐
+    const QFontMetrics fm(tagFont(m_view->font()));
+    int widest = 0;
+    for (const char* code : { "zh", "en", "tl", "hi" })
+        widest = qMax(widest, fm.horizontalAdvance(languageTag(QLatin1String(code))));
+    return widest + 2 * kTagPadX + kTagGap;
+}
+
+void TranscriptLineDelegate::drawTag(QPainter* p, const QRect& original, const QModelIndex& index, const QPalette& pal) const
+{
+    const int width = tagWidth(index);
+    if (width == 0) return;
+    // 原文在自己的矩形里垂直居中，标签对着它的第一行
+    const int text = textHeight(original.width(), index.data().toString());
+    const int line = m_view->fontMetrics().height();
+    const int top = original.top() + qMax(0, (original.height() - text) / 2);
+    const QFont font = tagFont(m_view->font());
+    const int height = qMin(line, QFontMetrics(font).height() + 2);
+    const QRect box(original.left() - width, top + (line - height) / 2, width - kTagGap, height);
+    // 底色和字都从文字颜色来，三种主题和悬浮窗的深浅底色上都看得清
+    QColor fill = pal.color(QPalette::Text);
+    fill.setAlpha(32);
+    QColor ink = pal.color(QPalette::Text);
+    ink.setAlpha(200);
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing);
+    p->setPen(Qt::NoPen);
+    p->setBrush(fill);
+    p->drawRoundedRect(box, 3, 3);
+    p->setFont(font);
+    p->setPen(ink);
+    p->drawText(box, Qt::AlignCenter, languageTag(index.data(TranscriptLineModel::LanguageRole).toString()));
+    p->restore();
 }
 
 TranscriptLineDelegate::Hit TranscriptLineDelegate::hitTest(const QRect& row, const QPoint& pos, const QModelIndex& index) const
@@ -219,8 +273,9 @@ void TranscriptLineDelegate::drawWrapped(QPainter* p, const QRect& rect, const Q
 
 QRect TranscriptLineDelegate::originalRect(const QRect& row, const QModelIndex& index) const
 {
-    if (!m_stacked) return columnRect(row, false);
-    QRect r = textRect(row);
+    const int tag = tagWidth(index);
+    if (!m_stacked) return columnRect(row, false).adjusted(tag, 0, 0, 0);
+    QRect r = textRect(row).adjusted(tag, 0, 0, 0);
     if (!index.data(TranscriptLineModel::TranslationRole).toString().isEmpty())
         r.setHeight(textHeight(r.width(), index.data().toString()));
     return r;
@@ -229,7 +284,7 @@ QRect TranscriptLineDelegate::originalRect(const QRect& row, const QModelIndex& 
 QRect TranscriptLineDelegate::translationRect(const QRect& row, const QModelIndex& index) const
 {
     if (!m_stacked) return columnRect(row, true);
-    QRect r = textRect(row);
+    QRect r = textRect(row).adjusted(tagWidth(index), 0, 0, 0);   // 译文和原文左边对齐
     r.setTop(originalRect(row, index).bottom() + 1 + kStackGap);
     return r;
 }
@@ -241,12 +296,13 @@ QSize TranscriptLineDelegate::sizeHint(const QStyleOptionViewItem&, const QModel
     const QRect probe(0, 0, width, UiFont::px(kMinRowHeight));
     const QString text = index.data().toString();
     const QString translation = index.data(TranscriptLineModel::TranslationRole).toString();
+    const int tag = tagWidth(index);
     int height;
     if (m_stacked) {
-        const int w = textRect(probe).width();
+        const int w = qMax(1, textRect(probe).width() - tag);
         height = textHeight(w, text) + (translation.isEmpty() ? 0 : kStackGap + textHeight(w, translation));
     } else {
-        height = qMax(textHeight(columnRect(probe, false).width(), text),
+        height = qMax(textHeight(qMax(1, columnRect(probe, false).width() - tag), text),
                       textHeight(columnRect(probe, true).width(), translation));
     }
     return QSize(width, qMax(m_compactPalette ? 0 : UiFont::px(kMinRowHeight), height + 2 * padY()));
@@ -281,6 +337,7 @@ void TranscriptLineDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
     if (m_stacked && !translation.isEmpty()) original.setAlpha(140);
     p->setPen(original);
     drawWrapped(p, originalRect(r, index), index.data().toString());
+    drawTag(p, originalRect(r, index), index, pal);
     if (m_stacked) {
         QColor separator = pal.color(QPalette::PlaceholderText);
         separator.setAlpha(90);

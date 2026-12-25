@@ -28,6 +28,7 @@ QVariant TranscriptLineModel::data(const QModelIndex& index, int role) const
     if (role == TimeRole) return e.time.isValid() ? e.time.toString(kTimeFormat) : QString();
     if (role == TranslationRole) return e.translation;
     if (role == VoiceRole) return static_cast<int>(e.voice);
+    if (role == LanguageRole) return e.language;
     return {};
 }
 
@@ -55,7 +56,7 @@ void TranscriptLineModel::setVoiceState(quint64 key, VoiceState state)
 }
 
 void TranscriptLineModel::add(const QString& text, const QTime& time, const QString& translation,
-                              std::optional<quint64> key)
+                              std::optional<quint64> key, const QString& language)
 {
     const QString t = singleLine(text);
     if (t.isEmpty()) return;
@@ -65,13 +66,14 @@ void TranscriptLineModel::add(const QString& text, const QTime& time, const QStr
     e.time = time;
     e.text = t;
     e.translation = singleLine(translation);
+    e.language = language;
     e.key = key.value_or(0);
     e.hasKey = key.has_value();
     m_entries.append(e);
     endInsertRows();
 }
 
-void TranscriptLineModel::addPending(quint64 key, const QString& text, const QTime& time)
+void TranscriptLineModel::addPending(quint64 key, const QString& text, const QTime& time, const QString& language)
 {
     const QString t = singleLine(text);
     if (t.isEmpty()) return;
@@ -83,6 +85,7 @@ void TranscriptLineModel::addPending(quint64 key, const QString& text, const QTi
     Entry e;
     e.time = time;
     e.text = t;
+    e.language = language;
     e.key = key;
     e.hasKey = true;
     e.waiting = true;
@@ -122,6 +125,7 @@ QString TranscriptLineModel::translationLinesText(const QList<int>& rows, bool w
         Entry e = m_entries.at(row);
         if (e.translation.isEmpty()) continue;
         e.text = e.translation;
+        e.language.clear();   // 标签说的是原文的语言，贴在译文上是错的
         lines << lineOf(e, withTime);
     }
     return lines.join(QLatin1Char('\n'));
@@ -176,7 +180,9 @@ QString TranscriptLineModel::textAt(int row) const
 QString TranscriptLineModel::lineOf(const Entry& e, bool withTime)
 {
     if (!withTime || !e.time.isValid()) return e.text;
-    return QStringLiteral("[%1] %2").arg(e.time.toString(kTimeFormat), e.text);
+    const QString mark = e.language.isEmpty() ? e.time.toString(kTimeFormat)
+                                              : e.time.toString(kTimeFormat) + QLatin1Char(' ') + e.language;
+    return QStringLiteral("[%1] %2").arg(mark, e.text);
 }
 
 QString TranscriptLineModel::linesText(const QList<int>& rows, bool withTime) const
@@ -210,7 +216,7 @@ QString TranscriptLineModel::serialize() const
 
 void TranscriptLineModel::restore(const QString& serialized)
 {
-    static const QRegularExpression kPrefixed(QStringLiteral("^\\[(\\d{2}:\\d{2}:\\d{2})\\] (.*)$"));
+    static const QRegularExpression kPrefixed(QStringLiteral("^\\[(\\d{2}:\\d{2}:\\d{2})(?: (zh|en|tl|hi))?\\] (.*)$"));
     QList<Entry> entries;
     const QStringList lines = serialized.split(QLatin1Char('\n'));
     for (const QString& raw : lines) {
@@ -223,8 +229,8 @@ void TranscriptLineModel::restore(const QString& serialized)
         }
         const QRegularExpressionMatch m = kPrefixed.match(line);
         const QTime time = m.hasMatch() ? QTime::fromString(m.captured(1), kTimeFormat) : QTime();
-        const QString text = time.isValid() ? m.captured(2).trimmed() : line;
-        if (!text.isEmpty()) entries.append({ time, singleLine(text) });
+        const QString text = time.isValid() ? m.captured(3).trimmed() : line;
+        if (!text.isEmpty()) entries.append({ time, singleLine(text), {}, time.isValid() ? m.captured(2) : QString() });
     }
     beginResetModel();
     m_entries = std::move(entries);

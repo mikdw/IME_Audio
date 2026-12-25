@@ -1,0 +1,169 @@
+# 来源：FLEURS 数据集（CC BY 4.0）录音经本项目所用模型的机器识别结果。列（制表符分隔）：组合 SenseVoice标签 音频秒数 SenseVoice文字 专用模型文字 平均log概率 token数 参考实现判定(zh/en/own=组合语言) 录音的实际语言 参考实现得分
+tl	<|en|>	1.10	Been behind my low.	pinakamalawak na i	-0.240	5	en	own	0.2045
+tl	<|zh|>	1.10	がたた这种。	kahit na tatlong	-0.101	3	own	own	-4.0647
+tl	<|en|>	1.10	まラミ.	maraming mga	-0.063	2	own	own	-8.2737
+tl	<|en|>	1.10	The was.	nagtapos ang da	-0.171	6	own	own	-2.3087
+tl	<|zh|>	1.10	侬无na。	noong una	-0.118	2	own	own	-2.5950
+tl	<|en|>	1.10	H.	ang mga kilala	-0.063	4	own	own	-6.1141
+tl	<|en|>	1.10	My look good.	malugod na	-0.174	5	own	own	-1.5906
+tl	<|en|>	1.10	Among a.	ang mga pagkain	-0.269	3	own	own	-4.0021
+tl	<|en|>	1.60	Decttaal.	dinagtagal ang mga	-0.067	7	own	own	-3.9452
+tl	<|ko|>	1.60	이이와.	ipinahihiwatig na mga tea	-0.287	10	own	own	-3.6538
+tl	<|zh|>	1.60	ang梦啊飞来两忙。	ang mga kilalang mangaawit	-0.101	10	own	own	-0.7187
+tl	<|en|>	1.60	Nweland A.	nawalan ako ng kapatid	-0.053	7	own	own	-3.5971
+tl	<|en|>	1.60	But look are you.	malugod na sinangayun	-0.000	9	own	own	-1.7028
+tl	<|ja|>	1.60	カパトま 가 사이.	kapag tumawag ka sa isa	-0.061	7	own	own	-8.1088
+tl	<|en|>	1.60	Some ha fun.	sa bansang hapon	-0.002	5	own	own	-2.4304
+tl	<|en|>	1.60	Anパシで.	ang pasyente ay nagpunta	-0.003	10	own	own	-4.6988
+tl	<|en|>	2.60	Goumwashi Ya Wai Piina.	gumawa siya ng wifi na timbre	-0.114	9	own	own	-2.9619
+tl	<|en|>	2.60	In they N HK.	iniulat din ng nhk	-0.039	7	own	own	-3.6536
+tl	<|en|>	2.60	Butlu good那人 are youな能 president.	malugod na sinangayunan ng presidente	-0.067	13	own	own	-1.4262
+tl	<|en|>	2.60	マラミンマカラニワポ.	maraming mga karaniwang pormat	-0.023	10	own	own	-4.8605
+tl	<|en|>	2.60	Sban fun and.	sa bansang hapon ang unang	-0.077	7	own	own	-2.9512
+tl	<|en|>	2.60	hahan.	ang ilang mga kapistahan ay may mga naka	-0.124	11	own	own	-4.8533
+tl	<|en|>	2.60	Sangang Mayo.	sa mga daang mayelo	-0.059	7	own	own	-3.2941
+tl	<|en|>	2.60	Da Naba T tobaba.	dapat na mapagtanto ng mga babae ang	-0.046	10	own	own	-5.4773
+tl	<|ko|>	8.73	안파시 아나 분탄 아세네지 공사 안낙카로 온나 낭 이랑 가소 능바이로스나 에보라.	ang pasyente ay nagpunta na sa nigeria kung saan nagkaroon na ng ilang kaso ng virus na ebola	-0.067	35	own	own	-5.0374
+tl	<|en|>	11.35	Sangang Malo atmanbe, Hindi Maiao and Pais at Hindiica Majo Naasang.	sa mga daang mayelo at maniyebe hindi masyado ang pagkiskis at hindi ka makakapagmaneho na parang nasa aspalto ka lang	-0.015	38	own	own	-3.4165
+tl	<|en|>	14.97	Daan Mahababa and Aakhaba Ibiaura Ari Grta Saanri Panilli Gali at Pannaundan Mahara andraso Addbaba.	dapat na mapagtanto ng mga babae na ang pagkakaibaiba sa kultura ay maaaring magresulta sa kung ano ang maituturing nilang panliligalig at pangkaraniwan na ang masundan mahawakan sa braso atbp	-0.015	65	own	own	-3.1954
+tl	<|en|>	48.12	Beang NS S A Tungya Carterter Sa diplomaicao naangwapan Gaanma duanampi David Iangboanwao Aangari Bahagingde Iangbo Aunghumanng Saariishairan Iangboan At A Iangboan.	bilang nsa tinulungan niya si carter sa diplomatikong pag aasikaso ng mga gawaing pandaigdig gaya ng mga kasunduan sa kampo ni david isang libo siyam na raan pitumpu t walo ang pagiging normal ng ugnayang us china noong huling bahagi ng dekada isang libo siyam na raan pitumpu ang rebolusyong iranian na humantong sa krisis ng pambibihag sa iran isang libo siyam na raan pitumpu t siyam at ang pagsalakay ng mga sobyet sa afghanistan isang libo siyamnaraan pitumpu't siyam	-0.050	163	own	own	-3.0019
+tl	<|en|>	19.32	Angmaha insecto Akuang Maha Yo Na klian Akailang Kakaya hang Lumi pad, akaung Uang mamaalinang maa Akaniang Maaban Atha Nngpakain At manha Asawa Nma Maayos.	ang mga insekto ang unang mga hayop na nakalipad ang kanilang kakayahang lumipad ay nakatulong upang mas madali nilang masakop ang kanilang mga kalaban at makahanap ng pagkain at mga asawa nang mas maayos	-0.033	53	own	own	-3.0820
+tl	<|en|>	22.20	Maakongagu, Lu Lu javanraa and Ja Ibaahammani Sil Asbaanga.	ngayong malawak na magagamit sa buong arkipelago itinatampok ng lutong javanese ang isang hilera ng simpleng timplahang mga lutuin ang namamayani ng pampalasa ng javanese ay pumapabor sa mga mani sili asukal at iba iba pang mababangong pampalasa	-0.068	89	own	own	-3.0034
+tl	<|en|>	23.96	Nweland Apoum k Aka A B gun, Attaung Anaan I meangtaung Mi Panan Na Naasa Mai young Mamanabuung O chair. Amanta O I tomatoat bow Attomo laka An ani Arman Beacechi.	nawalan ako ng kapatid at kaibigan at habang ako'y nasa daan ay may dalawang taong may kapansanan na nasa mga silyang may mga gulong wheelchair ang mga tao ay tumatakbo at tumutulak sa kanila ani armand versace	-0.017	67	own	own	-3.1211
+tl	<|en|>	16.63	yatvi Ahdianhan Aawa Nanaaa Mulahamton.	ang mga buwaya sa maalat na tubig ay hindi aktibong nananahan sa karagatan ang kanilang pangunahing tirahan ay sa mga wawa ng ilog na nasa hilaga mula sa rockhampton	-0.055	53	own	own	-4.3118
+tl	<|zh|>	1.10	他在2000年之。	tagal	-0.100	2	zh	zh	0.5804
+tl	<|zh|>	1.10	这些条款必须。	just talent	-0.228	4	zh	zh	2.6639
+tl	<|zh|>	1.10	日本广播协会。		0.000	0	zh	zh	2.8650
+tl	<|zh|>	1.10	他称他制走了一。	catchon catchy	-0.189	8	zh	zh	2.3075
+tl	<|zh|>	1.10	其于此地应格。	see you interest	-0.192	7	zh	zh	2.3349
+tl	<|zh|>	1.10	此前，铃声。		0.000	0	zh	zh	1.9514
+tl	<|zh|>	1.10	许多常见格式。	shotodish	-0.553	5	zh	zh	5.1500
+tl	<|zh|>	1.10	摩尔多瓦的主要。	more to add that	-0.087	6	zh	zh	1.3752
+tl	<|zh|>	1.60	最终，木轮被。	so itong muon	-0.413	4	zh	zh	3.0986
+tl	<|zh|>	1.60	从国王到平民，他便。	to won hing	-0.645	5	zh	zh	5.1500
+tl	<|zh|>	1.60	阿拉伯人也把伊斯兰。	tawa borya	-0.267	5	zh	zh	3.0204
+tl	<|zh|>	1.60	在这种动态交通参数。	kahit ako	-0.593	2	zh	zh	3.9633
+tl	<|zh|>	1.60	克鲁格国家公园位于。	hello look what's am way	-0.621	10	zh	zh	5.1500
+tl	<|zh|>	1.60	与其他地方提供的更新。	you see have i won t	-0.452	8	zh	zh	4.7113
+tl	<|zh|>	1.60	希伯兰家庭的生活。	sipula exa hinggas hode	-0.730	11	zh	zh	5.1500
+tl	<|zh|>	1.60	研究人员认为，。	yan jong ano	-0.633	4	zh	zh	3.7785
+tl	<|zh|>	2.60	大多数地区都能做到舒适结实的日本。	tadhos teach you don't also sho suggest to the libre	-0.260	26	zh	zh	2.9564
+tl	<|zh|>	2.60	不过这些森林不仅仅是红。	this is some link put in home	-0.147	12	zh	zh	1.4082
+tl	<|zh|>	2.60	那种水稻可以作为假期游玩的一个不错。	hello shot so one day ka po	-0.201	9	zh	zh	2.0781
+tl	<|zh|>	2.60	虽然车撞到房子时，房子里面。	so children afunlish your found	-0.277	16	zh	zh	2.8541
+tl	<|zh|>	2.60	2小时内，政府大楼附近又发生了3。	talo futing functional	-0.652	10	zh	zh	5.1500
+tl	<|zh|>	2.60	在1789年10月6日受到。	tae pati yun show	-0.341	8	zh	zh	1.5115
+tl	<|zh|>	2.60	按照原计划，他将在周二被看到。	yun see you have truth hand	-0.439	10	zh	zh	4.3497
+tl	<|zh|>	2.60	最后结果是一分险胜，比分为2。	so hotel si kuan ar	-0.458	8	zh	zh	4.2711
+tl	<|zh|>	5.59	自然主义者和哲学家关注古典文本，特别是拉丁文版的圣经。	to jack kut and wond to be stranding wond	-0.421	17	zh	zh	4.0744
+tl	<|zh|>	6.78	很快，配备了防爆装备的警察进入了院子，并用催泪瓦斯将囚犯逼得走投无路。		0.000	0	zh	zh	2.6772
+tl	<|zh|>	13.43	墨西哥选手拉利维拉斯开兹在男子坐姿超级大会转比赛中获得第15名的成绩。新西兰选手亚当霍尔在男子站兹超级大会转比赛中获得第九名的成绩。	most sign show lally we last looked to then to joon beside don the tiodot since liw don't quote non jon choice takjon beside don the	-0.401	64	zh	zh	3.9882
+tl	<|zh|>	6.71	当地主要的啤酒是一号啤酒，它的口感不复杂，但很好喝，很清爽。另外一款本地啤酒叫做曼塔。	tend you drop p jop you jodt that why you can band plen	-0.550	25	zh	zh	5.1500
+tl	<|zh|>	11.96	他在2000年制作的第1000张邮票取材于大卫克罗克艾伦斯特尔的名画瑞典国王的伟大功绩，并因此入选吉尼斯世界纪录大全。		0.000	0	zh	zh	2.2600
+tl	<|zh|>	11.23	一些报道称，官方宣布的死亡人数为8人。而据官方报道证实，有多达30人受伤，但是最终的数字尚未确定。	kwentang shabus longer of pare kwento you to what sir showshock to the show show tweeting	-0.346	42	zh	zh	2.8386
+tl	<|zh|>	6.14	许多常见格式，例如AT格式系列，都与这个长宽比相同或相当接近。	shuty gluch liru at glucious ligaw cut	-0.681	21	zh	zh	4.3287
+tl	<|zh|>	8.95	如今，科学表明，这种大漠规模的碳金济再也无法让过去200万年来支持人类进化发展的生物圈保持稳定状态。		0.000	0	zh	zh	2.8089
+tl	<|en|>	1.10	The East African.	the east averkide	-0.360	8	en	en	4.0670
+tl	<|en|>	1.10	Arabs, also.	eroms also brow	-0.381	9	en	en	3.1448
+tl	<|en|>	1.10	It also had.	it also had	-0.007	5	en	en	4.4899
+tl	<|en|>	1.10	Widespread looting.	white spritli	-0.505	6	en	en	3.6082
+tl	<|en|>	1.10	Water is spilling.	water is	-0.171	3	en	en	3.9507
+tl	<|en|>	1.10	I lost my sister and.	lost my sister in	-0.327	7	en	en	5.0839
+tl	<|en|>	1.10	They are still trying to.	they are still try needed	-0.123	11	en	en	5.5325
+tl	<|en|>	1.10	The satellite is.	is he	-0.417	2	en	en	7.3314
+tl	<|en|>	1.60	For example, learning and.	for example learning	-0.152	6	en	en	3.0679
+tl	<|en|>	1.60	Members of a subculture of.	members of the stop culture as	-0.085	13	en	en	3.8272
+tl	<|en|>	1.60	After seeing the horrors and atro.	see the hores and trust	-0.123	10	en	en	5.1843
+tl	<|en|>	1.60	Use the satellite.	it use like	-0.161	4	en	en	3.7966
+tl	<|en|>	1.60	The original population.	the original population	-0.056	10	en	en	2.6609
+tl	<|en|>	1.60	I know if you realize it or not.	you realizing or not the most	-0.154	12	en	en	6.0393
+tl	<|en|>	1.60	The forests aren't just.	first	-0.281	1	en	en	6.4748
+tl	<|en|>	1.60	Some festivals have special cans.	sim festival ha special kids	-0.149	15	en	en	2.4481
+tl	<|en|>	2.60	The forests aren't just mangrove sws.	first arch just minero swamps	-0.224	11	en	en	3.3637
+tl	<|en|>	2.60	The feather structures suggest that they were not used in.	the feather structures suggest that they watch	-0.062	21	en	en	4.3469
+tl	<|en|>	2.60	A curry can be either dry or.	the curry can be either dry or	-0.115	13	en	en	3.0113
+tl	<|en|>	2.60	It also had no authority to override.	it also had no a fortie to over rise	-0.172	16	en	en	5.0012
+tl	<|en|>	2.60	The articles require unanimous consent from.	the archiles required consent from	-0.196	14	en	en	3.9379
+tl	<|en|>	2.60	The broad boulevards, glass fronted buildings and modern.	the brod boolevards glass from the buildings and manner	-0.138	24	en	en	4.8852
+tl	<|en|>	2.60	Israel demands an ongoing military press.	is the means and i going me pres	-0.469	12	en	en	5.4601
+tl	<|en|>	2.60	They can see very well in the dark, with night.	they can see the rewell in the dark with ni	-0.159	17	en	en	4.3004
+tl	<|en|>	5.72	An increasingly more popular option for those planning a gap year is to travel and learn.	and increasly more popular options for those planning a cap year just to travel in morm	-0.102	37	en	en	3.9151
+tl	<|en|>	13.37	Fuer National Park lies in the northeast of South Africa and runs along the border of Mozambique in the east. Zimbabwe in the north. and the southern border is the croccoodile River.	international park lies in the north east of south africa and runsul wonder of mozambique in the east zembal in the north and the southern border is the prodi river	-0.104	72	en	en	2.8591
+tl	<|en|>	6.52	It also had no authority to override tax laws and tariffs between states.	it also had no auffordy to override taxlaws and tars between states	-0.153	33	en	en	3.3922
+tl	<|en|>	10.65	This new environment has different resources and different competitors, so the new population will need different features or adaptations to be a strong competitor than what they had needed before.	this new environment has different resources and different competitors so the new population will need different features daptations to be a strong competitor than what they had needed before	-0.048	76	en	en	4.2796
+tl	<|en|>	3.26	The major religion in Moldova is Orodox Christian.	the major religion and moldova is orthorax christian	-0.047	25	en	en	2.7907
+tl	<|en|>	7.12	Then Laha singh took the lead in seeing the Lahajas.	then lock hustolly in sen the husons	-0.316	16	en	en	2.5949
+tl	<|en|>	9.82	Out of 1400 people polled prior to the 2010 federal election, Those who oppose Australia becoming a republic grew by 8% since 2008.	at isang libo apatnaraang people polled prior to the dalawang libo sampung federal election those who post australia coming a republic by walong porsiyento since dalawang libo walo	-0.078	59	en	en	0.8657
+tl	<|en|>	7.45	Japans holds nearly 7000 islands, the biggest B Hanshu making Japan the seventh largest island in the world.	japan's hold nearly pitong libong islands the biggest being hunshi making japan the pitong large island in the world	-0.051	45	en	en	2.1862
+hi	<|en|>	1.60	E the season may be.	इस सीजन में बीमारी	0.000	0	own	own	-1.1924
+hi	<|en|>	1.60	Ma can can.	मेजर किन खाना भूम	0.000	0	en	own	0.7606
+hi	<|en|>	1.60	Do has this case.	दो हज़ार दस के संग	0.000	0	en	own	0.3040
+hi	<|zh|>	1.60	Yeah姐达大.	यह चेतावनी देता है कि कोई	0.000	0	own	own	-2.1353
+hi	<|en|>	1.60	发了 some.	जोब पहले के समय में विदेश	0.000	0	own	own	-6.6312
+hi	<|en|>	1.60	We can abuse sun.	तो है	0.000	0	own	own	-1.9302
+hi	<|en|>	1.60	K iszaga Ka.	क है	0.000	0	own	own	-1.9489
+hi	<|en|>	1.60	Kand me.	क है	0.000	0	own	own	-1.8955
+hi	<|en|>	2.60	Jarata Jlo and S Japanese coastal.	ज्यादातर जिलों में छोटी जापानी कोस्टर बसें चलती हैं	0.000	0	own	own	-1.2208
+hi	<|en|>	2.60	Ploating analysis car perm public.	प्लॉटिंग एनालिसिस का परिणाम पब्लिक	0.000	0	en	own	0.1473
+hi	<|yue|>	2.60	其实 some they has出好呢几.	किसी समझौते पर हस्ताक्षर होने के बाद	0.000	0	own	own	-1.3436
+hi	<|en|>	2.60	Maric Praalke is.	तो म ब है	0.000	0	own	own	-2.0731
+hi	<|en|>	2.60	Mookkey local beer. number one.	मुख्य लोकरल बयर नंबर वन है	0.000	0	en	own	0.2137
+hi	<|en|>	2.60	Mullavadi make.	मूल आबादी में किस तरह का बदलाव नहीं	0.000	0	own	own	-4.1796
+hi	<|en|>	2.60	Philipine skate, Rajtani Man me.	फिलीपींस के राजधानी मनिला में	0.000	0	own	own	-0.8451
+hi	<|en|>	2.60	Argentina, Dunia May sub at cheap.	अर्जेंटीना दुनिया में सबसे अच्छी पो	0.000	0	own	own	-0.7190
+hi	<|en|>	6.11	Amazon dirty kuby tro in a deep hair Jocaikabi chair music ginger chlly oja tea hair.	अमेज़न धरती की सबसे चौड़ी नदी भी है जो कभी कभी छः मील जितनी चौड़ी हो जाती है	0.000	0	own	own	-1.3224
+hi	<|en|>	8.13	Mululvadi make love Peik andta Chaham.	मूल आबादी में किस तरह का बदलाव नहीं हुआ है अभी भी वह पहले की तरह ही अनुकूलता चाहते हैं	0.000	0	own	own	-4.9203
+hi	<|en|>	16.63	Poland orna or I Korea is Me.	पोलैंड निवासी नेत्रहीन पुरुष मैकिज कंग रिज़िल और उनकी गाइड एना ऑग्रज़िंस्का ने सुपर जी मुकाबले में तेरवा स्थान हासिल किया इसके अलावा दक्षिण कोरिया के ज़ोंग सिर्क ओक पार्क इस मुकाबले में चौबीसवें स्थान पर रहे	0.000	0	own	own	-3.5696
+hi	<|en|>	13.82	Maharian stunnedharimerhalo galla Pago chniica pramic ja Badia.	महाद्वीप से लंबी दूरी होने के कारण स्तनधारी यात्रा करने में असमर्थ थे जिसने विशाल कछुए को गैलापागोस में चढ़ने का प्राथमिक जानवर बना दिया	0.000	0	own	own	-3.0176
+hi	<|en|>	25.43	N S I grouplo Saki Je David Accords 1978,1970man Ban, Iitijo I B,1979 or Afghanistan May Soviet Ara 1979.	एन एस आय के रूप में उन्होंने कूटनीतिक रूप से विश्व मामलों को संभालने के कार्टर की सहायता की जैसे कि कैम्प डेविड एिकॉर्ड्स नाइनटीन सेवेंटी ऐट नाइनटीन सेवेंटी के दशक के अंत में अमेरिका चीन संबंधों का सामान्य बनाना ईरानी क्रांति जो ईरान बंधक संकट का कारण बनी नाइनटीन सेवेंटी नाइन और अफग़ानिस्तान में सोवियत आक्रमण नाइनटीन सेवेंटी नाइन	0.000	0	own	own	-3.7342
+hi	<|en|>	7.57	TheAnverse kona, banana vo k look P at Kna or Sna hair.	अंतरवर्ष की योजना बनाने वालों के लिए अधिक लोकप्रिय विकल्प यात्रा करना और सीखना है	0.000	0	own	own	-2.7754
+hi	<|en|>	9.73	Doctor Makaman Hki Kro yoga Hospital mayga or in may come secondumb to hospital trust kacta.	डॉक्टर मॉल का मानना है कि कुछ रोगियों का अस्पताल में ही संक्रमण हुआ होगा और इनमें कम से कम दो अस्पताल स्वास्थ्य कार्यकर्ता थे	0.000	0	own	own	-2.3441
+hi	<|en|>	7.87	Ecarra Beach car Canuno or Coco override Koi Aka Najita.	इसके राज्यों के बीच कर कानूनों और शुल्कों को ओवरराइड करने का भी कोई अधिकार नहीं था	0.000	0	own	own	-4.2180
+hi	<|zh|>	1.60	菲律宾一鸣前进。	फिर इपिंग इवनिंग चेंजिंग	0.000	0	zh	zh	5.1657
+hi	<|zh|>	1.60	当地政府警告核电站。	टउ टीचर	0.000	0	zh	zh	6.9100
+hi	<|zh|>	1.60	按照原计划，他将在。	एंजॉय करन था जाऊ साइड	0.000	0	zh	zh	6.0418
+hi	<|zh|>	1.60	游猎活动也许是。	यौल होदों  यह शीर्ष	0.000	0	zh	zh	5.2360
+hi	<|zh|>	1.60	西班牙人开始了长。	सिबह यहाँ रंक हैश अछाने	0.000	0	zh	zh	5.3563
+hi	<|zh|>	1.60	亚马逊河也是地球上。	नाम आज होयाती चौ	0.000	0	zh	zh	5.7746
+hi	<|zh|>	1.60	这些理论表明，当人类。	है	0.000	0	zh	zh	4.4500
+hi	<|zh|>	1.60	阿拉伯人也把伊斯兰。	आल आप बोल रहे हैं ये स् ल	0.000	0	zh	zh	3.6300
+hi	<|zh|>	2.60	他们的夜视能力很强，能在黑暗中。	हमन द येश नंग हंझ्या ननज़ हन	0.000	0	zh	zh	6.9100
+hi	<|zh|>	2.60	按照原计划，他将在周二被看到。	एंजॉयनसी था जाऊ साट्रो और खता	0.000	0	zh	zh	5.6800
+hi	<|zh|>	2.60	在美国的各个地区约有40万。	चाहे मेरे कोधक ग दीछी यान	0.000	0	zh	zh	6.0608
+hi	<|zh|>	2.60	摆脱了湍积水流之后游回来。	बा थोड़ाथन गी हो यलई	0.000	0	zh	zh	5.5629
+hi	<|zh|>	2.60	目睹第一次世界大战中的肆虐残暴。	मुदु त सशजय राज जोमबा	0.000	0	zh	zh	6.9100
+hi	<|zh|>	2.60	一般来说，卫星电话不能取代移动电。	इपाल लशो पेसिंग त हैप्पनन शुदा	0.000	0	zh	zh	6.9100
+hi	<|zh|>	2.60	很快配备了防爆装备的警察进入了。	हकबेमबाबे ची	0.000	0	zh	zh	6.9100
+hi	<|zh|>	2.60	在布法罗匹斯堡高速。	चाये पुफाल हुआ फििसबा काौसू	0.000	0	zh	zh	4.2489
+hi	<|zh|>	6.49	每年规模最大的锦标赛于12月份在拉斯卡尼塔斯的马球场举行。	मैं यंग मज दादा जिमस श यफनलास था माचो रंग च	0.000	0	zh	zh	4.6946
+hi	<|zh|>	9.11	此前，铃声公司CEO杰米西米诺夫曾表示，公司成立之初，他在位于车库的工作室里是听不到门铃响声的。	न लिंगंग क चेन ऑफ संश कन सेछण इछ तथा वो इछो को देखंग तोसरी तिंग बता मैं लिंग सेश था	0.000	0	zh	zh	4.9158
+hi	<|zh|>	8.83	公园占地19500平方公里，分为14个不同的生态区，为不同的野生动植物提供支持。	कगती युवा प थी फगी फ पुथ ह व पुथ ह थे य शत वो थी	0.000	0	zh	zh	3.7990
+hi	<|zh|>	8.38	以色列要求协议签订后在山谷中部署1件的军事军事力量，而巴勒斯坦民族权力机构只同意保留5年。	इसो शकमि आ थमिंग ये पाउडर ओनियन	0.000	0	zh	zh	6.7914
+hi	<|zh|>	4.15	2小时内，政府大楼附近又发生了三起炸弹爆炸事件。	सुनेतालोचिंग चाहते है पश	0.000	0	zh	zh	6.2071
+hi	<|zh|>	5.69	虽然车撞到房子时，房子里面有3个人，但最后并没有人受伤。	य	0.000	0	zh	zh	6.0466
+hi	<|zh|>	10.27	他之所以得出这个结论，是因为有许多男女个人发给他积极评价和鼓励。竭力主张将避孕药视为医疗必需品。	ंग चाह च चू च पंग ल प शफिंग	0.000	0	zh	zh	6.2274
+hi	<|zh|>	8.22	一些动物，例如大象和长颈鹿，往往喜欢挨进汽车，而标准的设备可以让人更好的欣赏。	इसे तो व रोता श सिं वो वाह वहा से ई तिंको आप पे आउट शो ब खे थे सिंशा	0.000	0	zh	zh	4.4340
+hi	<|en|>	1.60	Scientists say the explosion.	है	0.000	0	en	en	1.7036
+hi	<|en|>	1.60	Arabs also brought.	ए इ्स लसो आर	0.000	0	en	en	1.8434
+hi	<|en|>	1.60	Police said that the body appeared to.	भई ज्यादा दाबार या फिर डिब्ब	0.000	0	en	en	1.7884
+hi	<|en|>	1.60	Her first was slom.	रेफरेंस व स्लॉलन	0.000	0	en	en	2.3335
+hi	<|en|>	1.60	Members of a subculture of.	मेंबर्स ऑफ अस्टब कल्चर आफ	0.000	0	en	en	2.3140
+hi	<|en|>	1.60	Some animals, such as.	समम एंड मोस सक्सेस	0.000	0	en	en	2.3983
+hi	<|en|>	1.60	The broadad boulevards glass running.	थे ब्रॉड बो गो	0.000	0	en	en	3.5110
+hi	<|en|>	1.60	Officers quit with riot gear.	फ है	0.000	0	en	en	1.8728
+hi	<|en|>	2.60	The East African islands are in the Indian.	द ईस्ट अफ्रिकन आयन जव	0.000	0	en	en	3.1560
+hi	<|en|>	2.60	This new environment has different resources, and different.	इसम बयमेन हैं डिफरेंट रिसोर्सेज एंड डिफरेंट क	0.000	0	en	en	3.4638
+hi	<|en|>	2.60	The and snowy roadways friction is low.	एंड स्नोव रउड वइज फ्रेक्शन लव ए य	0.000	0	en	en	2.1917
+hi	<|en|>	2.60	Tugger National Park lies in the.	फूट नेशनल फॉर्ड वाइज	0.000	0	en	en	1.7358
+hi	<|en|>	2.60	Now widely available throughout the archipelago.	न वहाइ दया वेल बो तराउट और कीपल आगव	0.000	0	en	en	2.4298
+hi	<|en|>	2.60	Israel demands an ongoing military press.	एस््रिया द मैन सिंग आंग गोईंग मिल थेक फेज	0.000	0	en	en	1.8780
+hi	<|en|>	2.60	The stretch between Point Marion and Fairmont.	द स्ट्रेस पी थ्वीम पॉइंट मेरयान एंड फेरमान फिज	0.000	0	en	en	2.8399
+hi	<|en|>	2.60	In this dynamic transport shuttle, everyone is.	इन द डायनामिक ट्रांसपोर्ट शरो एवरीमोन शोर	0.000	0	en	en	1.8104
+hi	<|en|>	5.31	S sea and snowy roadways. friction is low, and you cannot drive as if you are on bare asphalt.	सी एो वे फ्रेक्शन लव ए यू नोट ट्राइवसफ यू बेर	0.000	0	en	en	2.7962
+hi	<|en|>	5.67	At the beginning, dress was heavily influenced by the Byzantian culture in the east.	एट द विगञेनिंग ट्रस्ट वज हैव व इन फ्लोरनस बाय द बाय सैंथी एंड खाउचरन ईस्ट	0.000	0	en	en	1.7281
+hi	<|en|>	3.67	Scientists say the explosion caused by collision was massive.	साइंटिस्ट से एक्सपो म	0.000	0	en	en	2.5476
+hi	<|en|>	7.64	In this dynamic transport shuttle, everyone is connected with in supporting a transport system based on private cars.	इन दिस डायनेमिक ट्रांसपोर्ट शरोो एवरीमन इस शो कनेक्टिड वथ इन सपोर्टिंग ए ट्रांसपोर्ट सिस्टम बेस्ड ऑन प्राइव एखार्स	0.000	0	en	en	1.0199
+hi	<|en|>	8.35	Skiing is a major activity with many enthusiasts, occasionally known as ski bs, planning entire vacations around skiing at a particular location.	स्कीइंग एज़ ए मेचर एक्टिविटी वथ मेनिंग एन तूज़ियसके इनोने स्कीपम्स फाइनिंग एन थायड वोकेशन एन स्कीइंग एर पर्टिक्युलर वोकेशन	0.000	0	en	en	2.4652
+hi	<|en|>	7.39	For example, learning and socialization are suggested as important motivations for Internet use, James Ital,1995.	फॉर एग्ज़ाम्पल लर्निंग एंड सोशलाइजेशन अर्स जसिट एज़ इम्पोर्टेंट मोरिवेशनस फॉर एनोन यूज़ चेंनस इताॉ नाइनटीन नाइनटी फाइव	0.000	0	en	en	1.5419
+hi	<|en|>	11.85	Insects were the first animals to take to the air. Their ability to fly helped them evade enemies more easily and find food and mates more efficiently.	इनसेक्स वफर्स एनमोस्ट टू थेक चू दी एयर एर बल फवाय हेल्प दमी वेट एनमेज मोर इज़ उई एंड फाइंड फूड एंड मेक मोर फेशन उई	0.000	0	en	en	1.8770
+hi	<|en|>	14.20	Across the United States of America, there are approximately 400000 known cases of multiple scolilerosis, Le it as the leading neurological disease in younger and middle aged adults.	फ्रॉस यूनाइटेडटेट्स ऑफ अमेरिका दे फ्रस में फोरस इननेसज महत्वपूर्ण स्कोरोसस लिविंग ए एज़ द लनिंग नूराज को दजीज यंगर एनोल एज दऑस	0.000	0	en	en	1.2407

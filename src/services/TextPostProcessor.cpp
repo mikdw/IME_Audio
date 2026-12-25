@@ -17,7 +17,7 @@ QString TextPostProcessor::postProcess(const QString& rawText) {
     text = stripLeadingPunctuation(text);
     text = TermsLibraryManager::applyReplaceRules(text, m_replaceRules);
     const bool dictatedChinese = m_autoPunctuation && m_language == QStringLiteral("zh");
-    if (dictatedChinese) text = removeChineseFillers(text);
+    if (dictatedChinese && !m_keepFillers) text = removeChineseFillers(text);
     if (m_autoPunctuation) {
         text = addAutoPunctuation(text, m_language);
     }

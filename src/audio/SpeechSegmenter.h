@@ -26,6 +26,10 @@ public:
 
     bool isReady() const { return m_ready.load(); }
 
+    // 断句静音时长，下次 reloadDetector 生效。由界面线程算好再给：它取决于自动模式的组合（字符串），
+    // 本对象在另一个线程里，不能边写边读
+    void setSilenceMs(int ms) { m_silenceMs.store(ms); }
+
     // 这段录音里有没有人声（须在本对象所在线程调用）。比断句用的检测灵敏得多：只用来分辨「说了话」和「只有噪声」
     bool hearsSpeech(const QByteArray& pcm);
 
@@ -77,6 +81,7 @@ private:
 
     const AppConfig& m_config;
     int m_sampleRate;
+    std::atomic<int> m_silenceMs;
 
     std::unique_ptr<sherpa_onnx::cxx::VoiceActivityDetector> m_vad;
     std::unique_ptr<sherpa_onnx::cxx::VoiceActivityDetector> m_pauseVad;

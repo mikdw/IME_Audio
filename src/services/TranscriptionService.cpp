@@ -25,9 +25,16 @@
 #include "utils/Logger.h"
 #include "utils/ReplyLog.h"
 
+namespace {
+// 自动模式的目标语言只有英语和简体中文两种
+QString textLanguageOfTarget(const QString& stored) {
+    return languageCodeForStored(stored) == QLatin1String("en") ? QStringLiteral("en") : QStringLiteral("zh");
+}
+}
+
 TranscriptionService::TranscriptionService(
     QNetworkAccessManager* networkManager, 
-    SherpaManager* sherpaManager,
+    ISherpaRecognizer* sherpaManager,
     TextPolishService* textPolishService,
     TranslationService* translationService,
     const AppConfig& config, QObject *parent)
@@ -50,9 +57,9 @@ TranscriptionService::TranscriptionService(
             }
         });
 
-    connect(m_sherpaManager, &SherpaManager::utteranceTranscribed, this, &TranscriptionService::onSherpaTranscribed);
+    connect(m_sherpaManager, &ISherpaRecognizer::utteranceTranscribed, this, &TranscriptionService::onSherpaTranscribed);
     // 卸载会清掉 Sherpa 的任务队列，排着的请求不会再有结果，按失败放行
-    connect(m_sherpaManager, &SherpaManager::idleUnloaded, this, [this]() {
+    connect(m_sherpaManager, &ISherpaRecognizer::idleUnloaded, this, [this]() {
         LOG_WARN(QString("Model unloaded, %1 pending transcription(s) dropped").arg(m_sherpaTickets.size()));
         while (!m_sherpaTickets.isEmpty()) finish(m_sherpaTickets.dequeue(), false, {}, QStringLiteral("模型已卸载"));
     });
@@ -60,7 +67,9 @@ TranscriptionService::TranscriptionService(
 
 void TranscriptionService::transcribe(const QByteArray& rawPcm, int sampleRate, int channels, int bitsPerSample){
     Ticket t{ m_results.reserve(), m_fileMode };
-    if (m_streamText && StreamFallback::allowed(m_config.backend, m_fileMode)) t.streamText = m_streamText();
+    t.autoLanguage = !t.fileMode && m_config.autoLanguageActive();
+    const QString autoPair = t.autoLanguage ? m_config.sherpa.autoLanguage : QString();
+    if (m_streamText && StreamFallback::allowed(m_config.backend, m_fileMode, autoPair)) t.streamText = m_streamText();
     // 每个序号都必须有结果，否则会挡住后面所有结果；SherpaManager 对空音频不入队也不回结果
     if (rawPcm.isEmpty()) {
         LOG_WARN("Transcription failed: empty audio");
@@ -132,13 +141,15 @@ void TranscriptionService::flushSherpaJobs()
         m_sherpaManager->transcribeAsync(job.pcm, job.sampleRate, job.hotwords);
 }
 
-void TranscriptionService::onSherpaTranscribed(bool ok, const QString& text, const QString& err) {
+void TranscriptionService::onSherpaTranscribed(bool ok, const QString& text, const QString& err, const QString& language) {
     // SherpaManager 只在空闲卸载时清队列，而录音 / 文件转录期间不会空闲卸载，所以这里不该为空
     if (m_sherpaTickets.isEmpty()) {
         LOG_WARN("Sherpa result without a pending request, dropped");
         return;
     }
-    const Ticket t = m_sherpaTickets.dequeue();
+    Ticket t = m_sherpaTickets.dequeue();
+    // 文件转录要的是原文，译文走另一条路，不能当成自动模式的句子去翻译
+    if (!t.fileMode) t.language = language;
     if (!ok) {
         finish(t, ok, text, err);
         return;
@@ -146,14 +157,20 @@ void TranscriptionService::onSherpaTranscribed(bool ok, const QString& text, con
     runAiStages(t, text);
 }
 
-void TranscriptionService::runAiStages(const Ticket& t, const QString& recognized) {
+void TranscriptionService::runAiStages(const Ticket& ticket, const QString& recognized) {
+    Ticket t = ticket;
     QString text = recognized;
     if (t.streamText && !StreamFallback::hasContent(recognized)) {
         const QString stream = t.streamText();
         if (StreamFallback::usable(stream)) {
             LOG_INFO(QString("Recognizer returned nothing, using the live caption text (%1 chars)").arg(stream.size()));
             text = stream;
+            if (t.autoLanguage) t.language = AutoLanguage::scriptLanguage(stream);
         }
+    }
+    if (!t.language.isEmpty()) {
+        runAutoTranslation(t, text);
+        return;
     }
     const PolishConfig& pc = m_config.polish;
     // 没配置好的引擎直接用原文，不当作失败：否则听写时每句都弹一次"润色失败"；本地翻译在 finish 里做
@@ -179,6 +196,35 @@ void TranscriptionService::runAiStages(const Ticket& t, const QString& recognize
     armTimeout(t);
     if (plan.polish) runAiPolish(t);
     else runAiTranslation(t);
+}
+
+// 目标语言由这一句的语言决定，不看全局目标语言和翻译开关；只翻译，不润色。
+// 本地离线翻译引擎不支持（界面不让这样选），没有可用的翻译引擎时保留原文
+void TranscriptionService::runAutoTranslation(const Ticket& t, const QString& text) {
+    const PolishConfig& pc = m_config.polish;
+    if (text.isEmpty()) {
+        finish(t, true, text, {});
+        return;
+    }
+    showSourceFirst(t.seq, text, t.language);
+    // 开始录音前检查过，走到这里是录音中换了引擎或清空了 Key：原文照常显示，但要让用户知道为什么没有译文
+    if (pc.usesLocalTranslation() || !pc.cloudEngineConfigured()
+        || !m_textPolishService->capabilities(pc.engine).canTranslate) {
+        LOG_WARN("Auto language: the translation engine is not usable, keeping the source text");
+        emit translationFailed(QStringLiteral("翻译引擎还没有配置好"));
+        finish(t, true, text, {});
+        return;
+    }
+    const QString english = displayNameForLanguageCode(QStringLiteral("en"));
+    const QString chinese = displayNameForLanguageCode(QStringLiteral("zh-Hans"));
+    const QString target = t.language == QLatin1String("zh") ? english : chinese;
+
+    AiStagePlan plan;
+    plan.translate = true;
+    plan.translateModel = pc.effectiveTranslateModel();
+    m_aiJobs.begin(t.seq, text, plan, target);
+    armTimeout(t);
+    runAiTranslation(t);
 }
 
 void TranscriptionService::runAiPolish(const Ticket& t) {
@@ -226,7 +272,9 @@ void TranscriptionService::runAiTranslation(const Ticket& t) {
     params.model = job->plan.translateModel;
     params.targetLang = job->target;
     params.translateOnly = true;
-    if (m_glossaryProvider && m_config.polish.sendsGlossaryToTranslator()) params.glossary = m_glossaryProvider(job->target);
+    params.spokenLanguage = t.language;
+    if (m_glossaryProvider && m_config.polish.sendsGlossaryToTranslator())
+        params.glossary = m_glossaryProvider(t.language.isEmpty() ? configuredSourceCode() : t.language, job->target);
     m_textPolishService->polishText(job->current, params,
         [this, t](bool ok, const QString& translated, const QString& error) { onAiTranslateDone(t, ok, translated, error); });
 }
@@ -240,10 +288,14 @@ void TranscriptionService::onAiTranslateDone(const Ticket& t, bool ok, const QSt
         LOG_WARN(ok ? "AI translation returned empty text, fallback to untranslated text"
                     : "AI translation failed, fallback to untranslated text");
         emit translationFailed(error.isEmpty() ? QStringLiteral("翻译结果为空") : explainOllamaError(error));
-    } else {
-        m_translationSources.insert(t.seq, job->current);
     }
-    finish(t, true, outcome.text, {});
+    Ticket done = t;
+    if (!outcome.usedFallback) {
+        m_translationSources.insert(t.seq, job->current);
+        // 标点按译文的语言加：按原话的语言会把中文译文当成一个单词的短语，句号被剥掉
+        if (!t.language.isEmpty()) done.textLanguage = textLanguageOfTarget(job->target);
+    }
+    finish(done, true, outcome.text, {});
 }
 
 // 正常结束：取走状态，需要时记下翻译前原文（合并请求时译文就在 text 里，原文是识别原文），再交给 finish
@@ -431,7 +483,8 @@ void TranscriptionService::finish(const Ticket& t, bool success, const QString& 
     }
 
     // 翻译必须发生在 postProcess 之后、进入有序放行之前
-    const QString processed = postProcess(rawText, t.fileMode);
+    const bool translated = !t.textLanguage.isEmpty();
+    const QString processed = postProcess(rawText, t.fileMode, translated ? t.textLanguage : t.language, translated);
     // 先只记日志、不改文字：看热词之后还漏掉多少同音错词，再决定要不要做弹窗
     if (!t.fileMode) {
         for (const auto& m : m_homophones.find(processed))
@@ -442,7 +495,7 @@ void TranscriptionService::finish(const Ticket& t, bool success, const QString& 
                                               {},
                                               m_config.polish.activeTargetLang(),
                                               LanguageCatalog::codeOf(m_config.sherpa.languageModel));
-    if (!stage.shouldTranslate || processed.isEmpty() || !m_translationService || !m_translationService->hasBackend()) {
+    if (!t.language.isEmpty() || !stage.shouldTranslate || processed.isEmpty() || !m_translationService || !m_translationService->hasBackend()) {
         completeResult(t, true, rawText, processed, {}, cloudSource);
         return;
     }
@@ -461,15 +514,15 @@ void TranscriptionService::finish(const Ticket& t, bool success, const QString& 
         });
 }
 
-void TranscriptionService::showSourceFirst(quint64 seq, const QString& text) {
+void TranscriptionService::showSourceFirst(quint64 seq, const QString& text, const QString& language) {
     m_pendingShown.insert(seq);
-    emit transcriptionPending(seq, text);
+    emit transcriptionPending(seq, text, language);
 }
 
 void TranscriptionService::completeResult(const Ticket& t, bool success, const QString& rawText,
                                            const QString& finalText, const QString& errorMsg,
                                            const QString& sourceText) {
-    const Result r{ success, rawText, finalText, errorMsg, t.fileMode, sourceText, t.seq };
+    const Result r{ success, rawText, finalText, errorMsg, t.fileMode, sourceText, t.seq, t.language };
     if (!m_results.complete(t.seq, r)) return;
 
     for (const Result& ready : m_results.takeReady()) {
@@ -482,7 +535,7 @@ void TranscriptionService::completeResult(const Ticket& t, bool success, const Q
             const bool translated = ready.success && !ready.sourceText.isEmpty() && ready.sourceText != ready.finalText;
             if (shown || translated) {
                 emit transcriptionTranslated(ready.seq, ready.sourceText.isEmpty() ? ready.finalText : ready.sourceText,
-                                             ready.success ? ready.finalText : QString());
+                                             ready.success ? ready.finalText : QString(), ready.language);
             }
             emit transcriptionFinished(ready.success, ready.rawText, ready.finalText, ready.errorMsg);
         }
@@ -490,7 +543,7 @@ void TranscriptionService::completeResult(const Ticket& t, bool success, const Q
 }
 
 void TranscriptionService::armTimeout(const Ticket& t) {
-    QTimer::singleShot(kNetworkTimeoutMs, this, [this, t]() {
+    QTimer::singleShot(m_timeoutMs, this, [this, t]() {
         // 翻译阶段由 TranslationService 的独立超时兜底，别被这个更长的识别超时抢先判失败
         if (m_translating.contains(t.seq)) return;
 
@@ -500,7 +553,9 @@ void TranscriptionService::armTimeout(const Ticket& t) {
             LOG_WARN("AI request timed out, fallback to original");
             const auto outcome = decideEnhancementOutcome(false, job->current, {});
             if (outcome.usedFallback) {
-                emit enhancementFailed(cause, t.fileMode);
+                // 自动模式只翻译不润色，别说成“润色失败”
+                if (t.language.isEmpty()) emit enhancementFailed(cause, t.fileMode);
+                else emit translationFailed(cause);
                 finish(t, true, outcome.text, {});
             }
             else {
@@ -562,10 +617,12 @@ bool TranscriptionService::fileTranslationActive() const {
     return p.cloudEngineConfigured() && m_textPolishService->capabilities(p.engine).canTranslate;
 }
 
-void TranscriptionService::checkTranslationModel(ModelCheckCallback done) {
+void TranscriptionService::checkTranslationModel(ModelCheckCallback done, bool forFile) {
     const PolishConfig& p = m_config.polish;
     const QString model = p.effectiveTranslateModel();
-    if (p.engine != AiEngine::OpenWebUi || !fileTranslationActive()) {
+    // 自动识别语言模式不看翻译开关，每句都要翻译；文件转录不受它影响
+    const bool translating = m_config.autoLanguageActive() && !forFile ? p.cloudEngineConfigured() : fileTranslationActive();
+    if (p.engine != AiEngine::OpenWebUi || !translating) {
         done(ModelCheck::Ok, model);
         return;
     }
@@ -625,7 +682,7 @@ void TranscriptionService::dispatchFileTranslation(const QString& text, const QS
     params.model = p.effectiveTranslateModel();
     params.targetLang = target;
     params.translateOnly = true;
-    if (m_glossaryProvider && p.sendsGlossaryToTranslator()) params.glossary = m_glossaryProvider(params.targetLang);
+    if (m_glossaryProvider && p.sendsGlossaryToTranslator()) params.glossary = m_glossaryProvider(configuredSourceCode(), params.targetLang);
 
     // 云端请求没有自带超时；结果和超时谁先到用谁，回调只走一次
     auto pending = std::make_shared<TranslateCallback>(std::move(done));
@@ -642,11 +699,16 @@ void TranscriptionService::dispatchFileTranslation(const QString& text, const QS
     m_textPolishService->polishText(text, params, finishOnce);
 }
 
-QString TranscriptionService::postProcess(const QString &rawText, bool fileMode) {
+QString TranscriptionService::configuredSourceCode() const {
+    return LanguageCatalog::codeOf(m_config.sherpa.languageModel);
+}
+
+QString TranscriptionService::postProcess(const QString &rawText, bool fileMode, const QString &language, bool translated) {
 
     m_textProcessor->setReplaceRules(m_config.replaceRules);
-    m_textProcessor->setLanguage(LanguageCatalog::codeOf(m_config.sherpa.languageModel));
+    m_textProcessor->setLanguage(language.isEmpty() ? configuredSourceCode() : language);
     m_textProcessor->setAutoPunctuation(!fileMode);
+    m_textProcessor->setKeepFillers(translated);
     return m_textProcessor->postProcess(rawText);
 }
 

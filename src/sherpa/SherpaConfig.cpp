@@ -1753,7 +1753,8 @@ bool ModelRegistry::SupportsHotwords(const QString& repoId)
     return desc && ArchSupportsHotwords(desc->arch);
 }
 
-ModelRegistry::Result ModelRegistry::GetConfig(const QString& repoId, int numThreads, bool useGpu, bool allowHotwords)
+ModelRegistry::Result ModelRegistry::GetConfig(const QString& repoId, int numThreads, bool useGpu, bool allowHotwords,
+                                               const QString& senseVoiceLanguage)
 {
     Result result;
     const ModelDescriptor* desc = ModelRegistry::Find(repoId);
@@ -1810,7 +1811,9 @@ ModelRegistry::Result ModelRegistry::GetConfig(const QString& repoId, int numThr
         auto files = std::get<SenseVoiceFiles>(desc->files);
         // 自动判断语种在 1~2 秒的短句上经常判错（日语被识别成中文、韩语加噪时过半判错），
         // 锁定后基本消除，长句准确率不变。语种取当前选中的语言：同一仓库被多个语言表共用
-        if (files.language == QLatin1String("auto")) {
+        if (!senseVoiceLanguage.isEmpty()) {
+            files.language = senseVoiceLanguage;
+        } else if (files.language == QLatin1String("auto")) {
             files.language = ModelConfigFactory::senseVoiceLanguageCode(ConfigManager::instance().config().sherpa.languageModel);
             LOG_INFO(QString("SenseVoice language: %1, repo=%2").arg(files.language, repoId));
         }

@@ -25,7 +25,9 @@ using GlossaryPairs = QList<QPair<QString, QString>>;
 
 QString glossaryTerms(const GlossaryPairs& glossary, const QString& text);
 
-QString translateOnlyPrompt(const QString& targetLang, const GlossaryPairs& glossary = {}, const QString& text = {});
+// spokenLanguage 非空：原文是对话里的一句口语，值是它的语言代码（自动识别语言模式）
+QString translateOnlyPrompt(const QString& targetLang, const GlossaryPairs& glossary = {}, const QString& text = {},
+                            const QString& spokenLanguage = {});
 
 QStringList buildFewshotMessages(const QString& fewshotText);
 
@@ -45,6 +47,7 @@ bool isTranslationModel(const QString& model);
 QString promptLanguageName(const QString& storedTargetLang);
 
 // 翻译专用模型的单条 user 消息（Index-Translate 模型卡给出的格式）
-QString translationModelPrompt(const QString& storedTargetLang, const QString& text, const GlossaryPairs& glossary = {});
+QString translationModelPrompt(const QString& storedTargetLang, const QString& text, const GlossaryPairs& glossary = {},
+                               const QString& spokenLanguage = {});
 
 }

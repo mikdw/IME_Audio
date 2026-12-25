@@ -71,27 +71,28 @@ void WorkflowManager::initialize(IRecorder *recorder,
     connect(m_recorder, &IRecorder::microphoneDenied, this, &WorkflowManager::microphoneDenied);
     connect(m_recorder, &IRecorder::utteranceReady, this, &WorkflowManager::onUtteranceReady);
     connect(m_transcription, &ITranscription::transcriptionFinished, this, &WorkflowManager::onUtteranceTranscribed);
-    connect(m_transcription, &ITranscription::transcriptionPending, this, [this](quint64 seq, const QString& source) {
+    connect(m_transcription, &ITranscription::transcriptionPending, this,
+            [this](quint64 seq, const QString& source, const QString& language) {
         if (const quint64 id = m_sequenceIds.value(seq)) emit utteranceRecognized(id, source);
-        emit utterancePending(seq, source);
+        emit utterancePending(seq, source, language);
         settleSequence(seq);
     });
     connect(m_transcription, &ITranscription::transcriptionTranslated, this,
-            [this](quint64 seq, const QString& source, const QString& finalText) {
-                emit utteranceTranslated(seq, source, finalText);
+            [this](quint64 seq, const QString& source, const QString& finalText, const QString& language) {
+                emit utteranceTranslated(seq, source, finalText, language);
                 settleSequence(seq);
             });
     // VAD 要静音满「断句静音时长」才报说话结束，实际停顿要把这段加回去
     connect(m_recorder, &IRecorder::voiceStarted, this, [this]() {
         m_gapBeforeSpeechMs = m_lastVoiceStopMs < 0
-            ? -1 : int(m_clock.elapsed() - m_lastVoiceStopMs) + m_config.audio.silenceTimeoutMs;
+            ? -1 : int(m_clock.elapsed() - m_lastVoiceStopMs) + m_config.effectiveSilenceTimeoutMs();
         m_speechStarted = true;
         m_holdTimer.stop();
     });
     connect(m_recorder, &IRecorder::voiceStopped, this, [this]() {
         m_lastVoiceStopMs = m_clock.elapsed();
         // 开口后又被当成噪声丢掉时不会有下一段，从这里重新计时
-        if (m_held) m_holdTimer.start(std::max(0, kMergeMaxGapMs - m_config.audio.silenceTimeoutMs));
+        if (m_held) m_holdTimer.start(std::max(0, kMergeMaxGapMs - m_config.effectiveSilenceTimeoutMs()));
     });
 }
 
@@ -189,7 +190,10 @@ void WorkflowManager::onModelLoadFinished(bool ok) {
     if (ok) LOG_INFO("Model load completed");
     else LOG_ERROR("Model load failed");
     if (m_currentState != WorkflowState::Loading) return;
-    if (ok) proceedToRecording();
+    // 预加载没完又换了模型：先完成的是上一次的，这时中止会让录音无声无息地停掉
+    if (m_sherpaManager->loadPending()) return;
+    // 界面卡过一阵时，两次的结果会一起到，先处理的 ok 是上一次的，所以看现在到底有没有装好
+    if (m_sherpaManager->isModelLoaded()) proceedToRecording();
     else abortRecording(WorkflowEvent::ModelLoadFailed);
 }
 
@@ -327,7 +331,8 @@ bool WorkflowManager::tryHold(const QString& rawText, const QString& finalText, 
     // 后面已有段在识别时不扣：合并要拿下一段的音频，而它已经单独送出去了。
     // 翻译开着也不扣：译文在识别服务里已经发出（界面、朗读），合并会重复
     if (!m_completionScorer || audio.merged || audio.pcm.isEmpty()
-        || m_pending > 0 || m_stopRequested || m_config.polish.translateEnabled)
+        || m_pending > 0 || m_stopRequested || m_config.polish.translateEnabled
+        || m_config.autoLanguageActive())   // 自动模式逐句判语言、逐句翻译，合并同样会重复
         return false;
     const float p = m_completionScorer(rawText.isEmpty() ? finalText : rawText);
     if (p < 0.f || p >= kHoldBelow) return false;
@@ -336,7 +341,7 @@ bool WorkflowManager::tryHold(const QString& rawText, const QString& finalText, 
     if (!m_speechStarted) {
         // 停顿按 VAD 报告的说话结束算，它已经比真实停顿晚了「断句静音时长」
         const qint64 sinceStop = m_lastVoiceStopMs < 0 ? 0 : m_clock.elapsed() - m_lastVoiceStopMs;
-        const qint64 waitMs = kMergeMaxGapMs - m_config.audio.silenceTimeoutMs - sinceStop;
+        const qint64 waitMs = kMergeMaxGapMs - m_config.effectiveSilenceTimeoutMs() - sinceStop;
         if (waitMs <= 0) {
             releaseHeld();
             return true;
@@ -366,6 +371,8 @@ void WorkflowManager::finishJoin() {
 
 void WorkflowManager::onInjectText(const QString& text) {
     if (text.isEmpty()) return;
+    // 自动模式听的是电脑里播放的对话，结果绝不能打进别的软件，Google 文档也不送；不依赖界面开关
+    if (m_config.autoLanguageActive()) return;
     // 过滤器要先于开关：Google 文档输出写的是被绑定的标签页，不是前台窗口，
     // "输入到前台"关掉时它仍应收到结果
     if (m_injectFilter && m_injectFilter(text)) return;
@@ -418,7 +425,7 @@ bool WorkflowManager::canTransition(WorkflowState from, WorkflowEvent evt, Workf
                                  if (from == S::Processing)  { out = S::Processing; return true; } break;
     case E::AllTranscribed:      if (from == S::Stopping)    { out = S::Idle; return true; }   
                                  if (from == S::Idle)        { out = S::Idle; return true; }
-                                 if (m_config.continuousMode && !m_stopRequested && (from == S::Recording || from == S::Transcribing || from == S::Processing)) { out = S::Recording; return true;};
+                                 if (m_config.effectiveContinuousMode() && !m_stopRequested && (from == S::Recording || from == S::Transcribing || from == S::Processing)) { out = S::Recording; return true;};
                                  if (from == S::Recording || from == S::Transcribing || from == S::Processing) { out = S::Idle; return true; } break;
     case E::StopRequested:       if (from == S::Recording || from == S::Transcribing || from == S::Processing || from == S::Loading) { out = S::Stopping; return true; } break;
     case E::ErrorOccurred:       { out = S::Error; return true; } break;

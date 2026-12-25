@@ -12,11 +12,12 @@
 #include <QElapsedTimer>
 #include "utils/ExtractTool.h"
 #include "config/ConfigManager.h"
+#include "LanguageCatalog.h"
 #include "audio/SpeechScan.h"
 
 
 SherpaManager::SherpaManager(QObject* parent)
-    : ISherpaModel(parent), m_isLoaded(false)
+    : ISherpaRecognizer(parent), m_isLoaded(false)
 {
     m_punctuator = new SherpaPunctuator(this);
     m_workerThread = QThread::create([this]() { workerLoop(); });
@@ -66,6 +67,15 @@ QString SherpaManager::loadedRepoId() const
     return m_isLoaded ? m_currentRepoId : QString();
 }
 
+QStringList SherpaManager::loadedRepoIds() const
+{
+    QMutexLocker locker(&m_recognizerMutex);
+    if (!m_isLoaded) return {};
+    QStringList repos{ m_currentRepoId };
+    if (m_specialRecognizer) repos << m_specialRepoId;
+    return repos;
+}
+
 bool SherpaManager::isBusy() const
 {
     return m_busyFlag;
@@ -75,6 +85,12 @@ int SherpaManager::pendingCount() const
 {
     QMutexLocker locker(&m_queueMutex);
     return m_queue.size();
+}
+
+bool SherpaManager::loadPending() const
+{
+    QMutexLocker locker(&m_queueMutex);
+    return m_loadsInFlight > 0;
 }
 
 void SherpaManager::unloadModel()
@@ -96,11 +112,7 @@ void SherpaManager::unloadModel()
 
     {
         QMutexLocker locker(&m_recognizerMutex);
-        m_offlineRecognizer.reset(); 
-        m_onlineRecognizer.reset();
-        m_kind = RecognizerKind::None;
-        m_isLoaded = false;
-        m_currentRepoId.clear();
+        releaseRecognizers();
         m_loadedProvider = GpuProvider::Unknown;
         m_loadedRequestedCuda = false;
     }
@@ -110,38 +122,59 @@ void SherpaManager::unloadModel()
     LOG_INFO("Unload succeeded");
 }
 
+void SherpaManager::releaseRecognizers()
+{
+    m_isLoaded = false;
+    m_offlineRecognizer.reset();
+    m_onlineRecognizer.reset();
+    m_specialRecognizer.reset();
+    m_autoLanguage.clear();
+    m_specialRepoId.clear();
+    m_kind = RecognizerKind::None;
+    m_streamHotwords = false;
+    m_currentRepoId.clear();
+}
+
 bool SherpaManager::reloadModel(const AppConfig& config) {
     m_voiceThreshold = config.audio.voiceThreshold;
-    QString repoId = ModelRegistry::FindByDisplayName(
-        config.sherpa.languageModel,
-        config.sherpa.localModelRepoId);
+    const bool autoMode = config.autoLanguageActive();
+    bool promptHotwords = false;
+    if (!autoMode) {
+        const QString repoId = ModelRegistry::FindByDisplayName(
+            config.sherpa.languageModel,
+            config.sherpa.localModelRepoId);
 
-    if (repoId.isEmpty()) {
-        LOG_WARN("No matching model found!");
-        return false;
+        if (repoId.isEmpty()) {
+            LOG_WARN("No matching model found!");
+            return false;
+        }
+
+        const ModelDescriptor* desc = ModelRegistry::Find(repoId);
+        promptHotwords = desc && (desc->arch == ModelArch::FunasrNano || desc->arch == ModelArch::Qwen3Asr);
     }
-
-    const ModelDescriptor* desc = ModelRegistry::Find(repoId);
-    const bool promptHotwords = desc && (desc->arch == ModelArch::FunasrNano || desc->arch == ModelArch::Qwen3Asr);
-    auto sameModel = [&config, promptHotwords](const AppConfig& other) {
+    auto sameModel = [&config, autoMode, promptHotwords](const AppConfig& other) {
+        if (other.autoLanguageActive() != autoMode
+            || other.sherpa.threads != config.sherpa.threads
+            || other.sherpa.useGpu != config.sherpa.useGpu) return false;
+        // 自动模式用哪些模型只由组合决定，和手动选的语言、模型无关
+        if (autoMode) return other.sherpa.autoLanguage == config.sherpa.autoLanguage;
         return (!promptHotwords || other.sherpa.hotwords == config.sherpa.hotwords)
-            && other.sherpa.threads == config.sherpa.threads
-            && other.sherpa.useGpu == config.sherpa.useGpu
             && other.sherpa.languageModel == config.sherpa.languageModel
             && other.sherpa.localModelRepoId == config.sherpa.localModelRepoId;
     };
 
-    if (m_isLoaded && sameModel(m_configCopy)) {
-        LOG_DEBUG("The model has been loaded.");
-        return false;
-    }
-
-    // 启动预加载未完成时开始录音：再排一个加载会清掉已加载的识别器，直接等在途那次完成
+    // 有加载在途时以最后那次为准：已加载的马上会被它换掉（文件转录与自动模式来回切时就是这样）
     {
         QMutexLocker locker(&m_queueMutex);
-        if (m_loadsInFlight > 0 && sameModel(m_lastLoadRequest)) {
-            LOG_DEBUG("Model load already in flight, waiting for it.");
-            return true;
+        if (m_loadsInFlight > 0) {
+            // 启动预加载未完成时开始录音：再排一个加载会清掉已加载的识别器，直接等在途那次完成
+            if (sameModel(m_lastLoadRequest)) {
+                LOG_DEBUG("Model load already in flight, waiting for it.");
+                return true;
+            }
+        } else if (m_isLoaded && sameModel(m_configCopy)) {
+            LOG_DEBUG("The model has been loaded.");
+            return false;
         }
     }
 
@@ -165,6 +198,13 @@ void SherpaManager::loadModelAsync(const AppConfig& config, bool isReload)
 void SherpaManager::loadModel(const AppConfig& config, bool isReload)
 {
     QMutexLocker locker(&m_recognizerMutex);
+    if (config.autoLanguageActive()) {
+        loadAutoModels(config, isReload);
+        return;
+    }
+    // 切回普通模式：专用模型和按 auto 语种加载的 SenseVoice 都不能沿用
+    if (!m_autoLanguage.isEmpty()) releaseRecognizers();
+
     QString repoId = ModelRegistry::FindByDisplayName(
         config.sherpa.languageModel,
         config.sherpa.localModelRepoId);
@@ -220,17 +260,9 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
         return;
     }
 
-    auto releaseCurrent = [this]() {
-        m_isLoaded = false;
-        m_offlineRecognizer.reset();
-        m_onlineRecognizer.reset();
-        m_kind = RecognizerKind::None;
-        m_streamHotwords = false;
-        m_currentRepoId.clear();
-    };
     // GPU 变体用 CUDA 且不回退 CPU：创建失败时要保住已加载的模型，所以成功后才释放旧的
     const bool keepOldOnFail = ModelRegistry::ShouldUseCuda(*desc, useGpu);
-    if (!keepOldOnFail) releaseCurrent();
+    if (!keepOldOnFail) releaseRecognizers();
 
 	QElapsedTimer loadTimer;
 	loadTimer.start();
@@ -247,7 +279,7 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
 	    emit loadProviderResolved({repoId, GpuProvider::Unknown, result.requestedCuda, false});
 	    return;
 	}
-	if (keepOldOnFail) releaseCurrent();
+	if (keepOldOnFail) releaseRecognizers();
 	m_isLoaded = true;
 
     switch (result.kind)
@@ -291,7 +323,100 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
     }
 }
 
-bool SherpaManager::transcribeSync(const QByteArray& pcmData, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError)
+// 自动识别语言模式要的模型缺一个就整体失败：只剩一半时另一种语言会被悄悄认错
+void SherpaManager::loadAutoModels(const AppConfig& config, bool isReload)
+{
+    const QString pair = config.sherpa.autoLanguage;
+    if (!isReload && m_isLoaded && m_autoLanguage == pair) {
+        LOG_DEBUG(QString("Auto language models already loaded (pair=%1)").arg(pair));
+        emit loadProviderResolved({m_currentRepoId, m_loadedProvider, m_loadedRequestedCuda,
+                                   m_loadedProvider != GpuProvider::Unknown});
+        return;
+    }
+
+    releaseRecognizers();
+    m_punctuator->unload();   // SenseVoice 自带标点；神经标点只认中英文
+
+    const QStringList repos = AutoLanguage::modelsFor(pair);
+    for (const QString& repoId : repos) {
+        if (!SherpaInstaller::isInstalled(repoId)) {
+            LOG_WARN(QString("Auto language (pair=%1): required model not installed: %2").arg(pair, repoId));
+            return;
+        }
+    }
+
+    QElapsedTimer loadTimer;
+    loadTimer.start();
+    std::vector<std::unique_ptr<sherpa_onnx::cxx::OfflineRecognizer>> recognizers;
+    std::vector<DecodeLimit> limits;
+    ModelRegistry::Result first;
+    for (const QString& repoId : repos) {
+        const QString name = repoId.split("/").last();
+        const QString modelDir = ModelConfigFactory::getSherpaModel() + "/" + name;
+        if (ExtractTool::flattenWrapper(modelDir, name))
+            LOG_WARN("Repaired nested model directory: " + modelDir);
+        Diagnostics::logDirectoryListing("Model load | files", modelDir);
+
+        // 语种固定让 SenseVoice 自己判断：它给出的语种标签是判定的依据之一
+        auto result = ModelRegistry::GetConfig(repoId, config.sherpa.threads, config.sherpa.useGpu,
+                                               false, QStringLiteral("auto"));
+        auto* offline = std::get_if<std::unique_ptr<sherpa_onnx::cxx::OfflineRecognizer>>(&result.recognizer);
+        // 模型文件不全时 sherpa 不抛异常，给的是一个空壳，识别结果永远为空
+        if (!result.isLoaded || !offline || !*offline || !(*offline)->Get()) {
+            LOG_ERROR(QString("Auto language (pair=%1): load failed for %2 (dir=%3), "
+                              "see the recognizer creation error above and voice_ime.stderr.log")
+                          .arg(pair, repoId, modelDir));
+            emit loadProviderResolved({repoId, GpuProvider::Unknown, result.requestedCuda, false});
+            const ModelDescriptor* desc = ModelRegistry::Find(repoId);
+            // 模型列表只列当前识别语言的模型，要先换过去才看得到
+            const QString language = LanguageCatalog::displayName(
+                LanguageCatalog::keyOfCode(repoId == repos[0] ? QStringLiteral("zh") : pair));
+            emit loadFailed(QStringLiteral("自动识别语言的模型加载失败"),
+                            QStringLiteral("模型文件可能已损坏。请到“转录设置”页把识别语言换成“%1”，在模型列表里卸载 %2，再重新选择组合下载")
+                                .arg(language, desc ? desc->displayName : name));
+            return;
+        }
+        recognizers.push_back(std::move(*offline));
+        limits.push_back(ModelRegistry::DecodeLimitOf(ModelRegistry::Find(repoId)->arch));
+        if (recognizers.size() == 1) {
+            first.provider = result.provider;
+            first.requestedCuda = result.requestedCuda;
+        }
+    }
+
+    m_offlineRecognizer = std::move(recognizers[0]);
+    m_decodeLimit = limits[0];
+    m_currentRepoId = repos[0];
+    if (recognizers.size() > 1) {
+        m_specialRecognizer = std::move(recognizers[1]);
+        m_specialLimit = limits[1];
+        m_specialRepoId = repos[1];
+    }
+    m_kind = RecognizerKind::Offline;
+    m_autoLanguage = pair;
+    m_loadedProvider = first.provider;
+    m_loadedRequestedCuda = first.requestedCuda;
+    m_configCopy = config;
+    m_isLoaded = true;
+    LOG_DEBUG(QString("Model load | ok: auto language pair=%1 (%2) in %3 ms")
+                  .arg(pair, repos.join(", ")).arg(loadTimer.elapsed()));
+    emit loadProviderResolved({m_currentRepoId, first.provider, first.requestedCuda, true});
+}
+
+QString SherpaManager::Detail::tag() const
+{
+    QString best;
+    int chars = -1;
+    for (auto it = tagChars.cbegin(); it != tagChars.cend(); ++it) {
+        if (it.value() > chars) {
+            best = it.key();
+            chars = it.value();
+        }
+    }
+    return best;
+}
+
+bool SherpaManager::transcribeSync(const QByteArray& pcmData, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError, QString* outLanguage)
 {
     QMutexLocker locker(&m_recognizerMutex);
     if (!m_isLoaded || m_kind == RecognizerKind::None) {
@@ -314,11 +439,16 @@ bool SherpaManager::transcribeSync(const QByteArray& pcmData, int sampleRate, co
     for (int i = 0; i < count; ++i)
         samples[i] = rawSamples[i] / 32768.0f;
 
+    if (!m_autoLanguage.isEmpty())
+        return transcribeAuto(samples, sampleRate, outText, outError, outLanguage);
+
+    const Decoder decoder{ m_offlineRecognizer.get(), m_decodeLimit, m_currentRepoId };
     switch (m_kind) {
     case RecognizerKind::Offline:
+        // 长录音分段时已逐段加过标点
         if (m_decodeLimit.maxSec > 0 && count > m_decodeLimit.maxSec * sampleRate)
-            return transcribeLong(samples, sampleRate, hotwords, outText, outError);
-        if (!transcribeOffline(samples, sampleRate, hotwords, outText, outError)) return false;
+            return decode(decoder, samples, sampleRate, hotwords, outText, outError);
+        if (!decode(decoder, samples, sampleRate, hotwords, outText, outError)) return false;
         break;
     case RecognizerKind::Online:
         if (!transcribeOnline(samples, sampleRate, outText, outError)) return false;
@@ -332,34 +462,84 @@ bool SherpaManager::transcribeSync(const QByteArray& pcmData, int sampleRate, co
     return true;
 }
 
-bool SherpaManager::transcribeOffline(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError, int maxTokens)
+// 两个模型各识别一遍整段，再由 AutoLanguage 决定语言和用哪份文字
+bool SherpaManager::transcribeAuto(const std::vector<float>& samples, int sampleRate, QString* outText, QString* outError, QString* outLanguage)
 {
-    if (!m_offlineRecognizer) {
+    // 不补静音时印地语模型常常只吐出几个字
+    constexpr double kSpecialTailSeconds = 0.8;
+
+    Detail general;
+    AutoLanguage::Input input;
+    input.pair = m_autoLanguage;
+    input.seconds = double(samples.size()) / sampleRate;
+    if (!decode({ m_offlineRecognizer.get(), m_decodeLimit, m_currentRepoId, 0, &general },
+                samples, sampleRate, std::nullopt, &input.senseVoiceText, outError)) return false;
+    input.senseVoiceTag = general.tag();
+
+    if (m_specialRecognizer) {
+        Detail special;
+        if (!decode({ m_specialRecognizer.get(), m_specialLimit, m_specialRepoId, kSpecialTailSeconds, &special },
+                    samples, sampleRate, std::nullopt, &input.specialText, outError)) return false;
+        input.tokenCount = special.tokens;
+        if (special.tokens > 0) input.meanLogProb = special.logProbSum / special.tokens;
+    }
+
+    const AutoLanguage::Decision decision = AutoLanguage::decide(input);
+    LOG_DEBUG(QString("Auto language | pair=%1 tag=%2 -> %3 (score %4, %5 chars)")
+                  .arg(m_autoLanguage, input.senseVoiceTag, decision.language)
+                  .arg(decision.score, 0, 'f', 2).arg(decision.text.size()));
+    if (outText) *outText = decision.text;
+    if (outLanguage) *outLanguage = decision.language;
+    return true;
+}
+
+bool SherpaManager::decode(const Decoder& decoder, const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError)
+{
+    if (decoder.limit.maxSec > 0 && samples.size() > decoder.limit.maxSec * sampleRate)
+        return transcribeLong(decoder, samples, sampleRate, hotwords, outText, outError);
+    return transcribeOffline(decoder, samples, sampleRate, hotwords, outText, outError);
+}
+
+bool SherpaManager::transcribeOffline(const Decoder& decoder, const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError, int maxTokens)
+{
+    if (!decoder.recognizer) {
         LOG_WARN("Sherpa transcription failed: offline recognizer not initialized");
         if (outError) *outError = QStringLiteral("离线识别器未初始化");
         return false;
     }
 
     try {
-        auto stream = m_offlineRecognizer->CreateStream();
+        auto stream = decoder.recognizer->CreateStream();
         // 空串也要设：流上的选项优先于加载时的全局热词，"这句没有相关词"就该不带热词，提示词更短也更快
         if (hotwords && m_streamHotwords)
             stream.SetOption("hotwords", hotwords->toUtf8().constData());
         if (maxTokens > 0) stream.SetOption("max_new_tokens", std::to_string(maxTokens).c_str());
-        stream.AcceptWaveform(sampleRate, samples.data(), static_cast<int32_t>(samples.size()));
+        // 离线流只能送一次音频，静音要先拼在后面
+        std::vector<float> padded;
+        if (decoder.tailSeconds > 0) {
+            padded = samples;
+            padded.resize(samples.size() + static_cast<size_t>(decoder.tailSeconds * sampleRate), 0.0f);
+        }
+        const std::vector<float>& audio = padded.empty() ? samples : padded;
+        stream.AcceptWaveform(sampleRate, audio.data(), static_cast<int32_t>(audio.size()));
 
-        m_offlineRecognizer->Decode(&stream);
-        auto result = m_offlineRecognizer->GetResult(&stream);
+        decoder.recognizer->Decode(&stream);
+        auto result = decoder.recognizer->GetResult(&stream);
 
         if (result.text.empty()) {
             LOG_WARN(QString("Offline recognizer returned empty text (repo=%1, samples=%2)")
-                .arg(m_currentRepoId).arg(samples.size()));
+                .arg(decoder.repoId).arg(samples.size()));
         }
 
         QString text = QString::fromStdString(result.text);
         // LLM 型识别器偶尔越过结束符继续生成，其后都是幻觉
         const qsizetype end = text.indexOf(QLatin1String("<|endoftext|>"));
         if (end >= 0) text.truncate(end);
+        if (decoder.detail) {
+            decoder.detail->tagChars[QString::fromStdString(result.lang)] += int(text.trimmed().size());
+            AutoLanguage::addLogProbs(QByteArray::fromStdString(result.json),
+                                      &decoder.detail->logProbSum, &decoder.detail->tokens);
+        }
         if (outText) *outText = text.trimmed();
         return true;
     }
@@ -371,15 +551,15 @@ bool SherpaManager::transcribeOffline(const std::vector<float>& samples, int sam
 }
 
 // 录音超过模型一次能识别的长度：按停顿切开逐段识别，再拼成一个结果，对外仍是一次听写
-bool SherpaManager::transcribeLong(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError)
+bool SherpaManager::transcribeLong(const Decoder& decoder, const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError)
 {
     // 识别要好几分钟，卸载模型或退出时不能让界面干等
     const auto cancelled = [this]() { return m_unloading || m_stopWorker; };
     const SpeechScan scan(SpeechScan::modelPath(m_configCopy), m_voiceThreshold / 1000.0f, cancelled);
-    const auto pieces = LongRecording::split(samples, sampleRate, scan.speech(samples, sampleRate), m_decodeLimit);
+    const auto pieces = LongRecording::split(samples, sampleRate, scan.speech(samples, sampleRate), decoder.limit);
     LOG_INFO(QString("Recording of %1 s exceeds the %2 s limit of %3, decoding in %4 pieces")
-                 .arg(double(samples.size()) / sampleRate, 0, 'f', 1).arg(m_decodeLimit.maxSec)
-                 .arg(m_currentRepoId).arg(pieces.size()));
+                 .arg(double(samples.size()) / sampleRate, 0, 'f', 1).arg(decoder.limit.maxSec)
+                 .arg(decoder.repoId).arg(pieces.size()));
 
     const auto seconds = [sampleRate](const SampleRange& range) {
         return QString("%1 - %2 s").arg(double(range.begin) / sampleRate, 0, 'f', 2).arg(double(range.end) / sampleRate, 0, 'f', 2);
@@ -387,7 +567,7 @@ bool SherpaManager::transcribeLong(const std::vector<float>& samples, int sample
     LongRecording::Steps steps;
     steps.recognize = [&](const SampleRange& range, QString* text) {
         const std::vector<float> piece(samples.begin() + range.begin, samples.begin() + range.end);
-        if (!transcribeOffline(piece, sampleRate, hotwords, text, outError, m_decodeLimit.maxTokens)) return false;
+        if (!transcribeOffline(decoder, piece, sampleRate, hotwords, text, outError, decoder.limit.maxTokens)) return false;
         // 与连续听写一致：先逐段加标点再拼。反过来会在拼接补的逗号、句号旁边再加一个
         *text = m_punctuator->punctuate(*text);
         const QString entry = QString("Long recording | %1: %2 chars").arg(seconds(range)).arg(text->size());
@@ -513,10 +693,10 @@ void SherpaManager::workerLoop()
             emit modelLoadFinished(m_isLoaded);
             break;
         case TaskType::Transcribe: {
-            QString text, error;
-            bool success = transcribeSync(task.pcmData, task.sampleRate, task.hotwords, &text, &error);
+            QString text, error, language;
+            bool success = transcribeSync(task.pcmData, task.sampleRate, task.hotwords, &text, &error, &language);
 
-            emit utteranceTranscribed(success, text, error);
+            emit utteranceTranscribed(success, text, error, success ? language : QString());
             break;
         }
         default: break;
@@ -615,9 +795,10 @@ void SherpaInstaller::ensureStreamingModel(const QString& language)
 
 void SherpaInstaller::installModel(const QString& repoId)
 {
-    ensurePunctModel(repoId);
-    {
-        const AppConfig& cfg = ConfigManager::instance().config();
+    // 自动模式的模型用不上标点模型和手动语言的字幕模型：下载前只问过识别模型，别顺带下载没告诉用户的
+    const AppConfig& cfg = ConfigManager::instance().config();
+    if (!cfg.autoLanguageActive() || !AutoLanguage::modelsFor(cfg.sherpa.autoLanguage).contains(repoId)) {
+        ensurePunctModel(repoId);
         if (cfg.liveCaptionEnabled.load()) ensureStreamingModel(cfg.sherpa.languageModel);
     }
 

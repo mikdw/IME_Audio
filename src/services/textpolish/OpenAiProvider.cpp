@@ -58,12 +58,12 @@ QJsonArray OpenAiProvider::buildMessages(const QString& inputText, const TextPol
         // 翻译专用模型按训练时的格式只收一条 user 消息；加 system 规则反而容易跑题、附带解释
         if (isTranslationModel(params.model)) {
             return QJsonArray{
-                QJsonObject{ {"role", "user"}, {"content", translationModelPrompt(params.targetLang, inputText, params.glossary)} },
+                QJsonObject{ {"role", "user"}, {"content", translationModelPrompt(params.targetLang, inputText, params.glossary, params.spokenLanguage)} },
             };
         }
         // 通用模型只翻译：不带润色的 fewshot，否则模型会照着示例去改写而不是翻译
         return QJsonArray{
-            QJsonObject{ {"role", "system"}, {"content", translateOnlyPrompt(params.targetLang, params.glossary, inputText)} },
+            QJsonObject{ {"role", "system"}, {"content", translateOnlyPrompt(params.targetLang, params.glossary, inputText, params.spokenLanguage)} },
             QJsonObject{ {"role", "user"}, {"content", inputText} },
         };
     }

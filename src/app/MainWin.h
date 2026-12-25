@@ -17,6 +17,7 @@
 #include "services/WorkflowManager.h"
 #include "utils/DownloadText.h"
 #include "ui/controls/ModelComboBox.h"
+#include "app/PendingSwitch.h"
 #include "ui/controls/PermissionNotice.h"
 
 
@@ -179,7 +180,15 @@ private:
     void refreshTranscriptLanguages();
     void applyDictionaryRules(bool full);
     void swapRecognitionAndTarget();
-    void runWhenIdle(const std::function<void()>& apply);
+    // 实时转录页上选了自动识别语言的组合
+    void chooseAutoLanguage(const QString& pair);
+    // 改写自动模式（空串 = 关闭）并让录音、字幕、页面、模型跟上；手动选的语言、模型、翻译设置不动
+    void setAutoLanguage(const QString& pair, bool preload = true);
+    void leaveAutoLanguage(const QString& why);
+    void refreshAutoDownloadProgress();
+    bool autoLanguageBlocked(const AppConfig& config);
+    // resume：正在录音时，切换完是否接着录
+    void runWhenIdle(const std::function<void()>& apply, bool resume = true);
     void resumeDictationAfterSwitch();
 
     bool startDictation();
@@ -188,6 +197,7 @@ private:
     bool m_dictationStopping = false;   // 已按停止，还在识别剩下的句子
     void setDictationIndicator(bool recording);
     void stopDictation();
+    void haltDictation();   // 只停录音；切换语言时用，之后还可能接着录
 
     void setupLanguageCombo();
     void refreshLanguageComboTexts();
@@ -287,7 +297,8 @@ private:
     DictationHistoryModel* m_history = nullptr;   
     bool m_indicatorRecording = false;  
     bool m_loadingSettings = false;
-    std::function<void()> m_pendingSwitch;
+    PendingSwitch m_pendingSwitch;
+    QSet<QString> m_autoDownloads;   // 自动模式这一批在下载（含刚下完）的模型
     bool m_userCancelledInstall = false;
     QHash<QString, QString> m_installFailCause;   // repoId -> 解压失败原因，用于覆盖笼统的"检查网络"提示
     QString m_autoGpuRepoId;   // 切到 GPU 模式时自动下载中的 GPU 版仓库，空 = 没有

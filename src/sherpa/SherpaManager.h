@@ -22,7 +22,7 @@
 #include "SherpaConfig.h"
 
 
-class SherpaManager : public ISherpaModel
+class SherpaManager : public ISherpaRecognizer
 {
     Q_OBJECT
 public:
@@ -30,38 +30,61 @@ public:
     ~SherpaManager();
 
     void loadModel(const AppConfig& config, bool isReload = false);
-    bool reloadModel(const AppConfig& config);
+    bool reloadModel(const AppConfig& config) override;
     void unloadModel();
 
-    void pauseIdleTimer();
-    void resumeIdleTimer();
+    void pauseIdleTimer() override;
+    void resumeIdleTimer() override;
 
-    bool isModelLoaded() const;
+    bool isModelLoaded() const override;
+    bool loadPending() const override;
     QString loadedRepoId() const;
+    QStringList loadedRepoIds() const;     // 自动识别语言模式下还有外语专用模型
     bool isBusy() const;       
     int  pendingCount() const;   
 
 public slots:
-    void loadModelAsync(const AppConfig& config, bool isReload);
-    void transcribeAsync(const QByteArray& pcmData, int sampleRate, std::optional<QString> hotwords = std::nullopt);
-    bool supportsUtteranceHotwords() const { return m_streamHotwords; }
+    void loadModelAsync(const AppConfig& config, bool isReload) override;
+    void transcribeAsync(const QByteArray& pcmData, int sampleRate, std::optional<QString> hotwords = std::nullopt) override;
+    bool supportsUtteranceHotwords() const override { return m_streamHotwords; }
     void shutdown(); 
     void workerLoop(); 
 
 signals:
-    void utteranceTranscribed(bool success, const QString& text, const QString& errorMsg);
     void queueSizeChanged(int pendingCount);
     void loadFailed(const QString& title, const QString& cause);
     void loadProviderResolved(const GpuLoadResult& result);
-    void idleUnloaded();
 
 private:
     void armIdleTimer();
-    bool transcribeSync(const QByteArray& pcmData, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError);
+    // 语种判定要用的识别信息；长录音分段识别时逐段累加
+    struct Detail {
+        QMap<QString, int> tagChars;   // 语种标签 → 带该标签的文字量
+        double logProbSum = 0;
+        int tokens = 0;
+        QString tag() const;           // 文字最多的那个标签
+    };
+    // 一个离线识别器和用它解码时的参数
+    struct Decoder {
+        const sherpa_onnx::cxx::OfflineRecognizer* recognizer = nullptr;
+        DecodeLimit limit;
+        QString repoId;
+        double tailSeconds = 0;        // 音频末尾补的静音
+        Detail* detail = nullptr;
+    };
+
+    // 这两个都在持有 m_recognizerMutex 时调用
+    void loadAutoModels(const AppConfig& config, bool isReload);
+    void releaseRecognizers();
+
+    bool transcribeSync(const QByteArray& pcmData, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError, QString* outLanguage);
+    bool transcribeAuto(const std::vector<float>& samples, int sampleRate, QString* outText, QString* outError, QString* outLanguage);
+    // 超过模型单次上限时分段识别
+    bool decode(const Decoder& decoder, const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError);
     // maxTokens：最多输出多少个 token，0 = 用模型默认值
-    bool transcribeOffline(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError, int maxTokens = 0);
+    bool transcribeOffline(const Decoder& decoder, const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError, int maxTokens = 0);
     bool transcribeOnline(const std::vector<float>& samples, int sampleRate, QString* outText, QString* outError);
-    bool transcribeLong(const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError);
+    bool transcribeLong(const Decoder& decoder, const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError);
 
     enum class TaskType { Transcribe, Load, Unload };
 
@@ -80,6 +103,11 @@ private:
     std::atomic<bool> m_streamHotwords{ false };
     std::unique_ptr<sherpa_onnx::cxx::OfflineRecognizer> m_offlineRecognizer;
     std::unique_ptr<sherpa_onnx::cxx::OnlineRecognizer>  m_onlineRecognizer;
+    // 自动识别语言模式：非空即已按该组合加载，此时 m_offlineRecognizer 是 SenseVoice
+    QString m_autoLanguage;
+    std::unique_ptr<sherpa_onnx::cxx::OfflineRecognizer> m_specialRecognizer;   // en 组合没有
+    DecodeLimit m_specialLimit;
+    QString m_specialRepoId;
 
     SherpaPunctuator* m_punctuator = nullptr;
     std::atomic<bool> m_isLoaded{ false };

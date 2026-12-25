@@ -1924,6 +1924,54 @@
 <context>
     <name>LiveTranscriptWidget</name>
     <message>
+        <source>Models %1%</source>
+        <translation>Models %1%</translation>
+    </message>
+    <message>
+        <source>ZH + English</source>
+        <translation>ZH + English</translation>
+    </message>
+    <message>
+        <source>ZH + Filipino</source>
+        <translation>ZH + Filipino</translation>
+    </message>
+    <message>
+        <source>ZH + Hindi</source>
+        <translation>ZH + Hindi</translation>
+    </message>
+    <message>
+        <source>Auto detect</source>
+        <translation>Auto detect</translation>
+    </message>
+    <message>
+        <source>Chinese + English</source>
+        <translation>Chinese + English</translation>
+    </message>
+    <message>
+        <source>Chinese + Filipino (English mixed)</source>
+        <translation>Chinese + Filipino (English mixed)</translation>
+    </message>
+    <message>
+        <source>Chinese + Hindi (English mixed)</source>
+        <translation>Chinese + Hindi (English mixed)</translation>
+    </message>
+    <message>
+        <source>→ZH · ZH→EN</source>
+        <translation>→ZH · ZH→EN</translation>
+    </message>
+    <message>
+        <source>Automatic language: each sentence is detected on its own. Chinese is translated into English, the other language into Chinese. Nothing is typed into other apps</source>
+        <translation>Automatic language: each sentence is detected on its own. Chinese is translated into English, the other language into Chinese. Nothing is typed into other apps</translation>
+    </message>
+    <message>
+        <source>Automatic language mode always works sentence by sentence</source>
+        <translation>Automatic language mode always works sentence by sentence</translation>
+    </message>
+    <message>
+        <source>Automatic language mode records this device. If none is chosen, it records the recording device from Settings</source>
+        <translation>Automatic language mode records this device. If none is chosen, it records the recording device from Settings</translation>
+    </message>
+    <message>
         <source>Auto listen</source>
         <translation>Auto listen</translation>
     </message>
@@ -2132,6 +2180,18 @@
 </context>
 <context>
     <name>MainWin</name>
+    <message>
+        <source>Download Models</source>
+        <translation>Download Models</translation>
+    </message>
+    <message>
+        <source>Automatic language needs %1 more recognition model(s), about %2 MB. Download now?</source>
+        <translation>Automatic language needs %1 more recognition model(s), about %2 MB. Download now?</translation>
+    </message>
+    <message>
+        <source>请在实时转录页重新选一次自动识别的组合，下载所需模型</source>
+        <translation>Choose the automatic language pair again on the live transcript page to download the models it needs</translation>
+    </message>
     <message>
         <source>Transcription Settings</source>
         <translation>Transcription Settings</translation>
@@ -4809,6 +4869,22 @@ Input: %2</translation>
 </context>
 <context>
     <name>TranscriptLineDelegate</name>
+    <message>
+        <source>ZH</source>
+        <translation>ZH</translation>
+    </message>
+    <message>
+        <source>EN</source>
+        <translation>EN</translation>
+    </message>
+    <message>
+        <source>TL</source>
+        <translation>TL</translation>
+    </message>
+    <message>
+        <source>HI</source>
+        <translation>HI</translation>
+    </message>
     <message>
         <source>Synthesizing</source>
         <translation>Synthesizing</translation>

@@ -3,7 +3,6 @@
 #include <QString>
 #include "config/AppConfig.h"
 #include "TextPolishService.h"
-#include "sherpa/SherpaManager.h"
 #include "TextPostProcessor.h"
 #include "interfaces/workflow_interfaces.h"
 #include "hotword/HotwordSelector.h"
@@ -25,7 +24,7 @@ class TranscriptionService : public ITranscription {
     Q_OBJECT
 public:
     explicit TranscriptionService(QNetworkAccessManager* networkManager, 
-                                  SherpaManager* sherpaManager,
+                                  ISherpaRecognizer* sherpaManager,
                                   TextPolishService* textPolishService,
                                   TranslationService* translationService,
                                   const AppConfig& config,
@@ -45,11 +44,15 @@ public:
         for (const auto& e : entries) terms << e.text;
         m_homophones.setTerms(terms);
     }
-    void setGlossaryProvider(std::function<QList<QPair<QString, QString>>(const QString&)> provider) { m_glossaryProvider = std::move(provider); }
+    // provider 的两个参数：这段文字的源语言代码、目标语言的存储名
+    using GlossaryProvider = std::function<QList<QPair<QString, QString>>(const QString& source, const QString& target)>;
+    void setGlossaryProvider(GlossaryProvider provider) { m_glossaryProvider = std::move(provider); }
     void setHotwordHintProvider(std::function<QString()> provider) { m_hotwordHint = std::move(provider); }
 
     // 识别器对一句话返回空时用实时字幕的流式文字顶上：transcribe 时向 provider 取「这一句」的取值函数，结果回来时再取
     void setStreamTextProvider(std::function<std::function<QString()>()> provider) { m_streamText = std::move(provider); }
+
+    void setTimeoutMsForTest(int ms) { m_timeoutMs = ms; }
 
     void setFileMode(bool on) { m_fileMode = on; }
     bool fileMode() const { return m_fileMode; }
@@ -62,7 +65,7 @@ public:
     // 开始转录前确认 Open WebUI 的翻译模型还在服务端。翻译没开、不是 Open WebUI、列表拿不到时都回 Unknown/Ok，
     // 不拦截；只有"列表拿到了而模型不在里面"回 Missing，由调用方提示用户重选（配置不动）。回调只触发一次
     using ModelCheckCallback = std::function<void(ModelCheck check, const QString& model)>;
-    void checkTranslationModel(ModelCheckCallback done);
+    void checkTranslationModel(ModelCheckCallback done, bool forFile = false);
     QString fileTranslationTarget() const { return m_config.polish.activeTargetLang(); }
     // 请求排队发出（同时在途数有上限）：整部视频、多个文件的句子一次涌进来时，不排队会让本地后端
     // 后面的请求在队列里等满 30 秒超时，云端则撞上限流，这些句子都会没有译文
@@ -83,6 +86,9 @@ private:
         quint64 seq = 0;
         bool fileMode = false;
         std::function<QString()> streamText;   // 空：这一句不用流式文字兜底
+        bool autoLanguage = false;             // 提交时处于自动识别语言模式
+        QString language;                      // 该模式下识别出的语言代码；普通模式为空
+        QString textLanguage;                  // 译过之后交付文字的语言；空 = 还是 language
     };
     struct Result {
         bool success = false;
@@ -90,9 +96,11 @@ private:
         bool fileMode = false;
         QString sourceText;
         quint64 seq = 0;
+        QString language;
     };
     // 网络请求无响应时的兜底，否则一句卡住会挡住后面所有结果；要长于上传加 Gladia 最多约 60 秒的轮询
     static constexpr int kNetworkTimeoutMs = 150 * 1000;
+    int m_timeoutMs = kNetworkTimeoutMs;   // 只有测试会改
 
     void finish(const Ticket& t, bool success, const QString& rawText, const QString& errorMsg);
     void completeResult(const Ticket& t, bool success, const QString& rawText,
@@ -104,17 +112,21 @@ private:
     void submitGladiaTranscription(const QString &audioUrl, const Ticket& t);
     void pollGladiaResult(const QString &resultUrl, int attempt, const Ticket& t);
     void transcribeGemini(const QByteArray &wavBytes, const Ticket& t);
-    void onSherpaTranscribed(bool ok, const QString& text, const QString& err);
+    void onSherpaTranscribed(bool ok, const QString& text, const QString& err, const QString& language);
     void runAiStages(const Ticket& t, const QString& text);
+    // 自动识别语言模式：中文译成英语，其它语言译成简体中文
+    void runAutoTranslation(const Ticket& t, const QString& text);
     void runAiPolish(const Ticket& t);
     void onAiPolishDone(const Ticket& t, bool ok, const QString& polished, const QString& error);
     void runAiTranslation(const Ticket& t);
     void onAiTranslateDone(const Ticket& t, bool ok, const QString& translated, const QString& error);
     void finishAiJob(const Ticket& t, const QString& text, bool translated);
-    void showSourceFirst(quint64 seq, const QString& text);
+    void showSourceFirst(quint64 seq, const QString& text, const QString& language = {});
 
     static QByteArray buildWavBytes(const QByteArray& pcmData, int sampleRate, int channels, int bitsPerSample);
-    QString postProcess(const QString &rawText, bool fileMode);
+    // language 是这段文字的语言，决定怎么加标点；空 = 手动选的识别语言
+    // translated：文字是译文，“嗯”“啊”是对方说的话，不当口头语删
+    QString postProcess(const QString &rawText, bool fileMode, const QString &language, bool translated);
 
     TextPostProcessor* m_textProcessor;
     bool m_fileMode = false;
@@ -135,7 +147,8 @@ private:
     HomophoneMatcher m_homophones;
     std::function<QString()> m_hotwordHint;
     std::function<std::function<QString()>()> m_streamText;
-    std::function<QList<QPair<QString, QString>>(const QString&)> m_glossaryProvider;
+    GlossaryProvider m_glossaryProvider;
+    QString configuredSourceCode() const;
 
     // 云端 AI 阶段进行中的句子：回调与超时兜底谁先 take 谁收尾，迟到的一方直接忽略
     AiJobTracker m_aiJobs;
@@ -156,5 +169,5 @@ private:
     QNetworkAccessManager* m_manager;
     TextPolishService* m_textPolishService;
     TranslationService* m_translationService;
-    SherpaManager *m_sherpaManager;
+    ISherpaRecognizer *m_sherpaManager;
 };

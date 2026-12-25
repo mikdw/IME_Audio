@@ -10,14 +10,14 @@
 #include "utils/Logger.h"
 
 SpeechSegmenter::SpeechSegmenter(const AppConfig& config, int sampleRate, QObject* parent)
-    : QObject(parent), m_config(config), m_sampleRate(sampleRate),
+    : QObject(parent), m_config(config), m_sampleRate(sampleRate), m_silenceMs(config.effectiveSilenceTimeoutMs()),
       m_history(static_cast<int64_t>(config.audio.maxSegmentMs + SpeechSpanTracker::kHistoryMarginMs) * sampleRate / 1000),
       m_tracker(trackerSettings())
 {}
 
 SpeechSpanTracker::Settings SpeechSegmenter::trackerSettings() const
 {
-    return { m_sampleRate, m_config.audio.silenceTimeoutMs, m_config.audio.maxSegmentMs, m_config.audio.minRecordMs };
+    return { m_sampleRate, m_silenceMs.load(), m_config.audio.maxSegmentMs, m_config.audio.minRecordMs };
 }
 
 void SpeechSegmenter::reloadDetector()
@@ -32,7 +32,7 @@ void SpeechSegmenter::reloadDetector()
     sherpa_onnx::cxx::VadModelConfig vadConfig;
     vadConfig.silero_vad.model = vadPath.toStdString();
     vadConfig.silero_vad.threshold = static_cast<float>(m_config.audio.voiceThreshold) / 1000;
-    vadConfig.silero_vad.min_silence_duration = static_cast<float>(m_config.audio.silenceTimeoutMs) / 1000;
+    vadConfig.silero_vad.min_silence_duration = static_cast<float>(m_silenceMs.load()) / 1000;
     vadConfig.silero_vad.min_speech_duration = static_cast<float>(m_config.audio.minRecordMs) / 1000;
     const int segmentLimitMs = m_config.audio.maxSegmentMs;
     vadConfig.silero_vad.max_speech_duration = static_cast<float>(segmentLimitMs) / 1000 + 5.0f;
@@ -70,7 +70,7 @@ void SpeechSegmenter::reloadDetector()
     m_tracker = SpeechSpanTracker(trackerSettings());
     updateSpeaking();
     LOG_DEBUG(QString("VAD Model update successful (threshold=%1, silence=%2ms, sampleRate=%3)")
-                  .arg(vadConfig.silero_vad.threshold).arg(m_config.audio.silenceTimeoutMs).arg(m_config.audio.sampleRate));
+                  .arg(vadConfig.silero_vad.threshold).arg(m_silenceMs.load()).arg(m_config.audio.sampleRate));
 }
 
 void SpeechSegmenter::processChunk(const QByteArray chunk, qint64 position)

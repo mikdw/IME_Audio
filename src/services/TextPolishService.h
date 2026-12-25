@@ -24,6 +24,7 @@ public:
         std::function<void()> onSent;           // 仅 Ollama：请求真正发出时（重试时会再调一次）
         std::function<void(int)> onHttpStatus;   // 仅 Ollama：收到结果前先告知状态码（没收到回复为 0）
         QString targetLang;
+        QString spokenLanguage;       // 只翻译时：原文是对话里的一句话，填它的语言代码（zh / en / tl / hi）；空 = 不说明
         QString style;
         QString customPrompt;
         QString replaceRules;

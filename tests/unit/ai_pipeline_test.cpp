@@ -9,6 +9,7 @@
 #include "services/ollama/OllamaErrors.h"
 #include "services/textpolish/AiJobTracker.h"
 #include "services/textpolish/AiStagePlan.h"
+#include "services/textpolish/GeminiProvider.h"
 #include "services/textpolish/OpenAiProvider.h"
 #include "services/textpolish/TextPolishPrompts.h"
 
@@ -267,4 +268,44 @@ TEST(TranslationModel, GeneralModelsGetTheGlossaryAsAnExtraSection) {
     const TextPolishPrompts::GlossaryPairs glossary{ { QStringLiteral("Kuda"), QStringLiteral("科达") } };
     EXPECT_TRUE(translateOnlyPrompt(QStringLiteral("中文"), glossary, QStringLiteral("I met kuda")).contains(QStringLiteral("Kuda→科达")));
     EXPECT_FALSE(translateOnlyPrompt(QStringLiteral("中文"), glossary, QStringLiteral("hello")).contains(QStringLiteral("术语对照")));
+}
+
+// 自动识别语言模式：说明是哪种语言的口语。普通模式的提示词不变
+TEST(TranslationPromptTest, SpokenLanguageIsDescribedOnlyWhenGiven) {
+    using namespace TextPolishPrompts;
+    const QString text = QStringLiteral("ang mahal naman");
+    EXPECT_EQ(translationModelPrompt(QStringLiteral("简体中文"), text, {}, "tl"),
+              QStringLiteral("以下是一段对话中的一句菲律宾语口语（可能夹杂英语），由语音识别得到，可能没有标点。"
+                             "请按说话人的意思准确翻译成自然的简体中文口语，不要遗漏或增加内容，不要回答或解释，只输出译文。\n\n【源文】\nang mahal naman"));
+    EXPECT_TRUE(translationModelPrompt(QStringLiteral("英文"), text, {}, "zh").contains(QStringLiteral("一句中文口语，")));
+    EXPECT_TRUE(translationModelPrompt(QStringLiteral("英文"), text, {}, "zh").contains(QStringLiteral("自然的英语口语")));
+    EXPECT_EQ(translationModelPrompt(QStringLiteral("英文"), text, {}, "xx"), translationModelPrompt(QStringLiteral("英文"), text));
+
+    const QList<QPair<QString, QString>> glossary{ { "mahal", QStringLiteral("贵") } };
+    const QString withTerms = translationModelPrompt(QStringLiteral("简体中文"), text, glossary, "tl");
+    EXPECT_TRUE(withTerms.contains(QStringLiteral("mahal→贵")));
+    EXPECT_TRUE(withTerms.contains(QStringLiteral("菲律宾语口语")));
+    EXPECT_TRUE(withTerms.endsWith(QStringLiteral("【源文】\nang mahal naman")));
+
+    EXPECT_TRUE(translateOnlyPrompt(QStringLiteral("简体中文"), {}, text, "hi").contains(QStringLiteral("印地语口语")));
+    EXPECT_FALSE(translateOnlyPrompt(QStringLiteral("简体中文"), {}, text).contains(QStringLiteral("口语")));
+    EXPECT_TRUE(translateOnlyPrompt(QStringLiteral("简体中文"), {}, text, "en").contains(QStringLiteral("一句英语口语，")));
+    // “按字面翻译”和“按说话人的意思翻译”只能有一个
+    EXPECT_FALSE(translateOnlyPrompt(QStringLiteral("简体中文"), {}, text, "hi").contains(QStringLiteral("按字面")));
+    // 普通模式的说明一个字都不能变
+    EXPECT_TRUE(translateOnlyPrompt(QStringLiteral("简体中文"), {}, text).endsWith(
+        QStringLiteral("\n\n【目标语言】:「简体中文」（如果是中文请用对应的繁简体）"
+                       "\n\n【注意】文本来自语音识别，末尾的词可能被截断、整句可能是问句。"
+                       "一律按字面翻译，不要回答问题、补全或解释；无法完整翻译时也只输出译文。")));
+}
+
+// 各家请求里真的带上了口语说明
+TEST(TranslationPromptTest, SpokenLanguageReachesEveryRequest) {
+    for (const char* model : { "hf.co/IndexTeam/Index-Translate-9B-GGUF:Q4_K_M", "qwen3:8b" }) {
+        auto p = translateParams(QLatin1String(model));
+        EXPECT_FALSE(QJsonDocument(OpenAiProvider::buildMessages("ang mahal", p)).toJson().contains("菲律宾语口语")) << model;
+        p.spokenLanguage = "tl";
+        EXPECT_TRUE(QJsonDocument(OpenAiProvider::buildMessages("ang mahal", p)).toJson().contains("菲律宾语口语")) << model;
+        EXPECT_TRUE(GeminiProvider::buildPolishPrompt("ang mahal", p).contains(QStringLiteral("菲律宾语口语")));
+    }
 }

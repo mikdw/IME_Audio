@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include "ui/controls/ThemedIcon.h"
 #include <QAction>
+#include <QActionGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QSettings>
@@ -162,7 +163,8 @@ void LiveTranscriptWidget::setupUi()
         "QFrame#lang_pill QPushButton#lang_swap { background: palette(highlight); border-radius: 0; padding: 0; }"
         "QFrame#lang_pill QPushButton#lang_swap:hover { background: palette(highlight); }"
         "QFrame#lang_pill QPushButton#lang_swap:pressed { background: palette(dark); }"
-        "QFrame#lang_pill QPushButton#lang_swap:disabled { background: palette(midlight); }"));
+        "QFrame#lang_pill QPushButton#lang_swap:disabled { background: palette(midlight); }"
+        "QFrame#lang_pill QPushButton#lang_target[autoMode=\"true\"] { color: palette(window-text); background: transparent; }"));
     auto* pillLayout = new QHBoxLayout(pill);
     pillLayout->setContentsMargins(0, 0, 0, 0);
     pillLayout->setSpacing(0);
@@ -576,19 +578,20 @@ void LiveTranscriptWidget::appendUtterance(const QString& text, const QString& t
     dictationModel()->add(text, time.time(), translation);
 }
 
-void LiveTranscriptWidget::appendPending(quint64 seq, const QString& sourceText)
+void LiveTranscriptWidget::appendPending(quint64 seq, const QString& sourceText, const QString& language)
 {
-    dictationModel()->addPending(seq, sourceText, QTime::currentTime());
+    dictationModel()->addPending(seq, sourceText, QTime::currentTime(), language);
 }
 
-void LiveTranscriptWidget::completePending(quint64 seq, const QString& sourceText, const QString& finalText)
+void LiveTranscriptWidget::completePending(quint64 seq, const QString& sourceText, const QString& finalText,
+                                           const QString& language)
 {
     const QString translation = (!finalText.isEmpty() && finalText != sourceText) ? finalText : QString();
     if (dictationModel()->completePending(seq, sourceText, translation)) return;
     // 等译文期间模式变了（单栏与双栏互换），原文那一行在另一个稿子里
     TranscriptLineModel* other = dictationModel() == m_model ? m_mineModel : m_model;
     if (other->completePending(seq, sourceText, translation) || sourceText.isEmpty()) return;
-    dictationModel()->add(sourceText, QTime::currentTime(), translation, seq);
+    dictationModel()->add(sourceText, QTime::currentTime(), translation, seq, language);
 }
 
 void LiveTranscriptWidget::setVoiceColumnVisible(bool visible)
@@ -612,7 +615,7 @@ void LiveTranscriptWidget::setRecording(bool recording)
 {
     // 只有“听对方”在录时听写工作流是空闲的，设置锁不会管它，这里一起禁用；
     // 放在提前返回之前：设置锁解开时可能另一条通道还在录
-    m_autoListenCheck->setEnabled(!recording);
+    m_autoListenCheck->setEnabled(!recording && m_autoPair.isEmpty());
     if (m_recording == recording) return;
     m_recording = recording;
     updateButtons();
@@ -921,7 +924,10 @@ void LiveTranscriptWidget::positionLanguagePill()
     const auto labelWidth = [&](const QString& pattern, const QString& name) {
         return fm.horizontalAdvance(pattern.arg(name) + QStringLiteral(" \u25BE")) + kLanguageLabelPadding;
     };
-    const int needed = qMax(labelWidth(tr("Me: %1"), m_sourceName), labelWidth(tr("Them: %1"), m_targetName));
+    const int needed = m_autoPair.isEmpty()
+        ? qMax(labelWidth(tr("Me: %1"), m_sourceName), labelWidth(tr("Them: %1"), m_targetName))
+        : qMax(labelWidth(QStringLiteral("%1"), autoPairName()),
+               labelWidth(QStringLiteral("%1"), tr("\u2192ZH \u00B7 ZH\u2192EN")));
     const int narrowest = needed <= wide ? qMax(needed, kMinLanguageButtonWidth) : kMinLanguageButtonWidth;
     const bool wrapped = compact || pillWidth(UiFont::scale() > 1.0 ? narrowest : wide) > right - left;
     if (wrapped) buttonWidth = narrowed(compact ? right - left : width() - 2 * kBarSideMargin);
@@ -964,12 +970,63 @@ void LiveTranscriptWidget::refreshSwapIcon()
 
 void LiveTranscriptWidget::setTranslationEnabled(bool enabled)
 {
-    m_targetBtn->setEnabled(enabled);
-    m_swapBtn->setEnabled(enabled);
-    refreshSwapIcon();
-    if (m_translationEnabled == enabled) return;
+    const bool changed = m_translationEnabled != enabled;
     m_translationEnabled = enabled;
-    fillSpeakTargets();
+    applyLanguageControls();
+    if (changed) fillSpeakTargets();
+}
+
+void LiveTranscriptWidget::setAutoLanguage(const QString& pair)
+{
+    if (m_autoPair == pair) return;
+    m_autoPair = pair;
+    applyLanguageControls();
+    updateLanguageLabels();
+    positionLanguagePill();
+}
+
+void LiveTranscriptWidget::setAutoDownloadProgress(int percent)
+{
+    if (m_autoDownload == percent) return;
+    m_autoDownload = percent;
+    updateLanguageLabels();
+}
+
+QString LiveTranscriptWidget::autoPairName() const
+{
+    if (m_autoDownload >= 0) return tr("Models %1%").arg(m_autoDownload);
+    // 按钮放不下全称，省略掉的会正好是外语名，所以“中文”用短写
+    if (m_autoPair == QLatin1String("en")) return tr("ZH + English");
+    if (m_autoPair == QLatin1String("tl")) return tr("ZH + Filipino");
+    return tr("ZH + Hindi");
+}
+
+void LiveTranscriptWidget::applyLanguageControls()
+{
+    const bool autoMode = !m_autoPair.isEmpty();
+    // 自动模式下译向由每句话的语言决定，没有可选的目标语言，也没有可交换的两端
+    // 自动模式下右边这个按钮不能点，但写的是译向，要看得清，不能用停用的浅灰色
+    if (m_targetBtn->property("autoMode").toBool() != autoMode) {
+        m_targetBtn->setProperty("autoMode", autoMode);
+        m_targetBtn->style()->unpolish(m_targetBtn);
+        m_targetBtn->style()->polish(m_targetBtn);
+    }
+    m_targetBtn->setEnabled(m_translationEnabled && !autoMode);
+    m_swapBtn->setEnabled(m_translationEnabled && !autoMode);
+    refreshSwapIcon();
+    const QString explain = tr("Automatic language: each sentence is detected on its own. Chinese is translated into English, "
+                               "the other language into Chinese. Nothing is typed into other apps");
+    m_sourceBtn->setToolTip(autoMode ? explain : tr("The language you speak. What they say is translated into it"));
+    m_targetBtn->setToolTip(autoMode ? explain : tr("The language they speak. What you say or type is translated into it"));
+    m_swapBtn->setToolTip(tr("Swap my language and their language"));
+    // 自动模式总是逐句断句，开关此时不起作用；不改它的勾选状态
+    m_autoListenCheck->setEnabled(!autoMode && !m_recording);
+    m_autoListenCheck->setToolTip(autoMode
+        ? tr("Automatic language mode always works sentence by sentence")
+        : tr("On: each sentence is transcribed and translated as soon as you finish it. Off: everything is processed after you stop"));
+    m_listenCombo->setToolTip(autoMode
+        ? tr("Automatic language mode records this device. If none is chosen, it records the recording device from Settings")
+        : tr("Input device that carries the other side's voice"));
 }
 
 void LiveTranscriptWidget::setLanguagePair(const QString& source, const QString& target)
@@ -982,6 +1039,14 @@ void LiveTranscriptWidget::setLanguagePair(const QString& source, const QString&
 
 void LiveTranscriptWidget::updateLanguageLabels()
 {
+    if (!m_autoPair.isEmpty()) {
+        const QFontMetrics fm((m_sourceBtn->ensurePolished(), m_sourceBtn->font()));
+        const QString arrow = QStringLiteral(" \u25BE");
+        const int room = m_sourceBtn->minimumWidth() - kLanguageLabelPadding;
+        m_sourceBtn->setText(fm.elidedText(autoPairName(), Qt::ElideRight, room - fm.horizontalAdvance(arrow)) + arrow);
+        m_targetBtn->setText(fm.elidedText(tr("\u2192ZH \u00B7 ZH\u2192EN"), Qt::ElideRight, room));
+        return;
+    }
     if (m_sourceName.isEmpty() && m_targetName.isEmpty()) return;
     const QString arrow = QStringLiteral(" \u25BE");
     m_sourceBtn->ensurePolished();
@@ -1022,10 +1087,43 @@ QString LiveTranscriptWidget::chooseLanguage(QWidget* anchor, const QList<Langua
     return chosen ? chosen->data().toString() : QString();
 }
 
+void LiveTranscriptWidget::fillSourceMenu(QMenu& menu)
+{
+    auto* group = new QActionGroup(&menu);
+    const auto add = [&menu, group](const QString& text, bool checked) {
+        QAction* a = menu.addAction(text);
+        a->setCheckable(true);
+        group->addAction(a);
+        a->setChecked(checked);
+        return a;
+    };
+    // addSection 的标题在 Fusion 样式下画不出来，用一个不可点的条目当小标题
+    menu.addAction(tr("Auto detect"))->setEnabled(false);
+    const struct { const char* pair; QString text; } pairs[] = {
+        { "en", tr("Chinese + English") },
+        { "tl", tr("Chinese + Filipino (English mixed)") },
+        { "hi", tr("Chinese + Hindi (English mixed)") },
+    };
+    for (const auto& p : pairs) {
+        const QString pair = QLatin1String(p.pair);
+        QAction* a = add(p.text, m_autoPair == pair);
+        a->setData(pair);
+        connect(a, &QAction::triggered, this, [this, pair]() { emit autoLanguageChosen(pair); });
+    }
+    menu.addSeparator();
+    for (const LanguageChoice& c : std::as_const(m_sourceChoices)) {
+        const QString key = c.key;
+        QAction* a = add(c.text, m_autoPair.isEmpty() && key == m_sourceKey);
+        a->setData(key);
+        connect(a, &QAction::triggered, this, [this, key]() { emit sourceLanguageChosen(key); });
+    }
+}
+
 void LiveTranscriptWidget::pickSourceLanguage()
 {
-    const QString key = chooseLanguage(m_sourceBtn, m_sourceChoices, m_sourceKey);
-    if (!key.isEmpty()) emit sourceLanguageChosen(key);
+    QMenu menu(this);
+    fillSourceMenu(menu);
+    menu.exec(m_sourceBtn->mapToGlobal(QPoint(0, m_sourceBtn->height())));
 }
 
 void LiveTranscriptWidget::pickTargetLanguage()
@@ -1045,13 +1143,9 @@ void LiveTranscriptWidget::updateCopyButtonWidth()
 
 void LiveTranscriptWidget::retranslateUi()
 {
-    m_sourceBtn->setToolTip(tr("The language you speak. What they say is translated into it"));
-    m_swapBtn->setToolTip(tr("Swap my language and their language"));
-    m_targetBtn->setToolTip(tr("The language they speak. What you say or type is translated into it"));
     m_injectCheck->setLabelText(tr("Also type into the foreground window"));
     m_injectCheck->setToolTip(tr("Turn off when you are typing yourself, so the transcript only goes here"));
     m_autoListenCheck->setLabelText(tr("Auto listen"));
-    m_autoListenCheck->setToolTip(tr("On: each sentence is transcribed and translated as soon as you finish it. Off: everything is processed after you stop"));
     m_timestampCheck->setLabelText(tr("Timestamps"));
     m_timestampCheck->setToolTip(tr("Show the time of each line and include it when copying all or exporting"));
     m_speakHandle->setToolTip(tr("Type text to read aloud"));
@@ -1064,10 +1158,14 @@ void LiveTranscriptWidget::retranslateUi()
     updateCopyButtonWidth();
     m_listenTitle->setText(tr("They say"));
     m_mineTitle->setText(tr("I say"));
-    m_listenCombo->setToolTip(tr("Input device that carries the other side's voice"));
     if (m_listenCombo->count() > 0) m_listenCombo->setItemText(0, tr("Choose the other side's audio"));
     m_exportBtn->setText(tr("Export"));
     m_clearBtn->setText(tr("Clear"));
     m_placeholder->setText(tr("Each sentence appears here on its own line as you speak. Click to select lines (Ctrl/Shift+click for several, drag a box on empty space), double-click a text to edit it, right-click to copy."));
+    applyLanguageControls();
+    updateLanguageLabels();
+    // 语言标签的宽度跟界面语言走，行高要重量
+    m_list->doItemsLayout();
+    m_mineList->doItemsLayout();
     updateButtons();
 }

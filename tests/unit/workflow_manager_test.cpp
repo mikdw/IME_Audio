@@ -38,8 +38,9 @@ public:
     void transcribe(const QByteArray&, int, int, int) override { ++transcribeCalls; }
     std::optional<quint64> nextSequence() const override { return sequence; }
     std::optional<quint64> sequence;
-    void emitPending(quint64 seq) { emit transcriptionPending(seq, "source"); }
-    void emitTranslated(quint64 seq) { emit transcriptionTranslated(seq, "source", "done"); }
+    void emitPending(quint64 seq) { emit transcriptionPending(seq, "source", language); }
+    void emitTranslated(quint64 seq) { emit transcriptionTranslated(seq, "source", "done", language); }
+    QString language;
     void emitFinished(bool ok, const QString& finalText = "txt") {
         emit transcriptionFinished(ok, ok ? "raw" : "err", finalText, ok ? "" : "boom");
     }
@@ -53,14 +54,17 @@ public:
     bool reloadModel(const AppConfig&) override { ++reloadCalls; return reloadReturns; }
     void loadModelAsync(const AppConfig&, bool) override { ++loadAsyncCalls; }
     bool isModelLoaded() const override { return loaded; }
+    bool loadPending() const override { return pendingLoad; }
     void pauseIdleTimer() override { ++pauseIdleCalls; }
     void resumeIdleTimer() override { ++resumeIdleCalls; }
 
 
-    void emitModelLoadFinished(bool ok) { emit modelLoadFinished(ok); }
+    void emitModelLoadFinished(bool ok) { loaded = ok; emit modelLoadFinished(ok); }
+    void emitStaleLoadFinished(bool ok) { emit modelLoadFinished(ok); }
 
     bool reloadReturns = true;   // true=发起了异步加载（需等 modelLoadFinished）
     bool loaded = true;
+    bool pendingLoad = false;
     int reloadCalls = 0;
     int loadAsyncCalls = 0;
     int pauseIdleCalls = 0;
@@ -211,6 +215,29 @@ TEST_F(WorkflowManagerTest, Stop_FromTranscribingThenFlush) {
     EXPECT_EQ(wf->state(), WorkflowState::Stopping);
     trans->emitFinished(true);
     EXPECT_EQ(wf->state(), WorkflowState::Idle);
+}
+
+// 预加载没完又换了模型就开始录音：先完成的是上一次的加载，不能当成这一次的失败而中止
+TEST_F(WorkflowManagerTest, EarlierLoadFinishingDoesNotAbortTheRecording) {
+    sherpa->loaded = false;
+    sherpa->pendingLoad = true;
+    wf->start();
+    sherpa->emitModelLoadFinished(false);
+    EXPECT_EQ(wf->state(), WorkflowState::Loading);
+    sherpa->emitModelLoadFinished(true);
+    EXPECT_EQ(wf->state(), WorkflowState::Loading);
+    sherpa->pendingLoad = false;
+    sherpa->emitModelLoadFinished(true);
+    EXPECT_EQ(wf->state(), WorkflowState::Recording);
+}
+
+// 界面卡过一阵，两次加载都完成了才轮到处理第一条通知：以现在的模型为准
+TEST_F(WorkflowManagerTest, StaleLoadResultDoesNotDecide) {
+    sherpa->loaded = false;
+    wf->start();
+    sherpa->loaded = true;
+    sherpa->emitStaleLoadFinished(false);
+    EXPECT_EQ(wf->state(), WorkflowState::Recording);
 }
 
 // T5 Loading 中停止：modelLoadFinished 被忽略
@@ -691,4 +718,54 @@ TEST_F(WorkflowSettleTest, RecognizedTextCarriesTheSentenceId) {
     trans->emitPending(5);   // 要翻译的句子：原文先到
     trans->emitFinished(true);
     EXPECT_EQ(recognized, (QList<std::pair<quint64, QString>>{ { accepted[0], "source" }, { accepted[0], "raw" } }));
+}
+
+TEST_F(WorkflowManagerTest, AutoLanguageNeverInjectsNorOffersToFilter) {
+    config.sherpa.autoLanguage = "tl";
+    QStringList injected, offered, results;
+    wf->setInjector([&](const QString& t) { injected << t; return true; });
+    wf->setInjectFilter([&](const QString& t) { offered << t; return false; });
+    QObject::connect(wf, &WorkflowManager::transcriptionResultReady, [&](const QString& t) { results << t; });
+    wf->start();
+    sherpa->emitModelLoadFinished(true);
+    rec->emitUtteranceReady();
+    trans->emitFinished(true, "hello");
+    wf->stop();
+    EXPECT_TRUE(injected.isEmpty());
+    EXPECT_TRUE(offered.isEmpty());
+    EXPECT_EQ(results, QStringList{ "hello" });   // 历史记录照旧
+}
+
+TEST_F(WorkflowManagerTest, AutoLanguageDoesNotHoldIncompleteSentences) {
+    config.sherpa.autoLanguage = "en";
+    QStringList results;
+    wf->setCompletionScorer([](const QString&) { return 0.0f; });
+    QObject::connect(wf, &WorkflowManager::transcriptionResultReady, [&](const QString& t) { results << t; });
+    wf->start();
+    sherpa->emitModelLoadFinished(true);
+    rec->emitUtteranceReady();
+    trans->emitFinished(true, "and");
+    EXPECT_EQ(results, QStringList{ "and" });
+}
+
+// 自动模式按连续监听断句：单次模式的设置下转完一句也继续听
+TEST_F(WorkflowManagerTest, AutoLanguageKeepsListeningAfterAnUtterance) {
+    config.sherpa.autoLanguage = "en";
+    wf->start();
+    sherpa->emitModelLoadFinished(true);
+    rec->emitUtteranceReady();
+    trans->emitFinished(true);
+    EXPECT_EQ(wf->state(), WorkflowState::Recording);
+}
+
+TEST_F(WorkflowManagerTest, SentenceLanguageIsForwarded) {
+    QStringList seen;
+    QObject::connect(wf, &WorkflowManager::utterancePending,
+                     [&](quint64, const QString&, const QString& language) { seen << "pending " + language; });
+    QObject::connect(wf, &WorkflowManager::utteranceTranslated,
+                     [&](quint64, const QString&, const QString&, const QString& language) { seen << "translated " + language; });
+    trans->language = "tl";
+    trans->emitPending(1);
+    trans->emitTranslated(1);
+    EXPECT_EQ(seen, (QStringList{ "pending tl", "translated tl" }));
 }

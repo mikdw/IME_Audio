@@ -1924,6 +1924,54 @@
 <context>
     <name>LiveTranscriptWidget</name>
     <message>
+        <source>Models %1%</source>
+        <translation>下载模型 %1%</translation>
+    </message>
+    <message>
+        <source>ZH + English</source>
+        <translation>中 + 英语</translation>
+    </message>
+    <message>
+        <source>ZH + Filipino</source>
+        <translation>中 + 菲律宾语</translation>
+    </message>
+    <message>
+        <source>ZH + Hindi</source>
+        <translation>中 + 印地语</translation>
+    </message>
+    <message>
+        <source>Auto detect</source>
+        <translation>自动识别</translation>
+    </message>
+    <message>
+        <source>Chinese + English</source>
+        <translation>中文 + 英语</translation>
+    </message>
+    <message>
+        <source>Chinese + Filipino (English mixed)</source>
+        <translation>中文 + 菲律宾语（可夹英语）</translation>
+    </message>
+    <message>
+        <source>Chinese + Hindi (English mixed)</source>
+        <translation>中文 + 印地语（可夹英语）</translation>
+    </message>
+    <message>
+        <source>→ZH · ZH→EN</source>
+        <translation>外→中 · 中→英</translation>
+    </message>
+    <message>
+        <source>Automatic language: each sentence is detected on its own. Chinese is translated into English, the other language into Chinese. Nothing is typed into other apps</source>
+        <translation>自动识别语言：逐句判断。中文译成英语，另一种语言译成中文。不会输入到其他软件</translation>
+    </message>
+    <message>
+        <source>Automatic language mode always works sentence by sentence</source>
+        <translation>自动识别语言模式下总是逐句处理</translation>
+    </message>
+    <message>
+        <source>Automatic language mode records this device. If none is chosen, it records the recording device from Settings</source>
+        <translation>自动识别语言模式录这个设备；没有选时录设置里的录音设备</translation>
+    </message>
+    <message>
         <source>Auto listen</source>
         <translation>自动监听</translation>
     </message>
@@ -2132,6 +2180,18 @@
 </context>
 <context>
     <name>MainWin</name>
+    <message>
+        <source>Download Models</source>
+        <translation>下载模型</translation>
+    </message>
+    <message>
+        <source>Automatic language needs %1 more recognition model(s), about %2 MB. Download now?</source>
+        <translation>自动识别语言还需要 %1 个识别模型，约 %2 MB。现在下载吗？</translation>
+    </message>
+    <message>
+        <source>请在实时转录页重新选一次自动识别的组合，下载所需模型</source>
+        <translation>请在实时转录页重新选一次自动识别的组合，下载所需模型</translation>
+    </message>
     <message>
         <source>Transcription Settings</source>
         <translation>转录设置</translation>
@@ -4809,6 +4869,22 @@ Input: %2</source>
 </context>
 <context>
     <name>TranscriptLineDelegate</name>
+    <message>
+        <source>ZH</source>
+        <translation>中</translation>
+    </message>
+    <message>
+        <source>EN</source>
+        <translation>英</translation>
+    </message>
+    <message>
+        <source>TL</source>
+        <translation>菲</translation>
+    </message>
+    <message>
+        <source>HI</source>
+        <translation>印</translation>
+    </message>
     <message>
         <source>Synthesizing</source>
         <translation>合成中</translation>

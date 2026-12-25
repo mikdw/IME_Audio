@@ -104,6 +104,8 @@ bool FileTranscriptionPipeline::start(const Job& job)
     if (m_active || job.row < 0 || job.path.isEmpty()) return false;
 
     m_job = job;
+    // 文件转录不受自动识别语言模式影响，用手动选的语言和模型
+    m_job.config.sherpa.autoLanguage.clear();
     m_active = true;
     m_cancelled = false;
     m_waitingSegment = false;
@@ -377,7 +379,8 @@ void FileTranscriptionPipeline::onSegmentsReady()
             return;
         }
         m_sherpa->pauseIdleTimer();
-        if (!m_sherpa->isModelLoaded()) m_sherpa->loadModelAsync(m_job.config, false);
+        // 只看有没有加载不够：此刻装着的可能是自动识别语言模式的模型
+        m_sherpa->reloadModel(m_job.config);
     }
     setState(State::Transcribing, 0, m_segments.size());
     transcribeNext();

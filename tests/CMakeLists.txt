@@ -123,6 +123,9 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/window_font_fitter_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/live_tail_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/dedicated_ollama_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/auto_language_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/auto_language_translation_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/auto_language_ui_test.cpp
 )
 
 # Production translation units needed by the hermetic tests (logic decoupling:
@@ -165,6 +168,11 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/hotword/HomophoneMatcher.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/eou/EouTokenizer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/TextPostProcessor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/sherpa/AutoLanguage.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/AutoModeRules.cpp
+    # 转录服务：识别器经 ISherpaRecognizer 注入假实现，不需要 sherpa 运行库（Q_OBJECT，.h 交给 AUTOMOC）
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/TranscriptionService.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/TranscriptionService.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/PcmConvert.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/TtsVoices.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/call/VirtualCable.cpp

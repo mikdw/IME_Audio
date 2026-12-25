@@ -2,8 +2,10 @@
 #include <QMap>
 #include <QString>
 #include <QKeySequence>
+#include <algorithm>
 #include "utils/AppPaths.h"
 #include "translation/LanguageRouting.h"
+#include "sherpa/AutoLanguage.h"
 
 // macOS 上 Qt 把 Ctrl 映射为 ⌘，Ctrl+Alt+Y 会与应用级快捷键冲突；⌃⌥Y 不占用系统绑定
 #ifdef Q_OS_MACOS
@@ -42,6 +44,8 @@ struct SherpaConfig {
     QString localModelRepoId;
     QString hotwords;
     float hotscores = 1.5;
+    // 自动识别语言模式的组合（见 AutoLanguage）：空串 = 关闭。不改写上面手动选的语言和模型
+    QString autoLanguage;
 };
 
 enum class AiEngine {
@@ -160,6 +164,18 @@ struct AppConfig {
     QString uiFontFamily;            // 空串表示默认字体
     int uiFontSize = kUiFontBaseSize;
     bool skipUpdateReminder = false;  
+
+    // 自动识别语言模式只用本地模型，换成云端识别后端时不生效
+    bool autoLanguageActive() const {
+        return backend == AsrBackendKind::Sherpa && AutoLanguage::isPair(sherpa.autoLanguage);
+    }
+    // 按这两个值做决定的地方都走下面的取值函数；设置界面读写的仍是原字段。
+    // 自动模式下两边轮流说话，停顿长了两种语言会并进一句，所以断句静音封顶 500 毫秒，且总是边听边断句
+    static constexpr int kAutoLanguageSilenceMs = 500;
+    int effectiveSilenceTimeoutMs() const {
+        return autoLanguageActive() ? std::min(audio.silenceTimeoutMs, kAutoLanguageSilenceMs) : audio.silenceTimeoutMs;
+    }
+    bool effectiveContinuousMode() const { return autoLanguageActive() || continuousMode.load(); }
 
     AppConfig() = default;
     AppConfig(const AppConfig& other) { *this = other; }
