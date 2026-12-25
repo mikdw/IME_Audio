@@ -3,10 +3,12 @@
 #include <QString>
 #include <QStringList>
 #include <QNetworkAccessManager>
+#include <QPointer>
 #include <functional>
 #include <memory>
 #include <utility>
 #include "config/AppConfig.h"
+#include "services/ollama/DedicatedOllama.h"
 #include "services/textpolish/ModelPrecheck.h"
 
 class TextPolishProvider;
@@ -17,7 +19,9 @@ public:
     struct RequestParams {
         QString apiKey;
         QString model;
+        QString servedModel;          // 实际发给服务端的模型名，空则同 model；提示词、错误提示仍按 model
         QString customUrl;
+        std::function<void(int)> onHttpStatus;   // 仅 Ollama：收到结果前先告知状态码（没收到回复为 0）
         QString targetLang;
         QString style;
         QString customPrompt;
@@ -44,6 +48,8 @@ public:
 
     // 结果走回调而不是信号：并发润色时，每个调用方只收到自己那一句
     void polishText(const QString& inputText, const RequestParams &params, PolishCallback done);
+    // 设置后，Ollama 请求优先走专用翻译服务，失败时改走用户自己的 Ollama
+    void setDedicatedOllama(DedicatedOllama* dedicated);
     void testConnection(const RequestParams &params);
     void fetchModels(const RequestParams& params);
 
@@ -66,8 +72,11 @@ signals:
 
 private:
     std::unique_ptr<TextPolishProvider> createProvider(const RequestParams& params) const;
+    void send(const QString& inputText, const RequestParams& params, PolishCallback done);
+    void sendToUserOllama(const QString& inputText, const RequestParams& params, PolishCallback done);
 
     QNetworkAccessManager *m_manager;
     ProviderFactory m_providerFactory;
     int m_precheckTimeoutMs = 4000;
+    QPointer<DedicatedOllama> m_dedicated;
 };

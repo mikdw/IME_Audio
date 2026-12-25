@@ -122,6 +122,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/infor_bar_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/window_font_fitter_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/live_tail_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/dedicated_ollama_test.cpp
 )
 
 # Production translation units needed by the hermetic tests (logic decoupling:
@@ -215,6 +216,8 @@ set(TEST_DEPS
     # Ollama 模型下载：流式进度解析 + 卡片列表状态（Q_OBJECT，.h 交给 AUTOMOC）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/ollama/OllamaClient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/ollama/OllamaClient.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/ollama/DedicatedOllama.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/ollama/DedicatedOllama.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/ModelComboBox.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/ModelComboBox.h
     # ProcessManager.h holds Q_OBJECT classes (BaseTask / TaskQueueManager /
@@ -367,7 +370,7 @@ set(TEST_DEPS
 # 目录与扩展名来自 cmake/Platform.cmake，与 src/ 是同一份。
 set(_test_platform_root ${CMAKE_CURRENT_SOURCE_DIR}/../src/platform)
 # ForegroundWindow：横条右键菜单要记住并恢复前台窗口
-foreach(_mod InputInjector Elevation Permissions Firewall ForegroundWindow PrefixWatcher)
+foreach(_mod InputInjector Elevation Permissions Firewall ForegroundWindow PrefixWatcher ProcessGroup)
     list(APPEND TEST_DEPS
         "${_test_platform_root}/${IMEAUDIO_PLATFORM_DIR}/${_mod}_${IMEAUDIO_PLATFORM_DIR}.${IMEAUDIO_PLATFORM_EXT}")
 endforeach()
@@ -456,6 +459,16 @@ target_link_libraries(imeaudio_tests Qt6::GuiPrivate)
 target_compile_definitions(imeaudio_tests PRIVATE $<TARGET_PROPERTY:sherpa_onnx,INTERFACE_COMPILE_DEFINITIONS>)
 target_compile_definitions(imeaudio_tests PRIVATE IME_AUDIO_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 target_compile_definitions(imeaudio_tests PRIVATE IME_AUDIO_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../resources")
+
+# 专用翻译服务的测试用假 Ollama。单独放一个目录：旁边那份叫 llama-server 的拷贝不能落进主程序的输出目录
+add_executable(fake_ollama ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_ollama.cpp)
+target_link_libraries(fake_ollama Qt6::Core Qt6::Network)
+set_target_properties(fake_ollama PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fake_ollama")
+add_custom_command(TARGET fake_ollama POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:fake_ollama>
+            $<TARGET_FILE_DIR:fake_ollama>/llama-server${CMAKE_EXECUTABLE_SUFFIX})
+add_dependencies(imeaudio_tests fake_ollama)
+target_compile_definitions(imeaudio_tests PRIVATE IME_AUDIO_FAKE_OLLAMA="$<TARGET_FILE:fake_ollama>")
 
 # Register with CTest (gtest_discover_tests enumerates each TEST case as a CTest entry)
 include(GoogleTest)

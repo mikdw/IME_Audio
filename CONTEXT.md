@@ -50,6 +50,12 @@
   ≠ TermsLibrary（terms.tsv）：replaceRules 是手动输入的扁平字符串，
   TermsLibrary 是结构化 TSV 数据库。
 
+- **专用翻译服务** — 本程序为翻译 / 润色单独起的一个 `ollama serve`（`DedicatedOllama`），关掉提示词缓存，
+  与用户自己的 Ollama 共用模型目录。≠ 用户的 Ollama：后者是用户安装、自行运行的服务，本程序不改它的设置；
+  专用翻译服务用不了时请求仍发给它。
+- **纯文字版** — 只登记翻译模型的主模型文件、不带看图部件的派生模型（`imeaudio/text-only:<哈希前缀>`），
+  和原模型共用同一份文件。不在模型列表里显示。
+
 ## 实时字幕 (Live Caption)
 
 - **Live Caption（实时字幕）** — 说话时在悬浮窗里滚动显示的识别中文字。只显示、不注入前台窗口。

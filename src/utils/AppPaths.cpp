@@ -60,6 +60,11 @@ QString promptsDir()
     return QDir(dataDir()).absoluteFilePath("prompts");
 }
 
+QString dedicatedOllamaStateFile()
+{
+    return QDir(dataDir()).absoluteFilePath("dedicated_ollama.pid");
+}
+
 QString transcriptFile()
 {
     return QDir(dataDir()).absoluteFilePath("transcripts/live_transcript.txt");

@@ -79,7 +79,9 @@
 #include "ui/models/DictationHistoryModel.h"
 #include "ui/models/ModelDownloadTracker.h"
 #include "ui/models/LiveCaptionModel.h"
+#include "services/ollama/DedicatedOllama.h"
 #include "services/ollama/OllamaClient.h"
+#include "services/textpolish/OpenAiProvider.h"
 #include "services/textpolish/AiStagePlan.h"
 #include "services/ollama/OllamaCatalog.h"
 #include "ui/controls/ModelComboBox.h"
@@ -95,14 +97,6 @@
 #include "ui/infobar/inforbarmanager.h"
 #include "ui/infobar/inforposmanager.h"
 #include "ui/infobar/inforbar.h"
-
-namespace {
-bool isLocalOllamaUrl(const QString& baseUrl)
-{
-    const QString host = QUrl(baseUrl).host();
-    return host == QLatin1String("localhost") || host == QLatin1String("127.0.0.1");
-}
-}
 
 MainWin::MainWin(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWin) {
   ui->setupUi(this);
@@ -186,6 +180,15 @@ void MainWin::initialize() {
     m_textPolishService = new TextPolishService(m_networkManager, this);
     m_ollamaClient = new OllamaClient(m_networkManager, this);
     m_ollamaClient->setBaseUrl(config.polish.current().url);
+    DedicatedOllama::Options dedicatedOptions;
+    dedicatedOptions.cliPath = dedicatedOllamaCli();
+    dedicatedOptions.stateFile = AppPaths::dedicatedOllamaStateFile();
+    m_dedicatedOllama = new DedicatedOllama(dedicatedOptions, this);
+    m_textPolishService->setDedicatedOllama(m_dedicatedOllama);
+    // 重新下载过的模型文件变了，要重新解析
+    connect(m_ollamaClient, &OllamaClient::pullFinished, this, [this](const QString&, bool ok) {
+        if (ok) m_dedicatedOllama->forgetModels();
+    });
     {
         QFile manifestFile(QStringLiteral(":/translation_models.json"));
         manifestFile.open(QIODevice::ReadOnly);
@@ -820,7 +823,7 @@ void MainWin::setupUiConnections(){
     }
     connect(m_ollamaClient, &OllamaClient::serviceChecked, this, [this](bool running, const QString&) {
         // 远程地址连不上时既不该提示安装，也没法替用户启动
-        const bool localDown = !running && isLocalOllamaUrl(m_ollamaClient->baseUrl());
+        const bool localDown = !running && OpenAiProvider::isLocalOllamaUrl(m_ollamaClient->baseUrl());
         const bool installed = localDown && isOllamaInstalled();
         m_ollamaMissing = localDown && !installed;
         m_ollamaStopped = installed;
@@ -830,6 +833,10 @@ void MainWin::setupUiConnections(){
             else notify(NotifyLevel::Error, QStringLiteral("Ollama 未能启动"), QStringLiteral("等待超时，请手动启动 Ollama 后重试"));
         }
         updateConnectionButton();
+        if (running) {
+            m_dedicatedOllama->setCliPath(dedicatedOllamaCli());
+            m_dedicatedOllama->purgeOrphanVariants(m_ollamaClient->baseUrl());
+        }
         if (running && selectedAiEngine() == AiEngine::Ollama) requestModelList();
     });
     // 用户多半是去浏览器或安装程序里装完再切回来
@@ -942,6 +949,9 @@ void MainWin::setupUiConnections(){
 MainWin::~MainWin() {
   // 先摘钩子：钩子线程的回调会排队到本对象，必须在对象析构前停掉线程
   m_mouseHook->stop();
+  // 尽早结束专用翻译服务：后面的清理万一出错，也不会把它留在后台占着内存
+  delete m_dedicatedOllama;
+  m_dedicatedOllama = nullptr;
   delete m_holdBadge;
   // 悬浮窗没有父对象，要手动删；它挂着字幕模型和稿子模型，得排在两者之前
   disconnect(m_captionModel, nullptr, this, nullptr);

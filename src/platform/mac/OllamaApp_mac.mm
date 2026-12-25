@@ -30,6 +30,17 @@ bool isOllamaInstalled()
     return !appPath().isEmpty() || !cliPath().isEmpty();
 }
 
+QString dedicatedOllamaCli()
+{
+    // 优先用 App 自带的程序：装了 App 的用户，平时跑的服务通常就是它，两边版本一致
+    const QString app = appPath();
+    if (!app.isEmpty()) {
+        const QFileInfo bundled(app + QStringLiteral("/Contents/Resources/ollama"));
+        if (bundled.exists() && bundled.isExecutable()) return bundled.absoluteFilePath();
+    }
+    return cliPath();
+}
+
 bool launchOllama()
 {
     const QString app = appPath();

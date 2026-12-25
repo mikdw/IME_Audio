@@ -9,6 +9,7 @@
 #include <QUrl>
 
 #include "TextPolishPrompts.h"
+#include "services/ollama/DedicatedOllama.h"
 #include "utils/Logger.h"
 #include "utils/ReplyLog.h"
 
@@ -45,6 +46,11 @@ QString OpenAiProvider::ollamaBaseUrl(const QString& customUrl) {
         }
     }
     return url + '/';
+}
+
+bool OpenAiProvider::isLocalOllamaUrl(const QString& customUrl) {
+    const QString host = QUrl(ollamaBaseUrl(customUrl)).host();
+    return host == QLatin1String("localhost") || host == QLatin1String("127.0.0.1");
 }
 
 QJsonArray OpenAiProvider::buildMessages(const QString& inputText, const TextPolishService::RequestParams& params) {
@@ -110,7 +116,7 @@ QByteArray OpenAiProvider::buildOpenAiChatBody(const QString& inputText, const T
 QByteArray OpenAiProvider::buildOllamaChatBody(const QString& inputText, const TextPolishService::RequestParams& params,
                                                bool withThink) {
     QJsonObject root{
-        {"model", params.model},
+        {"model", params.servedModel.isEmpty() ? params.model : params.servedModel},
         {"messages", buildMessages(inputText, params)},
         {"stream", false},
         {"keep_alive", kOllamaKeepAlive},
@@ -187,7 +193,8 @@ QStringList OpenAiProvider::parseOllamaTags(const QByteArray& json) {
     const QJsonArray arr = doc.object().value("models").toArray();
     for (const auto& v : arr) {
         QString name = v.toObject().value("name").toString();
-        if (!name.isEmpty()) models.append(name);
+        // 纯文字版是本程序为省内存建的，不让用户看到或选到
+        if (!name.isEmpty() && !DedicatedOllama::isTextOnlyVariant(name)) models.append(name);
     }
     return models;
 }
@@ -254,6 +261,7 @@ void OpenAiProvider::polishOllama(const QString& inputText, const TextPolishServ
         const QByteArray body = reply->readAll();
         QString error;
         const QString text = OpenAiProvider::extractOllamaChatText(body, &error);
+        if (params.onHttpStatus) params.onHttpStatus(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt());
         if (reply->error() == QNetworkReply::NoError && error.isEmpty()) {
             done(true, text, {});
             return;

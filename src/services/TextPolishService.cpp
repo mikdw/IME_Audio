@@ -82,6 +82,57 @@ void TextPolishService::polishText(const QString& inputText, const RequestParams
         return;
     }
 
+    if (params.aiEngine != AiEngine::Ollama || params.model.trimmed().isEmpty() || !m_dedicated) {
+        send(inputText, params, std::move(done));
+        return;
+    }
+
+    QPointer<TextPolishService> self(this);
+    m_dedicated->resolve(params.customUrl, params.model,
+        [self, dedicated = m_dedicated, inputText, params, done = std::move(done)](const DedicatedOllama::Endpoint& endpoint) {
+        if (!self) return;
+        if (endpoint.generation == 0) {
+            self->sendToUserOllama(inputText, params, done);
+            return;
+        }
+        RequestParams target = params;
+        target.customUrl = endpoint.baseUrl;
+        target.servedModel = endpoint.servedModel;
+        auto status = std::make_shared<int>(0);
+        target.onHttpStatus = [status](int code) { *status = code; };
+        if (dedicated) dedicated->requestStarted(endpoint);
+        self->send(inputText, target,
+            [self, dedicated, endpoint, status, inputText, params, done](bool success, const QString& text, const QString& error) {
+            if (dedicated) dedicated->reportResult(endpoint, success, *status);
+            if (success || !self) {
+                done(success, text, error);
+                return;
+            }
+            // 专用服务出错不能丢句子：按原参数在用户自己的 Ollama 上重试一次
+            self->sendToUserOllama(inputText, params, done);
+        });
+    });
+}
+
+void TextPolishService::sendToUserOllama(const QString& inputText, const RequestParams& params, PolishCallback done) {
+    if (m_dedicated) m_dedicated->userRequestStarted(params.customUrl, params.model);
+    send(inputText, params, [dedicated = m_dedicated, url = params.customUrl, model = params.model, done = std::move(done)](
+                                bool success, const QString& text, const QString& error) {
+        if (dedicated) dedicated->userRequestFinished(url, model);
+        done(success, text, error);
+    });
+}
+
+void TextPolishService::setDedicatedOllama(DedicatedOllama* dedicated) {
+    m_dedicated = dedicated;
+}
+
+void TextPolishService::send(const QString& inputText, const RequestParams& params, PolishCallback done) {
+    auto provider = createProvider(params);
+    if (!provider) {
+        done(false, {}, QStringLiteral("未找到可用的润色引擎"));
+        return;
+    }
     provider->polish(inputText, params, m_manager, [done = std::move(done)](bool success, QString text, QString error) {
         done(success, text, error);
     });

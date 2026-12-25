@@ -23,6 +23,12 @@ bool isOllamaInstalled()
     return !cliPath().isEmpty();
 }
 
+// 单独起服务只在 macOS 上实测过，本平台保持原行为
+QString dedicatedOllamaCli()
+{
+    return {};
+}
+
 bool launchOllama()
 {
     const QString app = installDir() + QStringLiteral("/ollama app.exe");

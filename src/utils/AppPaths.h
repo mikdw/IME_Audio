@@ -19,6 +19,8 @@ QString snippetsFile();
 QString promptsDir();
 // 实时转录稿子的自动保存文件（可写，只留上次一份；属隐私内容，放在程序数据目录，随卸载清理）
 QString transcriptFile();
+// 专用翻译服务的进程号与启动时刻，用来清理上次异常退出留下的进程
+QString dedicatedOllamaStateFile();
 
 QString toolsDir();
 QString linkDownloadsDir();

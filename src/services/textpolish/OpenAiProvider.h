@@ -31,6 +31,8 @@ public:
     static QString extractOllamaChatText(const QByteArray& responseJson, QString* error);
     // 用户可能把 Ollama 地址填成 .../v1 或 .../api/chat，统一还原成服务根地址（以 / 结尾）
     static QString ollamaBaseUrl(const QString& customUrl);
+    // 地址指向本机（localhost / 127.0.0.1）
+    static bool isLocalOllamaUrl(const QString& customUrl);
 
     void polish(const QString& inputText,
                 const TextPolishService::RequestParams& params,

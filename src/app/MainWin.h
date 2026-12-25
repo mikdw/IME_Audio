@@ -51,6 +51,7 @@ class SnippetSuggestBar;
 class SnippetSearchPopup;
 class PrefixWatcher;
 class TextPolishService;
+class DedicatedOllama;
 class TranslationService;
 class TranslationModelInstaller;
 struct TranslationRoute;
@@ -229,6 +230,7 @@ private:
 
     TextPolishService* m_textPolishService = nullptr;
     OllamaClient* m_ollamaClient = nullptr;
+    DedicatedOllama* m_dedicatedOllama = nullptr;
     bool m_ollamaMissing = false;
     bool m_ollamaStopped = false;
     int m_ollamaStartChecks = 0;   // 点了"打开 Ollama"后还要轮询几次
