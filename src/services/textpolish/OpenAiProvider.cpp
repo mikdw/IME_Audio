@@ -255,6 +255,7 @@ void OpenAiProvider::polishOllama(const QString& inputText, const TextPolishServ
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
 
     QNetworkReply* reply = mgr->post(req, buildOllamaChatBody(inputText, params, withThink));
+    if (params.onSent) QObject::connect(reply, &QNetworkReply::requestSent, mgr, params.onSent);
     QObject::connect(reply, &QNetworkReply::finished, mgr,
         [reply, inputText, params, mgr, done, withThink]() mutable {
         reply->deleteLater();

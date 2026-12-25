@@ -142,6 +142,11 @@ protected:
         };
     }
 
+    // 不带看图部件的普通模型，用来润色
+    QJsonObject plainModel() const {
+        return { {"modelfile", "FROM " + modelsDir() + "/blobs/sha256-" + kProjectorSha + "\n"} };
+    }
+
     QList<QJsonObject> entries(const QString& event) const {
         QList<QJsonObject> result;
         for (const QByteArray& line : read(logPath()).split('\n')) {
@@ -172,8 +177,13 @@ protected:
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.insert("OLLAMA_HOST", QStringLiteral("127.0.0.1:%1").arg(m_userPort));
         m_user->setProcessEnvironment(env);
+        const auto listening = [this]() {
+            const auto all = entries("listening");
+            return std::count_if(all.cbegin(), all.cend(), [](const QJsonObject& e) { return e.value("role") == "user"; });
+        };
+        const auto before = listening();
         m_user->start(IME_AUDIO_FAKE_OLLAMA, { "serve" });
-        ASSERT_TRUE(waitFor([this]() { return !entries("listening").isEmpty(); }));
+        ASSERT_TRUE(waitFor([&]() { return listening() > before; }));
     }
 
     DedicatedOllama::Options options() const {
@@ -638,6 +648,203 @@ TEST_F(DedicatedOllamaTest, ServiceThatNeverAnswersIsReplaced) {
     EXPECT_EQ(starts().size(), 2);
 }
 
+// 一个模型挂住、另一个照常回答：不能被后者的回答掩盖，否则挂住的句子会等到上层总时限，丢掉译文
+TEST_F(DedicatedOllamaTest, HungModelIsNoticedWhileAnotherKeepsAnswering) {
+    startUser();
+    setModel("gemma3:4b", plainModel());
+    control({ {"chat_delay_model", kVariant}, {"chat_delay_ms", 20000} });
+    auto o = options();
+    o.silenceTimeoutMs = 600;
+    m_dedicated = std::make_unique<DedicatedOllama>(o);
+    EXPECT_EQ(polish("gemma3:4b"), "dedicated:gemma3:4b");
+    // 一直挂住就只放弃它一个，不能因为另一个总成功而每隔一会儿重启一次
+    for (int round = 0; round < 4; ++round) {
+        auto hung = startPolish();
+        QElapsedTimer waited;
+        waited.start();
+        while (!hung->calls && waited.elapsed() < 3000) {
+            EXPECT_TRUE(polish("gemma3:4b").endsWith(":gemma3:4b"));
+            pumpFor(60);
+        }
+        EXPECT_EQ(hung->text, "user:" + kTranslator) << round;
+        EXPECT_LT(waited.elapsed(), 2000) << round;
+    }
+    EXPECT_EQ(polish("gemma3:4b"), "dedicated:gemma3:4b");
+    EXPECT_EQ(starts().size(), 4);
+}
+
+// 两个模型的请求叠在一起时，按先到期的那个算
+TEST_F(DedicatedOllamaTest, EarliestSilenceIsNoticedFirst) {
+    startUser();
+    setModel("gemma3:4b", plainModel());
+    auto o = options();
+    o.silenceTimeoutMs = 1000;
+    m_dedicated = std::make_unique<DedicatedOllama>(o);
+    ASSERT_GT(resolve().generation, 0u);
+    ASSERT_GT(resolve(userUrl(), "gemma3:4b").generation, 0u);
+    control({ {"chat_delay_ms", 20000} });
+    QElapsedTimer waited;
+    waited.start();
+    auto first = startPolish();
+    pumpFor(800);
+    auto second = startPolish("gemma3:4b");
+    ASSERT_TRUE(waitFor([&]() { return first->calls > 0; }));
+    EXPECT_LT(waited.elapsed(), 1500);
+    EXPECT_EQ(first->text, "user:" + kTranslator);
+}
+
+// 同一地址最多 6 条连接：另一个模型的句子还排在积压后面没发出去，不能算它挂住
+TEST_F(DedicatedOllamaTest, WaitingBehindABacklogIsNotTakenAsHung) {
+    startUser();
+    setModel("gemma3:4b", plainModel());
+    auto o = options();
+    o.silenceTimeoutMs = 1000;
+    m_dedicated = std::make_unique<DedicatedOllama>(o);
+    ASSERT_GT(resolve().generation, 0u);
+    ASSERT_GT(resolve(userUrl(), "gemma3:4b").generation, 0u);
+    control({ {"chat_serial", true}, {"chat_delay_ms", 110} });
+    QList<std::shared_ptr<Result>> all;
+    for (int i = 0; i < 18; ++i) all << startPolish();
+    all << startPolish("gemma3:4b");
+    ASSERT_TRUE(waitFor([&]() { return std::all_of(all.cbegin(), all.cend(), [](const auto& r) { return r->calls > 0; }); }));
+    for (const auto& r : all) EXPECT_TRUE(r->text.startsWith("dedicated:"));
+    EXPECT_EQ(starts().size(), 1);
+}
+
+// 去掉 think 字段重发一次的只算一句：多算的话，闲下来以后会被当成还有一句没答
+TEST_F(DedicatedOllamaTest, RetryWithoutThinkIsCountedOnce) {
+    startUser();
+    control({ {"chat_no_think", true} });
+    auto o = options();
+    o.silenceTimeoutMs = 400;
+    m_dedicated = std::make_unique<DedicatedOllama>(o);
+    EXPECT_EQ(polish(), "dedicated:" + kVariant);
+    EXPECT_EQ(requests("dedicated", "/api/chat").size(), 2);
+    pumpFor(600);
+    EXPECT_GT(dedicated().processId(), 0);
+}
+
+// 换掉服务之后才到的"已发出"：算到新服务头上的话，永远等不到它答完
+TEST_F(DedicatedOllamaTest, SentSignalOfAReplacedServiceIsIgnored) {
+    startUser();
+    auto o = options();
+    o.silenceTimeoutMs = 300;
+    m_dedicated = std::make_unique<DedicatedOllama>(o);
+    const auto old = resolve();
+    dedicated().stop();
+    const auto current = resolve();
+    ASSERT_GT(current.generation, old.generation);
+    dedicated().requestSent(old);
+    pumpFor(500);
+    EXPECT_GT(dedicated().processId(), 0);
+}
+
+// 挂住的模型占满了连接，后面的句子没发出去：改走用户的 Ollama，但不能连它的模型一起放弃
+TEST_F(DedicatedOllamaTest, ModelStuckBehindAHungOneIsNotGivenUp) {
+    startUser();
+    setModel("gemma3:4b", plainModel());
+    control({ {"chat_delay_model", kVariant}, {"chat_delay_ms", 20000} });
+    auto o = options();
+    o.silenceTimeoutMs = 600;
+    m_dedicated = std::make_unique<DedicatedOllama>(o);
+    for (int round = 0; round < 3; ++round) {
+        QList<std::shared_ptr<Result>> all;
+        ASSERT_GT(resolve().generation, 0u);
+        ASSERT_GT(resolve(userUrl(), "gemma3:4b").generation, 0u);
+        for (int i = 0; i < 7; ++i) all << startPolish();
+        all << startPolish("gemma3:4b");
+        ASSERT_TRUE(waitFor([&]() { return std::all_of(all.cbegin(), all.cend(), [](const auto& r) { return r->calls > 0; }); }));
+        for (const auto& r : all) EXPECT_TRUE(r->text.startsWith("user:"));
+    }
+    EXPECT_EQ(resolve().generation, 0u);
+    EXPECT_EQ(polish("gemma3:4b"), "dedicated:gemma3:4b");
+}
+
+// 某个模型的查询总是没有回应，另一个照常：只放弃它，不能反复重启
+TEST_F(DedicatedOllamaTest, ModelWhoseLookupHangsIsGivenUpAlone) {
+    startUser();
+    setModel("gemma3:4b", plainModel());
+    control({ {"show_delay_model", kTranslator}, {"show_delay_ms", 20000}, {"user_show_delay_ms", 0} });
+    auto o = options();
+    o.startTimeoutMs = 600;
+    m_dedicated = std::make_unique<DedicatedOllama>(o);
+    for (int i = 0; i < 5; ++i) {
+        EXPECT_EQ(polish(), "user:" + kTranslator);
+        EXPECT_EQ(polish("gemma3:4b"), "dedicated:gemma3:4b");
+    }
+    EXPECT_EQ(starts().size(), 4);
+}
+
+// 专用服务上总是查不了某个模型：每句都改走再卸载，用户那边就得每句重新加载一次
+TEST_F(DedicatedOllamaTest, ModelTheServiceCannotDescribeIsGivenUp) {
+    startUser();
+    setModel("gemma3:4b", plainModel());
+    control({ {"show_fail", kTranslator} });
+    for (int i = 0; i < 6; ++i) EXPECT_EQ(polish(), "user:" + kTranslator);
+    pumpFor(100);
+    EXPECT_LE(requests("user", "/api/generate").size(), 2);
+    EXPECT_EQ(polish("gemma3:4b"), "dedicated:gemma3:4b");
+    EXPECT_EQ(starts().size(), 1);
+    // 重新下载过就再给一次机会
+    control({});
+    EXPECT_EQ(polish(), "user:" + kTranslator);
+    dedicated().forgetModels();
+    EXPECT_EQ(polish(), "dedicated:" + kVariant);
+}
+
+// 用户的 Ollama 没开时，只能按默认目录猜：找不到模型不能怪服务
+TEST_F(DedicatedOllamaTest, MissingModelIsNotCountedWhileTheUserSideIsDown) {
+    setModel(kTranslator, QJsonValue::Null);
+    for (int i = 0; i < 4; ++i) {
+        auto r = startPolish();
+        ASSERT_TRUE(waitFor([&]() { return r->calls > 0; }));
+        EXPECT_FALSE(r->ok);
+    }
+    setModel(kTranslator, translator());
+    startUser();
+    EXPECT_EQ(polish(), "dedicated:" + kVariant);
+
+    // 服务是在用户的 Ollama 开着时起的，之后那边才关掉：也一样
+    m_user->kill();
+    m_user->waitForFinished();
+    for (int i = 0; i < 4; ++i) {
+        auto r = startPolish("gemma3:4b");
+        ASSERT_TRUE(waitFor([&]() { return r->calls > 0; }));
+        EXPECT_FALSE(r->ok);
+    }
+    setModel("gemma3:4b", plainModel());
+    startUser();
+    EXPECT_EQ(polish("gemma3:4b"), "dedicated:gemma3:4b");
+}
+
+TEST_F(DedicatedOllamaTest, ModelThatIsAlwaysRejectedIsGivenUpWhileAnotherIsBusy) {
+    startUser();
+    setModel("gemma3:4b", plainModel());
+    EXPECT_EQ(polish("gemma3:4b"), "dedicated:gemma3:4b");
+    control({ {"chat_reject_model", kVariant}, {"chat_delay_model", "gemma3:4b"}, {"chat_delay_ms", 20000} });
+    auto busy = startPolish("gemma3:4b");
+    for (int i = 0; i < 6; ++i) EXPECT_EQ(polish(), "user:" + kTranslator);
+    pumpFor(100);
+    EXPECT_LE(requests("user", "/api/generate").size(), 2);
+    EXPECT_EQ(starts().size(), 1);
+    EXPECT_EQ(busy->calls, 0);
+}
+
+// 共用同一份纯文字版的另一个模型没改走过：用户可能正在别处用它，不能让那边卸载
+TEST_F(DedicatedOllamaTest, OnlyModelsThatFellBackAreUnloaded) {
+    startUser();
+    setModel("translate-twin", translator());
+    EXPECT_EQ(resolve(userUrl(), "translate-twin").servedModel, kVariant);
+    control({ {"chat_status", 400} });
+    EXPECT_EQ(polish(), "user:" + kTranslator);
+    control({});
+    EXPECT_EQ(polish(), "dedicated:" + kVariant);
+    pumpFor(100);
+    const auto unloads = requests("user", "/api/generate");
+    ASSERT_EQ(unloads.size(), 1);
+    EXPECT_EQ(unloads.first().value("model").toString(), kTranslator);
+}
+
 TEST_F(DedicatedOllamaTest, RejectedRequestDoesNotStopTheService) {
     startUser();
     control({ {"chat_status", 400} });
@@ -847,6 +1054,29 @@ TEST_F(DedicatedOllamaTest, StopAndDestructorLeaveNoProcess) {
         EXPECT_TRUE(waitFor([&]() { return gone(llama); }, 1000));
         EXPECT_FALSE(QFile::exists(statePath()));
     }
+}
+
+// 翻译途中退出软件：不再回调，也不留进程
+TEST_F(DedicatedOllamaTest, DestructorDropsRequestsInFlight) {
+    startUser();
+    setModel("gemma3:4b", plainModel());
+    control({ {"llama_child", true}, {"chat_delay_ms", 20000} });
+    auto sent = startPolish();
+    ASSERT_TRUE(waitFor([this]() { return requests("dedicated", "/api/chat").size() == 1; }));
+    control({ {"show_delay_ms", 20000} });
+    int calls = 0;
+    for (int i = 0; i < 2; ++i) dedicated().resolve(userUrl(), "gemma3:4b", [&](const DedicatedOllama::Endpoint&) { ++calls; });
+    ASSERT_TRUE(waitFor([this]() { return requests("dedicated", "/api/show").last().value("model") == "gemma3:4b"; }));
+    const qint64 serve = dedicated().processId();
+    const qint64 llama = llamaPid();
+    m_dedicated.reset();
+    EXPECT_EQ(calls, 0);
+    EXPECT_TRUE(gone(serve));
+    EXPECT_TRUE(waitFor([&]() { return gone(llama); }, 1000));
+    m_service.reset();
+    pumpFor(100);
+    EXPECT_EQ(calls, 0);
+    EXPECT_LE(sent->calls, 1);
 }
 
 TEST_F(DedicatedOllamaTest, StopKillsAServiceThatIgnoresSigterm) {

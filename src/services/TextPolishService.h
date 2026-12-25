@@ -21,6 +21,7 @@ public:
         QString model;
         QString servedModel;          // 实际发给服务端的模型名，空则同 model；提示词、错误提示仍按 model
         QString customUrl;
+        std::function<void()> onSent;           // 仅 Ollama：请求真正发出时（重试时会再调一次）
         std::function<void(int)> onHttpStatus;   // 仅 Ollama：收到结果前先告知状态码（没收到回复为 0）
         QString targetLang;
         QString style;

@@ -1,4 +1,5 @@
 #pragma once
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
@@ -32,7 +33,7 @@ public:
         QString stateFile;
         int startTimeoutMs = 10000;
         int probeTimeoutMs = 5000;
-        // 有请求在等、却这么久一句都没答出来，就当服务挂住了。只看整体有没有进展，不按单句计时：
+        // 某个模型有请求在等、却这么久一句都没答出来，就当它挂住了。看这个模型有没有进展，不按单句计时：
         // 句子积压时排在后面的等得久，但服务是好的。上层总时限 150 秒，要留出改走用户 Ollama 的余地
         int silenceTimeoutMs = 90000;
         int fallbackWaitMs = 30000;   // 改走用户 Ollama 后，最多等它这么久再重新起服务
@@ -48,13 +49,14 @@ public:
     void setCliPath(const QString& path) { m_options.cliPath = path; }
     // 一定会回调一次（析构时未完成的除外：程序正在退出）；用不了专用服务时回 {用户地址, model, 0}
     void resolve(const QString& customUrl, const QString& model, ResolveCallback done);
-    // 发给专用服务的请求开始 / 结束。httpStatus：服务端回的状态码，没收到回复为 0
-    void requestStarted(const Endpoint& endpoint);
+    // 发给专用服务的请求真正发出 / 结束。同一地址最多 6 条连接，句子积压时后面的还在本程序里排队，
+    // 不能从交出去那一刻就开始计时。httpStatus：服务端回的状态码，没收到回复为 0
+    void requestSent(const Endpoint& endpoint);
     void reportResult(const Endpoint& endpoint, bool ok, int httpStatus = 0);
     // 发给用户 Ollama 的请求开始 / 答完（不论成败）
     void userRequestStarted(const QString& customUrl, const QString& model);
     void userRequestFinished(const QString& customUrl, const QString& model);
-    // 模型重新下载过：下次重新解析
+    // 模型重新下载过：下次重新解析，之前放弃的模型也再试
     void forgetModels();
     // 原模型已删时，经这个地址的 Ollama 删掉对应的纯文字版
     void purgeOrphanVariants(const QString& customUrl);
@@ -71,6 +73,11 @@ private:
     struct Fallback {
         QElapsedTimer since;
         bool answered = false;   // 那边答过一句，说明模型已加载好
+    };
+    // 一个模型已经发给专用服务、还没答完的请求
+    struct Pending {
+        int count = 0;
+        QDeadlineTimer deadline;   // 到这时还没有一句答完，就当它挂住了
     };
     struct Request {
         QString customUrl;
@@ -100,6 +107,8 @@ private:
     void fallBackToUser();
     void finishJob(const Endpoint& endpoint);
 
+    void armSilenceTimer();
+    void checkSilence();
     void failGeneration(const QString& reason);
     void restartLater(const QString& reason);
     void countFailure(const Key& key);
@@ -125,6 +134,7 @@ private:
     QList<Request> m_queue;
     bool m_jobActive = false;
     bool m_jobOnService = false;   // 当前任务已经依赖专用服务
+    bool m_jobUserHasModel = false;   // 刚从用户的 Ollama 查到过这个模型
     quint64 m_jobSeq = 0;
     quint64 m_jobEpoch = 0;
     Request m_job;
@@ -142,7 +152,7 @@ private:
     qint64 m_startTime = -1;
     int m_port = 0;
     bool m_ready = false;
-    int m_inFlight = 0;                    // 这一代还没答完的请求数
+    QHash<QString, Pending> m_pending;     // 发送名 → 这一代已发出、还没答完的请求。按模型分开，免得一个挂住被另一个的回答掩盖
     QString m_modelsDir;
     quint64 m_generation = 0;
     QHash<Key, int> m_failures;            // 连续失败次数；空键记服务本身，其余按模型记

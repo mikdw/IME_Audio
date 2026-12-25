@@ -118,9 +118,7 @@ DedicatedOllama::DedicatedOllama(Options options, QObject* parent)
         failGeneration(QStringLiteral("start timed out after %1 ms").arg(m_options.startTimeoutMs));
     });
     m_silenceTimer.setSingleShot(true);
-    connect(&m_silenceTimer, &QTimer::timeout, this, [this]() {
-        failGeneration(QStringLiteral("no answer for %1 ms").arg(m_options.silenceTimeoutMs));
-    });
+    connect(&m_silenceTimer, &QTimer::timeout, this, &DedicatedOllama::checkSilence);
     cleanUpLeftover();
 }
 
@@ -237,6 +235,7 @@ void DedicatedOllama::useService(const QString& modelsDir) {
         return;
     }
     m_jobOnService = true;
+    m_jobUserHasModel = !modelsDir.isEmpty();
     if (m_process && m_ready && (modelsDir.isEmpty() || modelsDir == m_modelsDir)) {
         inspectModel();
         return;
@@ -254,10 +253,13 @@ void DedicatedOllama::inspectModel() {
     // 时限按启动放宽：冷盘上读模型头信息可能要几秒，不该因此判定服务坏了
     jobPost(serviceUrl(), "api/show", { {"model", m_job.model} }, m_options.startTimeoutMs, [this](QNetworkReply* reply) {
         if (reply->error() != QNetworkReply::NoError) {
-            if (httpStatus(reply) == 0)
-                failGeneration(QStringLiteral("show failed: %1").arg(reply->errorString()));
-            else
-                fallBackToUser();
+            // 用户那边有、这边却查不了：总这样就放弃，否则每句都要那边重新加载再卸载。
+            // 用户的 Ollama 没开时不知道装没装，找不到不能算。没有回应一律记在这个模型头上，
+            // 记给服务会被另一个模型的成功清零，反复重启下去
+            const bool silent = httpStatus(reply) == 0;
+            if (silent || m_jobUserHasModel) countFailure(m_jobKey);
+            if (silent) restartLater(QStringLiteral("show failed: %1").arg(reply->errorString()));
+            else fallBackToUser();
             return;
         }
         const QJsonObject show = jsonOf(reply);
@@ -361,7 +363,6 @@ void DedicatedOllama::startService(const QString& modelsDir) {
     m_port = freePort();
     m_modelsDir = modelsDir;
     m_ready = false;
-    m_inFlight = 0;
     m_pid = 0;
     m_startTime = -1;
     ++m_generation;
@@ -420,9 +421,36 @@ void DedicatedOllama::pollVersion(quint64 generation) {
     });
 }
 
-void DedicatedOllama::requestStarted(const Endpoint& endpoint) {
+void DedicatedOllama::requestSent(const Endpoint& endpoint) {
     if (!m_process || endpoint.generation != m_generation) return;
-    if (m_inFlight++ == 0) m_silenceTimer.start(m_options.silenceTimeoutMs);
+    Pending& pending = m_pending[endpoint.servedModel];
+    if (pending.count++ == 0) pending.deadline.setRemainingTime(m_options.silenceTimeoutMs);
+    armSilenceTimer();
+}
+
+// 定到最早的那个时限
+void DedicatedOllama::armSilenceTimer() {
+    if (m_pending.isEmpty()) {
+        m_silenceTimer.stop();
+        return;
+    }
+    const auto first = std::min_element(m_pending.cbegin(), m_pending.cend(),
+                                        [](const Pending& a, const Pending& b) { return a.deadline < b.deadline; });
+    m_silenceTimer.start(int(first->deadline.remainingTime()));
+}
+
+void DedicatedOllama::checkSilence() {
+    QStringList hung;
+    for (auto it = m_pending.cbegin(); it != m_pending.cend(); ++it)
+        if (it->deadline.hasExpired()) hung << it.key();
+    if (hung.isEmpty()) {   // 定时器可能略早触发
+        armSilenceTimer();
+        return;
+    }
+    // 记在挂住的模型头上：记给服务的话，会被另一个模型的成功清零，反复重启下去
+    for (const QString& model : std::as_const(hung))
+        for (const Key& key : m_served.value(servedKey(m_generation, model))) countFailure(key);
+    restartLater(QStringLiteral("no answer for %1 ms: %2").arg(m_options.silenceTimeoutMs).arg(hung.join(", ")));
 }
 
 void DedicatedOllama::reportResult(const Endpoint& endpoint, bool ok, int httpStatus) {
@@ -433,8 +461,11 @@ void DedicatedOllama::reportResult(const Endpoint& endpoint, bool ok, int httpSt
     if (!m_process || endpoint.generation != m_generation) return;
 
     // 答了一句就是有进展，重新计时
-    if (--m_inFlight > 0) m_silenceTimer.start(m_options.silenceTimeoutMs);
-    else m_silenceTimer.stop();
+    const auto pending = m_pending.find(endpoint.servedModel);
+    const bool othersWaiting = pending != m_pending.end() && --pending->count > 0;
+    if (othersWaiting) pending->deadline.setRemainingTime(m_options.silenceTimeoutMs);
+    else m_pending.remove(endpoint.servedModel);
+    armSilenceTimer();
 
     if (ok) {
         m_failures.remove({});
@@ -444,7 +475,7 @@ void DedicatedOllama::reportResult(const Endpoint& endpoint, bool ok, int httpSt
     }
     // 4xx 是这一句不被接受，服务本身没坏，不能连累其他句子。404 除外：纯文字版被用户删了，要重新解析
     const bool rejected = httpStatus >= 400 && httpStatus < 500 && httpStatus != 404;
-    if (rejected && m_inFlight > 0) return;   // 同时发出的一批只算一次
+    if (rejected && othersWaiting) return;   // 同时发出的一批只算一次
     for (const Key& key : keys) countFailure(key);
     if (!rejected) restartLater(QStringLiteral("request failed (HTTP %1)").arg(httpStatus));
 }
@@ -474,7 +505,7 @@ bool DedicatedOllama::waitingForUser() const {
     });
 }
 
-// 服务本身的问题：起不来、中途退出、没有回应
+// 服务本身的问题：起不来、中途退出
 void DedicatedOllama::failGeneration(const QString& reason) {
     if (!m_process) return;
     countFailure({});
@@ -504,6 +535,7 @@ void DedicatedOllama::retire() {
     if (!process) return;
     m_startTimer.stop();
     m_silenceTimer.stop();
+    m_pending.clear();
     m_ready = false;
     m_cache.clear();
     process->disconnect(this);
@@ -618,6 +650,7 @@ void DedicatedOllama::forgetModels() {
     ++m_epoch;
     m_cache.clear();
     m_foreignUrls.clear();
+    m_failures.removeIf([](const auto& it) { return !it.key().second.isEmpty(); });   // 服务本身的问题不清
 }
 
 void DedicatedOllama::deleteModel(const QString& baseUrl, const QString& name) {

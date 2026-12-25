@@ -100,7 +100,10 @@ void TextPolishService::polishText(const QString& inputText, const RequestParams
         target.servedModel = endpoint.servedModel;
         auto status = std::make_shared<int>(0);
         target.onHttpStatus = [status](int code) { *status = code; };
-        if (dedicated) dedicated->requestStarted(endpoint);
+        // 去掉 think 字段重试、连接断开重发时会再调，只能算一句
+        target.onSent = [dedicated, endpoint, sent = std::make_shared<bool>(false)]() {
+            if (dedicated && !std::exchange(*sent, true)) dedicated->requestSent(endpoint);
+        };
         self->send(inputText, target,
             [self, dedicated, endpoint, status, inputText, params, done](bool success, const QString& text, const QString& error) {
             if (dedicated) dedicated->reportResult(endpoint, success, *status);

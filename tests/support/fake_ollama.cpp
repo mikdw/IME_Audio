@@ -89,7 +89,8 @@ void handle(QTcpSocket* socket, const QByteArray& method, const QString& path, c
             status = 404;
             answer = { {"error", "model '" + model + "' not found"} };
         }
-        QTimer::singleShot(control("show_delay_ms").toInt(), socket,
+        const QString slowModel = control("show_delay_model").toString();   // 空：都延迟
+        QTimer::singleShot(slowModel.isEmpty() || slowModel == model ? control("show_delay_ms").toInt() : 0, socket,
                            [socket, status, answer]() { reply(socket, status, answer); });
     } else if (path == "/api/create") {
         if (control("create_fail").toBool()) {
@@ -116,13 +117,17 @@ void handle(QTcpSocket* socket, const QByteArray& method, const QString& path, c
         store.remove(model);
         writeStore(store);
         reply(socket, 200, {});
+    } else if (path == "/api/chat" && control("chat_no_think").toBool() && body.contains("think")) {
+        reply(socket, 400, { {"error", "unknown field think"} });
     } else if (path == "/api/chat") {
         int status = control("chat_status").toInt(200);
         if (control("chat_fail_model").toString() == model) status = 500;
+        if (control("chat_reject_model").toString() == model) status = 400;
         const QJsonObject answer = status == 200
             ? QJsonObject{ {"message", QJsonObject{ {"content", role() + ":" + model} }} }
             : QJsonObject{ {"error", "request failed"} };
-        int delay = control("chat_delay_ms").toInt();
+        const QString slowModel = control("chat_delay_model").toString();   // 空：都延迟
+        int delay = slowModel.isEmpty() || slowModel == model ? control("chat_delay_ms").toInt() : 0;
         if (control("chat_serial").toBool()) {   // 像真 Ollama 那样一句一句地答
             static qint64 busyUntil = 0;
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
