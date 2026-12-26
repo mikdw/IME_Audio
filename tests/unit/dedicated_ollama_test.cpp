@@ -243,6 +243,33 @@ protected:
         return r->text;
     }
 
+    // 按自动识别语言模式的参数翻译一句菲律宾语，应由用户的 Ollama 译出
+    void translateSpokenFilipino() {
+        TextPolishService service(&m_nam);
+        service.setDedicatedOllama(&dedicated());
+        auto spoken = params(kTranslator);
+        spoken.targetLang = QStringLiteral("简体中文");
+        spoken.spokenLanguage = QStringLiteral("tl");
+        auto result = std::make_shared<Result>();
+        service.polishText(QStringLiteral("may tawad po ba"), spoken, [result](bool ok, const QString& text, const QString&) {
+            ++result->calls;
+            result->ok = ok;
+            result->text = text;
+        });
+        ASSERT_TRUE(waitFor([&]() { return result->calls > 0; }));
+        EXPECT_TRUE(result->ok);
+        EXPECT_EQ(result->text, "user:" + kTranslator);
+    }
+    void expectSpokenFilipino(const QString& who) const {
+        const auto chats = requests(who, "/api/chat");
+        ASSERT_EQ(chats.size(), 1) << who.toStdString();
+        const QJsonArray messages = chats.first().value("messages").toArray();
+        ASSERT_EQ(messages.size(), 1) << who.toStdString();
+        const QString content = messages.first().toObject().value("content").toString();
+        EXPECT_TRUE(content.contains(QStringLiteral("菲律宾语口语"))) << who.toStdString() << ": " << content.toStdString();
+        EXPECT_TRUE(content.contains(QStringLiteral("may tawad po ba"))) << who.toStdString();
+    }
+
     // 一个"上次运行留下的"专用服务（带 llama-server）
     std::unique_ptr<QProcess> startLeftover(bool ignoreTerm = false) {
         control({ {"llama_child", true}, {"ignore_term", ignoreTerm} });
@@ -1177,6 +1204,23 @@ TEST_F(DedicatedOllamaTest, RequestKeepsTranslationPromptAndSendsServedName) {
     ASSERT_EQ(messages.size(), 1);
     EXPECT_TRUE(messages.first().toObject().value("content").toString().contains(QStringLiteral("【源文】")));
     EXPECT_TRUE(requests("user", "/api/chat").isEmpty());
+}
+
+// 自动识别语言模式靠“原文是哪种语言的口语”译准：走专用服务、出错后改发、一开始就起不来，都不能把它丢了
+TEST_F(DedicatedOllamaTest, SpokenLanguageReachesTheServiceAndTheFallback) {
+    startUser();
+    control({ {"chat_status", 500} });
+    translateSpokenFilipino();
+    expectSpokenFilipino("dedicated");
+    expectSpokenFilipino("user");
+}
+
+TEST_F(DedicatedOllamaTest, SpokenLanguageReachesTheUserWhenTheServiceCannotStart) {
+    startUser();
+    control({ {"exit_on_start", true} });
+    translateSpokenFilipino();
+    EXPECT_TRUE(requests("dedicated", "/api/chat").isEmpty());
+    expectSpokenFilipino("user");
 }
 
 TEST(DedicatedOllamaTags, TextOnlyVariantsAreHidden) {
