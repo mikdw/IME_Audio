@@ -16,6 +16,7 @@ class TranslationModelInstaller : public QObject {
 public:
     TranslationModelInstaller(QNetworkAccessManager* nam, const QString& modelsRoot,
                               QMap<QString, DirectionManifest> manifests, QObject* parent = nullptr);
+    ~TranslationModelInstaller() override;
 
     QSet<QString> knownPairs() const;
 

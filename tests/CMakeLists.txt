@@ -204,6 +204,9 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/installers/RemoteSettingsIndex.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/installers/TranslationModelStore.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/installers/TranslationModelStore.h
+    # 翻译模型安装：中途退出时清掉半截文件（Q_OBJECT，.h 交给 AUTOMOC）
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/installers/TranslationModelInstaller.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/installers/TranslationModelInstaller.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/translation/BergamotWorkerClient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/translation/BergamotWorkerClient.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sherpa/LanguageCatalog.cpp

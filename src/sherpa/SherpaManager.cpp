@@ -722,7 +722,7 @@ SherpaInstaller::SherpaInstaller(QNetworkAccessManager* nam, QObject* parent) : 
         else LOG_ERROR(QString("Model install failed: %1").arg(repoId));
     });
 
-    m_downloadManager = new DownloadManager(nam);
+    m_downloadManager = new DownloadManager(nam, this);   // 要有父对象：退出时才会析构，下到一半的 .part 才会清掉
 
     connect(m_downloadManager, &DownloadManager::groupFileProgress, this, &SherpaInstaller::onGroupFileProgress);
     connect(m_downloadManager, &DownloadManager::groupFileFinished, this, &SherpaInstaller::onGroupFileFinished);

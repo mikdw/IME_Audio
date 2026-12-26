@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QNetworkAccessManager>
@@ -9,7 +10,10 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <functional>
+#include <memory>
 
+#include "installers/TranslationModelInstaller.h"
+#include "installers/TranslationModelStore.h"
 #include "utils/DownloadManager.h"
 
 // 本机假服务器：路径以 slow 开头的请求，先发响应头和一小段，然后每 20ms 再发一点，永远发不完；
@@ -222,4 +226,85 @@ TEST_F(DownloadCancelTest, AGroupWhoseEveryFileFailsAtStartEndsOncePerFileAndLea
     QObject::connect(&mgr, &DownloadManager::groupFinished, &mgr, [&](const QString& id, bool success) { if (id == "H" && success) ok = true; });
     mgr.addGroupTask("H", "H", server.url("fast"), dir.filePath("h.bin"));
     ASSERT_TRUE(waitFor([&] { return ok; })) << "同步失败之后下载队列卡住了";
+}
+
+// ---- 回归：下载途中退出软件时崩溃 ----
+// 主窗口的子对象按创建顺序销毁，网络管理器最先建也最先没，它的 reply 跟着被删；
+// 下载器随后析构，不能再碰那个 reply，半截文件仍要清掉
+
+TEST_F(DownloadCancelTest, ADownloaderOutlivingItsNetworkManagerIsDestroyedCleanly) {
+    FakeServer server;
+    QTemporaryDir dir;
+    auto nam = std::make_unique<QNetworkAccessManager>();
+    auto downloader = std::make_unique<Downloader>(nam.get());
+    bool progressed = false;
+    QObject::connect(downloader.get(), &Downloader::progress, downloader.get(),
+                     [&](const QString&, qint64 r, qint64, double) { if (r > 0) progressed = true; });
+
+    downloader->start(server.url("slow1"), dir.filePath("a.bin"));
+    ASSERT_TRUE(waitFor([&] { return progressed; }));
+    ASSERT_TRUE(downloader->isRunning());
+    ASSERT_TRUE(QFileInfo::exists(dir.filePath("a.bin.part")));
+
+    nam.reset();
+    // 释放后的内存不一定马上让程序崩溃，这一条保证旧写法每次都失败
+    EXPECT_FALSE(downloader->isRunning()) << "reply 已随网络管理器销毁，下载器还握着它";
+    downloader.reset();
+
+    EXPECT_FALSE(QFileInfo::exists(dir.filePath("a.bin.part"))) << "退出后不留半截文件";
+    EXPECT_FALSE(QFileInfo::exists(dir.filePath("a.bin")));
+}
+
+TEST_F(DownloadCancelTest, ClosingTheOwnerMidDownloadDestroysTheManagerAfterItsNetwork) {
+    FakeServer server;
+    QTemporaryDir dir;
+    auto owner = std::make_unique<QObject>();
+    auto* nam = new QNetworkAccessManager(owner.get());   // 先建先毁，与 MainWin 一致
+    auto* mgr = new DownloadManager(nam, owner.get());
+    bool progressed = false;
+    QObject::connect(mgr, &DownloadManager::groupFileProgress, mgr,
+                     [&](const QString&, const QString&, const QString&, qint64 r, qint64, int) { if (r > 0) progressed = true; });
+
+    mgr->addGroupTask("A", "A", server.url("slow1"), dir.filePath("a1.bin"));
+    mgr->addGroupTask("A", "A", server.url("slow2"), dir.filePath("a2.bin"));   // 排队中，退出时不能被启动
+    ASSERT_TRUE(waitFor([&] { return progressed; }));
+    ASSERT_TRUE(QFileInfo::exists(dir.filePath("a1.bin.part")));
+
+    owner.reset();
+
+    EXPECT_FALSE(QFileInfo::exists(dir.filePath("a1.bin.part"))) << "退出后不留半截文件";
+    EXPECT_FALSE(QFileInfo::exists(dir.filePath("a2.bin.part")));
+}
+
+// 翻译模型整组校验通过才改成正式名，中途退出时已下完的文件还叫 .part，下载器不认识它，要由安装器清掉
+TEST_F(DownloadCancelTest, ClosingTheOwnerMidInstallLeavesNoTranslationModelParts) {
+    FakeServer server;
+    QTemporaryDir dir;
+    DirectionManifest manifest;
+    manifest.from = "en";
+    manifest.to = "de";
+    manifest.files.append({ "vocab", "vocab.bin", "ab", 300, server.url("fast").toString() });
+    manifest.files.append({ "model", "model.bin", "cd", 100000000, server.url("slow1").toString() });
+    const QDir target(TranslationModelStore::directionDir(dir.path(), "en", "de"));
+
+    auto owner = std::make_unique<QObject>();
+    auto* nam = new QNetworkAccessManager(owner.get());
+    auto* installer = new TranslationModelInstaller(nam, dir.path(), { { "en>de", manifest } }, owner.get());
+    bool modelProgressed = false;
+    QObject::connect(installer, &TranslationModelInstaller::installFileProgress, installer,
+                     [&](const QString&, const QString& file, qint64 r, qint64, int) {
+                         if (file.startsWith("model") && r > 0) modelProgressed = true;
+                     });
+
+    TranslationRoute route;
+    route.kind = RouteKind::Direct;
+    route.hops.append(TranslationHop{ "en", "de" });
+    installer->install(route);
+    ASSERT_TRUE(waitFor([&] { return modelProgressed; }));
+    ASSERT_TRUE(target.exists("vocab.bin.part")) << "第一个文件应该已经下完，等整组校验";
+
+    owner.reset();
+
+    const QStringList left = target.entryList(QDir::Files);
+    EXPECT_TRUE(left.isEmpty()) << "退出后留下了半截文件：" << qPrintable(left.join(' '));
 }

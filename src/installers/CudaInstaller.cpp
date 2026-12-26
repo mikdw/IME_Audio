@@ -6,7 +6,7 @@
 
 CudaInstaller::CudaInstaller(QNetworkAccessManager* nam, SherpaInstaller* sherpaInstaller, QObject* parent) : QObject(parent)
 {
-    m_cudaDownloader = new DownloadManager(nam);
+    m_cudaDownloader = new DownloadManager(nam, this);   // 要有父对象：退出时才会析构，下到一半的 .part 才会清掉
     m_taskManager = new TaskQueueManager(this);
     m_sherpaInstaller = sherpaInstaller;
 

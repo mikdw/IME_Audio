@@ -3,6 +3,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QFile>
+#include <QPointer>
 #include <QUrl>
 #include <QElapsedTimer>
 #include <QTimer>
@@ -42,7 +43,8 @@ private:
     void failAndCleanup(const QString& msg);
 
     QNetworkAccessManager* m_nam;
-    QNetworkReply* m_reply = nullptr;
+    // reply 归网络管理器所有：退出时管理器先销毁，reply 跟着没了，裸指针会让析构里的 cancel() 崩溃
+    QPointer<QNetworkReply> m_reply;
     QFile m_file;
     QString m_savePath;
     QString m_tmpPath;

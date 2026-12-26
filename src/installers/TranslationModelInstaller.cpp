@@ -30,6 +30,14 @@ TranslationModelInstaller::TranslationModelInstaller(QNetworkAccessManager* nam,
     connect(m_downloads, &DownloadManager::groupFinished, this, &TranslationModelInstaller::onGroupFinished);
 }
 
+TranslationModelInstaller::~TranslationModelInstaller() {
+    // 已下完的文件要等整组校验通过才改成正式名，中途退出时还叫 .part；下载器只清自己那份临时文件，这里补上
+    m_downloads->cancelAll();
+    for (const DirectionManifest& manifest : std::as_const(m_manifests)) {
+        if (m_installing.contains(groupIdFor(manifest.from, manifest.to))) discardPartial(manifest);
+    }
+}
+
 QSet<QString> TranslationModelInstaller::knownPairs() const {
     const auto keys = m_manifests.keys();
     return QSet<QString>(keys.begin(), keys.end());
