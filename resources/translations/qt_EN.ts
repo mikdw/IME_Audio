@@ -4737,6 +4737,11 @@ May output empty or wrong-language text</translation>
         <translation>This voice is not downloaded yet</translation>
     </message>
     <message>
+        <location filename="../../src/ui/controls/VoiceOutputCard.cpp" line="273"/>
+        <source>This voice&apos;s files are damaged. Click the download icon to download it again</source>
+        <translation>This voice&apos;s files are damaged. Click the download icon to download it again</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/controls/VoiceOutputCard.cpp" line="238"/>
         <location filename="../../src/ui/controls/VoiceOutputCard.cpp" line="381"/>
         <source>System default</source>

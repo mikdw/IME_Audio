@@ -5,6 +5,7 @@
 #include "services/tts/PcmConvert.h"
 #include "services/tts/SherpaTtsEngine.h"
 #include "services/tts/TtsVoiceInstaller.h"
+#include "sherpa/LanguageCatalog.h"
 #include "ui/controls/AnimatedCheckbox.h"
 #include "utils/Logger.h"
 
@@ -12,6 +13,7 @@
 #include <QAudioSink>
 #include <QBuffer>
 #include <QComboBox>
+#include <QDir>
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QGridLayout>
@@ -110,6 +112,9 @@ void VoiceOutputCard::setServices(QNetworkAccessManager* networkManager, QComboB
     connect(m_engine, &SherpaTtsEngine::synthesized, this, &VoiceOutputCard::onSynthesized);
     connect(m_engine, &SherpaTtsEngine::failed, this,
             [this](qint64 tag, const QString& cause) { fail(cause, tag); });
+    connect(m_engine, &SherpaTtsEngine::voiceDamaged, this, &VoiceOutputCard::onVoiceDamaged);
+    connect(m_engine, &SherpaTtsEngine::voiceWorks, this,
+            [this](const QString& modelDir) { markVoice(QDir(modelDir).dirName(), false); });
     connect(m_installer, &TtsVoiceInstaller::progress, this, [this](int percent) {
         m_downloadPercent = percent;
         m_voice->refreshBadges();
@@ -141,7 +146,7 @@ void VoiceOutputCard::setServices(QNetworkAccessManager* networkManager, QComboB
             const bool active = m_installer->busyId() == id && m_downloadPercent >= 0;
             return { State::Busy, active ? QStringLiteral("%1%").arg(m_downloadPercent) : QString() };
         }
-        return { TtsVoiceInstaller::isInstalled(id) ? State::Installed : State::Missing, {} };
+        return { isVoiceUsable(id) ? State::Installed : State::Missing, {} };
     });
     connect(m_voice, &ModelComboBox::downloadRequested, this, [this](const QString& id) {
         for (const TtsVoice& v : TtsVoices::all()) {
@@ -223,7 +228,7 @@ void VoiceOutputCard::fillVoices()
         }
         // 保存的音色不属于这个语言时不能落在没下载的第一项上
         for (int i = 0; i < m_voice->count(); ++i) {
-            if (!TtsVoiceInstaller::isInstalled(m_voice->itemData(i).toString())) continue;
+            if (!isVoiceUsable(m_voice->itemData(i).toString())) continue;
             m_voice->setCurrentIndex(i);
             break;
         }
@@ -265,7 +270,9 @@ void VoiceOutputCard::updateVoiceState()
     const bool hasVoice = m_voice->count() > 0;
     if (busy) return;
     if (!hasVoice) m_statusLabel->setText(tr("No voice is available for this language"));
-    else m_statusLabel->setText(installed ? QString() : tr("This voice is not downloaded yet"));
+    else if (!installed) m_statusLabel->setText(tr("This voice is not downloaded yet"));
+    else if (isVoiceUsable(m_voice->currentData().toString())) m_statusLabel->clear();
+    else m_statusLabel->setText(tr("This voice's files are damaged. Click the download icon to download it again"));
 }
 
 void VoiceOutputCard::refreshDevices()
@@ -297,7 +304,12 @@ bool VoiceOutputCard::isActive() const
 
 bool VoiceOutputCard::isVoiceReady() const
 {
-    return TtsVoiceInstaller::isInstalled(m_voice->currentData().toString());
+    return isVoiceUsable(m_voice->currentData().toString());
+}
+
+bool VoiceOutputCard::isVoiceUsable(const QString& id) const
+{
+    return m_installer ? !m_installer->needsDownload(id) : TtsVoiceInstaller::isInstalled(id);
 }
 
 void VoiceOutputCard::speakTranslation(quint64 seq, const QString& source, const QString& translation)
@@ -313,13 +325,13 @@ void VoiceOutputCard::speakText(const QString& text, const QString& languageCode
     QString id;
     if (!language.isEmpty() && language != m_voiceLanguage) {
         for (const TtsVoice& v : TtsVoices::all()) {
-            if (v.language != language || !TtsVoiceInstaller::isInstalled(v.id)) continue;
+            if (v.language != language || !isVoiceUsable(v.id)) continue;
             id = v.id;
             break;
         }
         if (id.isEmpty()) {
             emit errorOccurred(QStringLiteral("语音输出失败"),
-                               QStringLiteral("这个语言还没有已下载的音色，请在“语音设置”页里下载"));
+                               QStringLiteral("这个语言还没有能用的音色，请在“语音设置”页里下载"));
             return;
         }
     }
@@ -334,6 +346,12 @@ void VoiceOutputCard::speak(const QString& text, qint64 tag, QString id)
         emit voiceStateChanged(quint64(tag), VoiceState::Synthesizing);
     }
     if (id.isEmpty()) id = m_voice->currentData().toString();
+    // 重新下载期间坏文件还在，别拿它再试一次、又提示一遍去下载
+    if (m_installer->isPending(id)) {
+        fail(QStringLiteral("音色正在下载，下载完再朗读"), tag);
+        return;
+    }
+    // 发现坏了的照样试：用户可能自己换回了好文件
     if (!TtsVoiceInstaller::isInstalled(id)) {
         fail(QStringLiteral("所选音色尚未下载，请在“语音设置”页里下载"), tag);
         return;
@@ -454,6 +472,25 @@ void VoiceOutputCard::fail(const QString& cause, qint64 tag)
     }
     m_playingTag = -1;
     emit errorOccurred(QStringLiteral("语音输出失败"), cause);
+}
+
+void VoiceOutputCard::markVoice(const QString& id, bool damaged)
+{
+    if (m_installer->setDamaged(id, damaged)) updateVoiceState();
+}
+
+void VoiceOutputCard::onVoiceDamaged(qint64 tag, const QString& modelDir)
+{
+    const QString id = QDir(modelDir).dirName();
+    markVoice(id, true);
+    // 这一句已经被停掉：标上就行，不打断后来在播的
+    if (tag >= 0 ? !m_pendingTags.contains(tag) : !m_previewing) return;
+    for (const TtsVoice& v : TtsVoices::all()) {
+        if (v.id != id) continue;
+        const bool listed = m_voice->findData(id) >= 0;
+        fail(TtsVoices::damagedCause(v, listed ? QString() : LanguageCatalog::displayName(LanguageCatalog::keyOfCode(v.language))), tag);
+        break;
+    }
 }
 
 void VoiceOutputCard::changeEvent(QEvent* event)

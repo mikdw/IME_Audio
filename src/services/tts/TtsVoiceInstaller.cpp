@@ -1,10 +1,12 @@
 #include "TtsVoiceInstaller.h"
+#include "TtsVoiceFiles.h"
 #include "utils/AppPaths.h"
 #include "utils/DownloadManager.h"
 #include "utils/ExtractTool.h"
 #include "utils/Logger.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -26,6 +28,14 @@ bool TtsVoiceInstaller::isInstalled(const QString& id)
 {
     const QDir dir(voiceDir(id));
     return dir.exists("tokens.txt") && !dir.entryList({ "*.onnx" }, QDir::Files).isEmpty();
+}
+
+bool TtsVoiceInstaller::setDamaged(const QString& id, bool damaged)
+{
+    if (m_damaged.contains(id) == damaged) return false;
+    if (damaged) m_damaged.insert(id);
+    else m_damaged.remove(id);
+    return true;
 }
 
 bool TtsVoiceInstaller::isPending(const QString& id) const
@@ -69,25 +79,27 @@ void TtsVoiceInstaller::extract(const QString& archive)
         watcher->deleteLater();
         finish(error.isEmpty(), error.isEmpty() ? QString() : QStringLiteral("解压失败：%1").arg(error));
     });
-    // 先解到 .partial 再改名：中途退出不会留下看似已安装的半个模型
-    watcher->setFuture(QtConcurrent::run([archive, target]() -> QString {
-        const QString partial = target + ".partial";
-        QDir(partial).removeRecursively();
-        QString error;
-        if (!ExtractTool::extractAll(archive, partial, true, nullptr, &error)) {
-            QDir(partial).removeRecursively();
-            return error.isEmpty() ? QStringLiteral("unknown error") : error;
-        }
-        ExtractTool::flattenWrapper(partial);
-        QDir(target).removeRecursively();
-        return QDir().rename(partial, target) ? QString() : QStringLiteral("rename failed");
-    }));
+    watcher->setFuture(QtConcurrent::run(&TtsVoiceInstaller::unpack, archive, target));
+}
+
+QString TtsVoiceInstaller::unpack(const QString& archive, const QString& target)
+{
+    QDir(target + ".partial").removeRecursively();   // 旧版本解压途中退出留下的
+    QString error;
+    const bool ok = ExtractTool::extractReplacing(archive, target, [](const QString& stagedDir) {
+        const QString bad = TtsVoiceFiles(stagedDir).damaged();
+        return bad.isEmpty() ? QString() : QStringLiteral("missing or damaged file: ") + QDir(stagedDir).relativeFilePath(bad);
+    }, nullptr, &error);
+    // 再装一次总是重新下载，坏的压缩包留着只占地方
+    if (!ok) QFile::remove(archive);
+    return ok ? QString() : error.isEmpty() ? QStringLiteral("unknown error") : error;
 }
 
 void TtsVoiceInstaller::finish(bool ok, const QString& cause)
 {
     const QString id = m_busyId;
     m_busyId.clear();
+    if (ok) setDamaged(id, false);
     emit finished(id, ok, cause);
     if (!isBusy() && !m_queue.isEmpty()) install(m_queue.takeFirst());
 }

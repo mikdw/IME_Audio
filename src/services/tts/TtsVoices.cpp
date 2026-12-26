@@ -240,6 +240,14 @@ QString sampleText(const QString& code)
     return texts.at(1).second;
 }
 
+QString damagedCause(const TtsVoice& voice, const QString& switchToLanguage)
+{
+    const QString first = switchToLanguage.isEmpty()
+        ? QString() : QStringLiteral("先把翻译的目标语言换成“%1”，再").arg(switchToLanguage);
+    return QStringLiteral("音色 %1 的文件可能已损坏或不完整，识别和翻译不受影响。请%2到“语音设置”页，"
+                          "在“音色”里选中它，点右侧的下载图标重新下载").arg(voice.name, first);
+}
+
 QString downloadUrl(const TtsVoice& voice)
 {
     return QStringLiteral("https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/%1.tar.bz2")

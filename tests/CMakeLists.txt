@@ -72,6 +72,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/live_caption_model_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/hotword_selector_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/tts_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/tts_damaged_voice_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/virtual_cable_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/homophone_matcher_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/ordered_results_test.cpp
@@ -178,6 +179,13 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/TranscriptionService.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/PcmConvert.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/TtsVoices.cpp
+    # 朗读引擎与音色安装用真代码，sherpa 的 C 接口用假实现顶替，抛异常的情形由它模拟（Q_OBJECT，.h 交给 AUTOMOC）
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/TtsVoiceFiles.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/SherpaTtsEngine.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/SherpaTtsEngine.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/TtsVoiceInstaller.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/TtsVoiceInstaller.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sherpa_tts.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/call/VirtualCable.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/audio/AudioNormalizer.cpp
     # 断句判定与流式 token 分句（纯逻辑）
@@ -398,6 +406,10 @@ if(WIN32)
 endif()
 
 add_executable(imeaudio_tests ${TEST_SOURCES} ${TEST_DEPS})
+# 朗读引擎只用 sherpa 的头文件，不链接它的库
+set_source_files_properties(
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/SherpaTtsEngine.cpp ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sherpa_tts.cpp
+    PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/third_party/sherpa-onnx/include)
 if(WIN32)
     target_link_libraries(imeaudio_tests onnxruntime_headers)
 endif()

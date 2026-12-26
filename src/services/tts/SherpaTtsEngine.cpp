@@ -1,9 +1,11 @@
 #include "SherpaTtsEngine.h"
+#include "TtsVoiceFiles.h"
 #include "c-api.h"
+#include "sherpa/ModelLoadCheck.h"
 #include "utils/Logger.h"
 
-#include <QDir>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QThread>
 
 #include <functional>
@@ -52,29 +54,21 @@ void SherpaTtsEngine::unload()
     m_loadedDir.clear();
 }
 
-bool SherpaTtsEngine::load(const QString& modelDir)
+SherpaTtsEngine::LoadResult SherpaTtsEngine::load(const QString& modelDir)
 {
-    if (m_tts && m_loadedDir == modelDir) return true;
+    if (m_tts && m_loadedDir == modelDir) return LoadResult::Ready;
     unload();
 
-    const QDir dir(modelDir);
-    const QStringList models = dir.entryList({ "*.onnx" }, QDir::Files);
-    // 缺文件时 sherpa 会直接结束进程，必须自己先查
-    if (models.isEmpty() || !dir.exists("tokens.txt")) return false;
-
-    // 有 fp32 就不用 int8：部分包里的 model.int8.onnx 只是占位文件，加载它会让进程崩溃
-    QString modelFile = models.first();
-    for (const QString& f : models) {
-        if (!f.contains(QLatin1String("int8"))) { modelFile = f; break; }
+    const TtsVoiceFiles files(modelDir);
+    if (const QString bad = files.damaged(); !bad.isEmpty()) {
+        LOG_ERROR(QString("TTS voice file missing or damaged: %1 (%2 bytes)").arg(bad).arg(QFileInfo(bad).size()));
+        return LoadResult::Damaged;
     }
-    const QByteArray model = dir.filePath(modelFile).toUtf8();
-    const QByteArray tokens = dir.filePath("tokens.txt").toUtf8();
-    const QByteArray dataDir = dir.exists("espeak-ng-data") ? dir.filePath("espeak-ng-data").toUtf8() : QByteArray();
-    const QByteArray lexicon = dir.exists("lexicon.txt") ? dir.filePath("lexicon.txt").toUtf8() : QByteArray();
-    // 中文音色带数字、日期等读法规则，不传会把数字跳过
-    QStringList fsts;
-    for (const QString& f : dir.entryList({ "*.fst" }, QDir::Files)) fsts << dir.filePath(f);
-    const QByteArray ruleFsts = fsts.join(QLatin1Char(',')).toUtf8();
+    const QByteArray model = files.model.toUtf8();
+    const QByteArray tokens = files.tokens.toUtf8();
+    const QByteArray dataDir = files.espeakDir.toUtf8();
+    const QByteArray lexicon = files.lexicon.toUtf8();
+    const QByteArray ruleFsts = files.ruleFsts.join(QLatin1Char(',')).toUtf8();
 
     SherpaOnnxOfflineTtsConfig config{};
     config.model.vits.model = model.constData();
@@ -89,19 +83,31 @@ bool SherpaTtsEngine::load(const QString& modelDir)
     config.max_num_sentences = 1;
     config.rule_fsts = ruleFsts.constData();
 
-    m_tts = SherpaOnnxCreateOfflineTts(&config);
-    if (!m_tts) return false;
+    // 模型或 .fst 只有一半时它抛异常；返回空而没有异常，是运行库不含语音合成
+    QString error;
+    m_tts = ModelLoadCheck::callGuarded(error, &SherpaOnnxCreateOfflineTts, &config);
+    if (!m_tts) {
+        LOG_ERROR(QString("TTS voice cannot be loaded: %1 (%2 bytes): %3")
+                      .arg(files.model).arg(QFileInfo(files.model).size())
+                      .arg(error.isEmpty() ? QStringLiteral("no exception, the runtime probably has no TTS") : error));
+        return error.isEmpty() ? LoadResult::Unsupported : LoadResult::Damaged;
+    }
     m_loadedDir = modelDir;
-    return true;
+    return LoadResult::Ready;
 }
 
 void SherpaTtsEngine::run(const Request& request, quint64 generation)
 {
     if (generation != m_generation.load()) return;
 
-    if (!load(request.modelDir)) {
-        LOG_ERROR(QString("TTS model load failed: %1").arg(request.modelDir));
-        emit failed(request.tag, QStringLiteral("语音模型加载失败，请删除后重新下载（部分平台的运行库不含语音合成）"));
+    const LoadResult loaded = load(request.modelDir);
+    if (generation != m_generation.load()) return;
+    if (loaded == LoadResult::Damaged) {
+        emit voiceDamaged(request.tag, request.modelDir);
+        return;
+    }
+    if (loaded == LoadResult::Unsupported) {
+        emit failed(request.tag, QStringLiteral("这个平台的软件版本不含语音合成，无法朗读"));
         return;
     }
 
@@ -126,14 +132,25 @@ void SherpaTtsEngine::run(const Request& request, quint64 generation)
         }
         return true;
     };
-    const SherpaOnnxGeneratedAudio* audio = SherpaOnnxOfflineTtsGenerateWithConfig(
-        m_tts, request.text.toUtf8().constData(), &generation_config, onChunk, &handler);
+    const QByteArray text = request.text.toUtf8();
+    QString error;
+    const SherpaOnnxGeneratedAudio* audio = ModelLoadCheck::callGuarded(
+        error, &SherpaOnnxOfflineTtsGenerateWithConfig, m_tts, text.constData(), &generation_config, onChunk, &handler);
 
     // 有的模型不回调，只在最后给整段
     if (chunks == 0 && audio && audio->samples && audio->n > 0) handler(audio->samples, audio->n);
     if (audio) SherpaOnnxDestroyOfflineTtsGeneratedAudio(audio);
 
+    if (!error.isEmpty()) {
+        // 能加载、一合成就抛异常，也是文件坏了。必须卸掉：不然重新下载之后用的还是内存里这个
+        LOG_ERROR(QString("TTS synthesis threw, voice %1: %2").arg(request.modelDir, error));
+        unload();
+    }
     if (generation != m_generation.load()) return;
+    if (!error.isEmpty()) {
+        emit voiceDamaged(request.tag, request.modelDir);
+        return;
+    }
     if (chunks == 0) {
         LOG_WARN("TTS produced no audio");
         emit failed(request.tag, QStringLiteral("合成结果为空，请检查文字语言与音色是否一致"));
@@ -142,4 +159,5 @@ void SherpaTtsEngine::run(const Request& request, quint64 generation)
     LOG_INFO(QString("TTS synthesized %1 chars in %2 ms, first audio after %3 ms")
                  .arg(request.text.size()).arg(timer.elapsed()).arg(firstChunkMs));
     emit synthesized(request.tag, {}, sampleRate, speakers);
+    emit voiceWorks(request.modelDir);
 }

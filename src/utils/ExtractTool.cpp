@@ -236,14 +236,23 @@ bool ExtractTool::replaceDir(const QString& stagedDir, const QString& target)
 bool ExtractTool::extractReplacing(const QString& archivePath, const QString& target, const QString& requiredFile,
     const ExtractProgressCb& onProgress, QString* error)
 {
+    return extractReplacing(archivePath, target, [&requiredFile](const QString& stagedDir) {
+        return QFileInfo(stagedDir + '/' + requiredFile).size() > 0 ? QString()
+                                                                    : QStringLiteral("missing or empty file: ") + requiredFile;
+    }, onProgress, error);
+}
+
+bool ExtractTool::extractReplacing(const QString& archivePath, const QString& target, const StagedCheck& check,
+    const ExtractProgressCb& onProgress, QString* error)
+{
     // target 是符号链接时换的是它指向的目录，暂存目录也要和真实目录在同一个盘上才能改名
     const QString dir = resolvedDestDir(target);
     const QString stagedDir = dir + QStringLiteral(".new");
     QDir(stagedDir).removeRecursively();
     if (!extractAll(archivePath, stagedDir, true, onProgress, error)) return false;
-    if (QFileInfo(stagedDir + '/' + requiredFile).size() <= 0) {
-        LOG_WARN(QString("Extracted archive has no usable %1").arg(requiredFile));
-        if (error) *error = QStringLiteral("missing or empty file: ") + requiredFile;
+    if (const QString why = check(stagedDir); !why.isEmpty()) {
+        LOG_WARN(QString("Extracted archive is not usable: %1").arg(why));
+        if (error) *error = why;
         QDir(stagedDir).removeRecursively();
         return false;
     }
