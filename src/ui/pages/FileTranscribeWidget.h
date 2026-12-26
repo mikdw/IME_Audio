@@ -3,6 +3,7 @@
 #include <QWidget>
 #include <QList>
 #include "ui/models/FileTaskModel.h"
+#include "config/AppConfig.h"
 #include "services/FileTranscriptionPipeline.h"
 
 class QNetworkAccessManager;
@@ -15,7 +16,6 @@ class QStackedWidget;
 class QTimer;
 class TranscriptionService;
 class SherpaManager;
-struct AppConfig;
 
 // @brief
 // 文件转录页：上半部分是文件卡片列表，下半部分预览所选文件的转录文本。
@@ -123,6 +123,7 @@ private:
     QTimer* m_animTimer = nullptr;   // 驱动"解码中"不确定进度条的重绘
 
     QList<int> m_runRows;
+    SherpaConfig m_runSherpa;  // 整批都用开始时选的语言和模型，中途改设置不影响
     int m_runWatermark = 0;    // 批次开始时的行数；之后追加的行在队列清空时并入本批
     int m_currentRow = -1;
     int m_fileTotal = 0;

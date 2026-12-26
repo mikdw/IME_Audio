@@ -52,7 +52,7 @@ public:
     explicit FakeSherpaModel(QObject* parent = nullptr) : ISherpaModel(parent) {}
 
     bool reloadModel(const AppConfig&) override { ++reloadCalls; return reloadReturns; }
-    void loadModelAsync(const AppConfig&, bool) override { ++loadAsyncCalls; }
+    void loadModelAsync(const AppConfig& cfg, bool) override { ++loadAsyncCalls; lastLoaded = cfg.sherpa.localModelRepoId; }
     bool isModelLoaded() const override { return loaded; }
     bool loadPending() const override { return pendingLoad; }
     void pauseIdleTimer() override { ++pauseIdleCalls; }
@@ -67,6 +67,7 @@ public:
     bool pendingLoad = false;
     int reloadCalls = 0;
     int loadAsyncCalls = 0;
+    QString lastLoaded;
     int pauseIdleCalls = 0;
     int resumeIdleCalls = 0;
 };
@@ -135,6 +136,34 @@ TEST_F(WorkflowManagerTest, Facade_CommandsForwardToCollaborators) {
     AppConfig cfg;
     wf->preloadModel(cfg);
     EXPECT_EQ(sherpa->loadAsyncCalls, 1);
+}
+
+// 文件转录期间换模型或刚好下载完：不能中途加载，结束后按最后的选择只加载一次
+TEST_F(WorkflowManagerTest, PreloadWaitsUntilFileTranscriptionEnds) {
+    wf->setPreloadHeld(true);
+    config.sherpa.localModelRepoId = "first pick";
+    wf->preloadModel(config);
+    config.sherpa.localModelRepoId = "last pick";
+    wf->preloadModel(config);
+    EXPECT_EQ(sherpa->loadAsyncCalls, 0);
+
+    wf->setPreloadHeld(false);
+    EXPECT_EQ(sherpa->loadAsyncCalls, 1);
+    EXPECT_EQ(sherpa->lastLoaded, "last pick");
+
+    // 之后恢复正常，也不会把上一次的再加载一遍
+    wf->setPreloadHeld(true);
+    wf->setPreloadHeld(false);
+    EXPECT_EQ(sherpa->loadAsyncCalls, 1);
+    wf->preloadModel(config);
+    EXPECT_EQ(sherpa->loadAsyncCalls, 2);
+}
+
+// 转录期间没人要求换模型，结束时不该多加载一次
+TEST_F(WorkflowManagerTest, FileTranscriptionAloneLoadsNothing) {
+    wf->setPreloadHeld(true);
+    wf->setPreloadHeld(false);
+    EXPECT_EQ(sherpa->loadAsyncCalls, 0);
 }
 
 // T3 非法转移防御：Idle 直接收到 transcriptionFinished 被拒（状态不变且计数不被破坏）

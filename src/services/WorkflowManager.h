@@ -52,6 +52,9 @@ public:
     void cancel();
     void applyRecorderConfig();               
     void preloadModel(const AppConfig& cfg);  
+    // 文件转录期间置真：它逐段提交识别，中途换模型会让同一份文件的后半段用上另一个模型。
+    // 这期间的预加载只记下来，放开时按那一刻的设置加载一次
+    void setPreloadHeld(bool held);
     void togglePause();                      
     WorkflowState state() const;
     int pendingCount() const { return m_pending; }
@@ -121,6 +124,8 @@ private:
     ITranscription *m_transcription = nullptr;
 
     const AppConfig& m_config;
+    bool m_preloadHeld = false;
+    bool m_preloadWaiting = false;
     WorkflowState m_currentState = WorkflowState::Idle;
     int m_pending = 0;
     // 转录结果按提交顺序回来，出队即得到对应句子的 id

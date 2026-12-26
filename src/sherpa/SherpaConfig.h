@@ -10,6 +10,7 @@
 #include <functional>
 #include <variant>
 #include "cxx-api.h"
+#include "config/AppConfig.h"
 #include "sherpa/GpuVariant.h"
 #include "sherpa/LongRecording.h"
 
@@ -474,7 +475,8 @@ public:
     static GpuVariant::GpuState GpuStateOf(const QString& cpuRepoId);
     // allowHotwords=false 用于实时字幕：流式 BPE 模型没配词表，套用全局热词可能导致创建失败
     // senseVoiceLanguage 非空时 SenseVoice 按它加载，不再跟手动选的语言走（自动识别语言模式传 auto）
-    static Result GetConfig(const QString& repoId, int numThreads, bool useGpu, bool allowHotwords = true,
+    // 语言、热词等都取自 settings，不读当前配置：文件转录解码期间用户可能已经改了设置
+    static Result GetConfig(const QString& repoId, const SherpaConfig& settings, bool allowHotwords = true,
                             const QString& senseVoiceLanguage = {});
 
     // 实时字幕的流式伴随模型：不在语言表里，但并入 Table()，Find / BuildManifest / GetConfig 照常可用；无则返回空串。

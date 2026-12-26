@@ -2,6 +2,7 @@
 #include <QMetaObject>
 #include <QThread>
 #include <vector>
+#include "config/AppConfig.h"
 #include "utils/Logger.h"
 
 StreamingEngine::StreamingEngine()
@@ -35,7 +36,10 @@ void StreamingEngine::loadModel(const QString &repoId, int numThreads)
     unloadModel();
 
     // 只用 CPU，GPU 留给正式转录
-    auto result = ModelRegistry::GetConfig(repoId, numThreads, /*useGpu=*/false, /*allowHotwords=*/false);
+    SherpaConfig settings;   // 流式模型用不到语言和热词
+    settings.threads = numThreads;
+    settings.useGpu = false;
+    auto result = ModelRegistry::GetConfig(repoId, settings, /*allowHotwords=*/false);
     auto *online = std::get_if<std::unique_ptr<sherpa_onnx::cxx::OnlineRecognizer>>(&result.recognizer);
     if (!result.isLoaded || !online || !*online) {
         LOG_WARN(QString("Live caption model failed to load: %1").arg(repoId));

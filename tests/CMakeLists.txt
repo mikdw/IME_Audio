@@ -109,6 +109,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/model_row_uninstall_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/media_link_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/gpu_variant_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/model_load_check_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/gpu_runtime_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/firewall_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/docs_bridge_test.cpp

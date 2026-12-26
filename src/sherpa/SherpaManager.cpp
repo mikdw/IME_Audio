@@ -13,6 +13,7 @@
 #include "utils/ExtractTool.h"
 #include "config/ConfigManager.h"
 #include "LanguageCatalog.h"
+#include "ModelLoadCheck.h"
 #include "audio/SpeechScan.h"
 
 
@@ -250,9 +251,6 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
         m_punctuator->unload();
     }
 
-    int numThreads = config.sherpa.threads;
-    bool useGpu = config.sherpa.useGpu;
-
     if (!isReload && m_isLoaded && m_currentRepoId == repoId) {
         LOG_DEBUG(QString("Model %1 already loaded, reusing cached recognizer.").arg(repoId));
         emit loadProviderResolved({repoId, m_loadedProvider, m_loadedRequestedCuda,
@@ -261,17 +259,17 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
     }
 
     // GPU 变体用 CUDA 且不回退 CPU：创建失败时要保住已加载的模型，所以成功后才释放旧的
-    const bool keepOldOnFail = ModelRegistry::ShouldUseCuda(*desc, useGpu);
+    const bool keepOldOnFail = ModelRegistry::ShouldUseCuda(*desc, config.sherpa.useGpu);
     if (!keepOldOnFail) releaseRecognizers();
 
 	QElapsedTimer loadTimer;
 	loadTimer.start();
-	auto result = ModelRegistry::GetConfig(repoId, numThreads, useGpu);
+	auto result = ModelRegistry::GetConfig(repoId, config.sherpa);
 	if (!result.isLoaded) {
-	    if (result.cudaFailed) {
-	        emit loadFailed(QStringLiteral("GPU 加速初始化失败"),
-	                        QStringLiteral("该模型需要显卡运行，但 CUDA 初始化失败，请检查显卡驱动与 CUDA 组件，或切换到 CPU 模式"));
-	    }
+	    // 模型列表里只有 CPU 版那一行（卸载时连 GPU 版一起删），所以报用户选的那个，不报 GPU 版
+	    const auto notice = ModelLoadCheck::failureNotice(result.cudaFailed,
+	        LanguageCatalog::displayName(config.sherpa.languageModel), ModelRegistry::Find(selectedRepoId)->displayName);
+	    emit loadFailed(notice.title, notice.cause);
 	    if (!keepOldOnFail) m_isLoaded = false;
 	    LOG_ERROR(QString("Load failed: recognizer not created for %1 after %2 ms (dir=%3), "
 	                      "see the recognizer creation error above and voice_ime.stderr.log")
@@ -358,11 +356,9 @@ void SherpaManager::loadAutoModels(const AppConfig& config, bool isReload)
         Diagnostics::logDirectoryListing("Model load | files", modelDir);
 
         // 语种固定让 SenseVoice 自己判断：它给出的语种标签是判定的依据之一
-        auto result = ModelRegistry::GetConfig(repoId, config.sherpa.threads, config.sherpa.useGpu,
-                                               false, QStringLiteral("auto"));
+        auto result = ModelRegistry::GetConfig(repoId, config.sherpa, false, QStringLiteral("auto"));
         auto* offline = std::get_if<std::unique_ptr<sherpa_onnx::cxx::OfflineRecognizer>>(&result.recognizer);
-        // 模型文件不全时 sherpa 不抛异常，给的是一个空壳，识别结果永远为空
-        if (!result.isLoaded || !offline || !*offline || !(*offline)->Get()) {
+        if (!result.isLoaded || !offline) {
             LOG_ERROR(QString("Auto language (pair=%1): load failed for %2 (dir=%3), "
                               "see the recognizer creation error above and voice_ime.stderr.log")
                           .arg(pair, repoId, modelDir));

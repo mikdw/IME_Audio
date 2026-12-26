@@ -1,0 +1,36 @@
+#pragma once
+#include <QString>
+#include <memory>
+#include <type_traits>
+#include <variant>
+
+// @brief 加载识别模型后的两个判断：装上的识别器能不能用，不能用时怎么告诉用户。不依赖 sherpa，便于单测
+namespace ModelLoadCheck {
+
+// 缺模型文件或 tokens.txt 时 sherpa 不抛异常，给的是一个空壳（Get() 为空），拿去识别永远得到空文字
+template <typename... Recognizers>
+bool usable(const std::variant<std::monostate, std::unique_ptr<Recognizers>...>& recognizer)
+{
+    return std::visit([](const auto& r) {
+        if constexpr (std::is_same_v<std::decay_t<decltype(r)>, std::monostate>) return false;
+        else return r && r->Get();
+    }, recognizer);
+}
+
+struct Notice {
+    QString title;
+    QString cause;
+};
+
+// language、model 是设置页上看到的名字：卸载重下要先在那里找到这个模型
+inline Notice failureNotice(bool cudaFailed, const QString& language, const QString& model)
+{
+    if (cudaFailed)
+        return { QStringLiteral("GPU 加速初始化失败"),
+                 QStringLiteral("该模型需要显卡运行，但 CUDA 初始化失败，请检查显卡驱动与 CUDA 组件，或切换到 CPU 模式") };
+    return { QStringLiteral("识别模型加载失败"),
+             QStringLiteral("模型文件可能已损坏或不完整。请到“转录设置”页，把识别语言选为“%1”，在模型列表里卸载 %2，再点它重新下载")
+                 .arg(language, model) };
+}
+
+}

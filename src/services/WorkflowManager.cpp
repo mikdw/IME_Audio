@@ -9,6 +9,7 @@
 #include <QFile>
 #include "utils/AppPaths.h"
 #include <algorithm>
+#include <utility>
 
 // 流程：加载模型 → 录音 → 转录（非 continue 模式是停止后转录，转完关窗；continue 模式转完继续录音，无声则自动停止）→ 打印
 
@@ -114,7 +115,18 @@ void WorkflowManager::applyRecorderConfig()
 
 void WorkflowManager::preloadModel(const AppConfig& cfg)
 {
+    if (m_preloadHeld) {
+        LOG_INFO("Model preload postponed until the file transcription ends");
+        m_preloadWaiting = true;
+        return;
+    }
     if (m_sherpaManager) m_sherpaManager->loadModelAsync(cfg, false);
+}
+
+void WorkflowManager::setPreloadHeld(bool held)
+{
+    m_preloadHeld = held;
+    if (!held && std::exchange(m_preloadWaiting, false)) preloadModel(m_config);
 }
 
 void WorkflowManager::togglePause()

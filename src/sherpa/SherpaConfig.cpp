@@ -11,6 +11,7 @@
 #include "installers/CudaInstaller.h"
 #include "sherpa/LanguageCatalog.h"
 #include "sherpa/ModelBenchmarks.h"
+#include "sherpa/ModelLoadCheck.h"
 #include "sherpa/GpuVariant.h"
 #include "utils/AppPaths.h"
 #include "utils/Logger.h"
@@ -1753,9 +1754,11 @@ bool ModelRegistry::SupportsHotwords(const QString& repoId)
     return desc && ArchSupportsHotwords(desc->arch);
 }
 
-ModelRegistry::Result ModelRegistry::GetConfig(const QString& repoId, int numThreads, bool useGpu, bool allowHotwords,
+ModelRegistry::Result ModelRegistry::GetConfig(const QString& repoId, const SherpaConfig& settings, bool allowHotwords,
                                                const QString& senseVoiceLanguage)
 {
+    const int numThreads = settings.threads;
+    const bool useGpu = settings.useGpu;
     Result result;
     const ModelDescriptor* desc = ModelRegistry::Find(repoId);
     if (!desc) {
@@ -1775,8 +1778,8 @@ ModelRegistry::Result ModelRegistry::GetConfig(const QString& repoId, int numThr
         LOG_INFO(QString("Model is not a GPU variant, using CPU: %1").arg(repoId));
     }
 
-	QString hotwords = allowHotwords ? ConfigManager::instance().config().sherpa.hotwords : QString();
-	float hotscores = ConfigManager::instance().config().sherpa.hotscores;
+	QString hotwords = allowHotwords ? settings.hotwords : QString();
+	float hotscores = settings.hotscores;
 
     RecognizerConfigVar configVar = std::monostate{};
     switch (desc->arch) {
@@ -1814,7 +1817,7 @@ ModelRegistry::Result ModelRegistry::GetConfig(const QString& repoId, int numThr
         if (!senseVoiceLanguage.isEmpty()) {
             files.language = senseVoiceLanguage;
         } else if (files.language == QLatin1String("auto")) {
-            files.language = ModelConfigFactory::senseVoiceLanguageCode(ConfigManager::instance().config().sherpa.languageModel);
+            files.language = ModelConfigFactory::senseVoiceLanguageCode(settings.languageModel);
             LOG_INFO(QString("SenseVoice language: %1, repo=%2").arg(files.language, repoId));
         }
         configVar = ModelConfigFactory::buildSenseVoice(repoId, files.modelFile, files.tokenFile, files.language, files.useItn, numThreads);
@@ -1822,7 +1825,7 @@ ModelRegistry::Result ModelRegistry::GetConfig(const QString& repoId, int numThr
         break;
     }
     case ModelArch::Whisper: {
-        QString code = LanguageCatalog::codeOf(ConfigManager::instance().config().sherpa.languageModel);
+        QString code = LanguageCatalog::codeOf(settings.languageModel);
         if (code == QLatin1String("jv")) code = QStringLiteral("jw");
         configVar = ModelConfigFactory::buildWhisper(repoId, std::get<WhisperFiles>(desc->files).name, code, numThreads);
         result.kind = RecognizerKind::Offline;
@@ -1916,7 +1919,7 @@ ModelRegistry::Result ModelRegistry::GetConfig(const QString& repoId, int numThr
     }
     case ModelArch::CohereTranscribe: {
         // 语种取当前选中的语言：同一仓库在多个语言表里共用一个描述符，不能写死在表里
-        const QString languageName = ConfigManager::instance().config().sherpa.languageModel;
+        const QString languageName = settings.languageModel;
         const QString code = ModelConfigFactory::cohereLanguageCode(languageName);
         if (code.isEmpty()) {
             LOG_WARN(QString("Cohere Transcribe does not support language '%1': repo=%2").arg(languageName, repoId));
@@ -2027,7 +2030,9 @@ ModelRegistry::Result ModelRegistry::GetConfig(const QString& repoId, int numThr
     }, configVar);
 
     result.repoId = repoId;
-    result.isLoaded = !std::holds_alternative<std::monostate>(result.recognizer);
+    result.isLoaded = ModelLoadCheck::usable(result.recognizer);
+    if (!result.isLoaded && !std::holds_alternative<std::monostate>(result.recognizer))
+        LOG_ERROR(QString("Recognizer is empty, model files are missing or invalid: %1").arg(repoId));
     return result;
 }
 

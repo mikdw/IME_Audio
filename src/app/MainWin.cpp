@@ -465,7 +465,15 @@ void MainWin::setupUiConnections(){
     connect(m_sherpaManager, &SherpaManager::loadProviderResolved, this,
             [this](const GpuLoadResult& result) {
                 m_gpuRuntime->reportLoadResult(result);
+                m_lastLoadOk = result.success;
             });
+    // 等真的加载完再报成功；后面还有加载在排队时，这次的结果不是用户最后选的那个
+    connect(m_sherpaManager, &SherpaManager::modelLoadFinished, this, [this]() {
+        const bool ok = std::exchange(m_lastLoadOk, false);
+        if (!m_announceLoad || m_sherpaManager->loadPending()) return;
+        m_announceLoad = false;
+        if (ok) notify(NotifyLevel::Info, tr("模型加载成功"));
+    });
 
     connect(ui->open_path_btn, &QPushButton::clicked, this, [this]() {
         QString modelPath = ModelConfigFactory::getSherpaModel();
@@ -696,6 +704,7 @@ void MainWin::setupUiConnections(){
     });
     connect(m_panel, &ExpandPanel::pageChanged, m_controlBar, &ControlBar::setPanelPage);
     connect(m_fileWidget, &FileTranscribeWidget::busyChanged, m_controlBar, &ControlBar::setFileBusy);
+    connect(m_fileWidget, &FileTranscribeWidget::busyChanged, m_workflow, &WorkflowManager::setPreloadHeld);
     connect(m_controlBar, &ControlBar::quitRequested, this, &MainWin::onQuitApplication);
     connect(m_transcriptWidget, &LiveTranscriptWidget::targetLanguageChosen, this, [this](const QString& key) {
         const int i = ui->translate_language_comb->findData(key);
@@ -831,12 +840,13 @@ void MainWin::setupUiConnections(){
                 if (cfg.autoLanguageActive()) {
                     const QStringList repos = recognitionRepos(cfg);
                     if (!std::all_of(repos.begin(), repos.end(), &SherpaInstaller::isInstalled)) return;
-                    // 装的是手动模式的模型，现在用不上；文件转录中不能把它的模型换成自动模式的，
-                    // 下次开始录音时会加载
-                    if (!repos.contains(repoId) || m_fileWidget->isBusy()) return;
+                    if (!repos.contains(repoId)) return;   // 装的是手动模式的模型，现在用不上
                 }
                 requestPreload();
-                notify(NotifyLevel::Info, tr("模型加载成功"));
+                if (m_fileWidget->isBusy())
+                    notify(NotifyLevel::Info, QStringLiteral("文件转录中，暂不切换模型"),
+                           QStringLiteral("转录结束后会自动加载所选的模型"));
+                else m_announceLoad = true;
             }
         });
 
@@ -1930,8 +1940,7 @@ void MainWin::setAutoLanguage(const QString& pair, bool preload) {
     updateLiveMode();
     syncLiveCaption();
     m_workflow->applyRecorderConfig();   // 断句静音时长和是否逐句断句都变了
-    // 文件转录进行中不插队换模型，下次开始录音时会重新加载
-    if (preload && cfg.backend == AsrBackendKind::Sherpa && !m_fileWidget->isBusy()) requestPreload();
+    if (preload && cfg.backend == AsrBackendKind::Sherpa) requestPreload();
 }
 
 void MainWin::refreshAutoDownloadProgress() {
@@ -1967,8 +1976,7 @@ void MainWin::leaveAutoLanguage(const QString& why) {
         // 调用处可能还没把别的设置写进配置，下一轮事件循环再预加载，顺带释放自动模式的模型
         QTimer::singleShot(0, this, [this]() {
             const AppConfig& cfg = ConfigManager::instance().config();
-            if (cfg.backend == AsrBackendKind::Sherpa && m_workflow->state() == WorkflowState::Idle
-                && !m_fileWidget->isBusy()) requestPreload();
+            if (cfg.backend == AsrBackendKind::Sherpa && m_workflow->state() == WorkflowState::Idle) requestPreload();
         });
     }, false);
 }

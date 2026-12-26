@@ -305,6 +305,8 @@ private:
     static constexpr int kGpuDetectionWaitMs = 5000;
     QTimer* m_detectTimer = nullptr;
     bool m_preloadDeferred = false;
+    bool m_announceLoad = false;   // 用户选的模型加载完要报一声
+    bool m_lastLoadOk = false;
     bool m_detectionTimedOut = false;
     DownloadGroupProgress m_translateProgress; 
 

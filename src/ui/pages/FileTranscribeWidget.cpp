@@ -752,6 +752,7 @@ void FileTranscribeWidget::beginRun(const QList<int>& rows)
     }
 
     m_runRows = rows;
+    m_runSherpa = m_config->sherpa;
     m_runWatermark = m_model->rowCount();
     m_fileTotal = rows.size();
     m_fileDone = 0;
@@ -788,6 +789,7 @@ void FileTranscribeWidget::startNextFile()
     const FileTask& task = m_model->task(m_currentRow);
     FileTranscriptionPipeline::Job job{m_currentRow, task.runToken, task.path, *m_config,
                                        m_separateCheck->isChecked()};
+    job.config.sherpa = m_runSherpa;
     if (!m_pipeline || !m_pipeline->start(job))
         onPipelineFileFinished(m_currentRow, FileTranscriptionPipeline::Outcome::Failed,
                                QStringLiteral("无法启动文件转录"));
