@@ -90,6 +90,22 @@ TEST(GpuVariantTest, ResolveUsesGpuOnlyWhenGpuModeAndInstalled)
     EXPECT_EQ(resolveForMode(t, "org/plain", true, installedOnly), QString("org/plain"));
 }
 
+TEST(GpuVariantTest, CanLoadChecksTheVariantThatWouldBeUsed)
+{
+    const auto t = sampleTable();
+    const auto only = [](const QString& installed) { return [installed](const QString& r) { return r == installed; }; };
+    // 显卡版没装：用 CPU 版，不该拦
+    EXPECT_TRUE(canLoad(t, "org/cpu-a", true, only("org/cpu-a")));
+    EXPECT_TRUE(canLoad(t, "org/cpu-a", false, only("org/cpu-a")));
+    // 只装了显卡版：开着显卡才用得上
+    EXPECT_TRUE(canLoad(t, "org/cpu-a", true, only("me/gpu-a")));
+    EXPECT_FALSE(canLoad(t, "org/cpu-a", false, only("me/gpu-a")));
+    for (bool gpu : { true, false }) {
+        EXPECT_FALSE(canLoad(t, "org/cpu-a", gpu, only("org/plain")));
+        EXPECT_FALSE(canLoad(t, "org/plain", gpu, only("org/cpu-a")));
+        EXPECT_FALSE(canLoad(t, "", gpu, [](const QString&) { return true; }));
+    }
+}
 
 TEST(GpuVariantTest, WaitForGpuDetectionOnlyWhenUseGpuAndNotDone)
 {

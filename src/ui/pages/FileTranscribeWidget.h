@@ -76,6 +76,10 @@ private:
     void setBusy(bool busy);
 
     void transcribeClicked();
+    // 用户点开始或重新转录
+    void runCandidates(const QList<int>& candidates, bool includeDone = false);
+    // 本地识别选的模型没下载好：提示用户并返回 true
+    bool blockedByMissingModel();
     void startRun(const QList<int>& rows);
     void beginRun(const QList<int>& rows);
     void startNextFile();

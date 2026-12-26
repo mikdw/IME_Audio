@@ -37,4 +37,12 @@ inline Notice failureNotice(bool cudaFailed, const QString& language, const QStr
                  .arg(language, model) };
 }
 
+// 没下载和正在下载用同一句：没装好的目录可能正在下载，也可能是上次没下完留下的
+inline Notice notInstalledNotice(const QString& language, const QString& model)
+{
+    return { QStringLiteral("识别模型还没下载好"),
+             QStringLiteral("“%1”选的 %2 还没有下载好。请到“转录设置”页点它下载（正在下载的等它下完），或改选已下载的模型，再重新开始转录")
+                 .arg(language, model) };
+}
+
 }

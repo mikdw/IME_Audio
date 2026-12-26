@@ -10,6 +10,7 @@ public:
     {
         if (!m_settled) m_config = current;
         m_local = local;
+        m_usedLocal |= local;
         m_loadFailed = false;
         return m_config;
     }
@@ -25,6 +26,10 @@ public:
 
     // 已定下：不用再加载。所选模型可能中途才下载完，重新加载会换掉正在用的
     bool settled() const { return m_settled; }
+    // 当前文件要现加载所选模型，得先确认它装好了；云端识别用不着，已定下的正装着
+    bool loadsSelected() const { return m_local && !m_settled; }
+    // 这一批有文件按本地识别开始过：空闲计时被它停了，结束时要恢复，哪怕中途已改用云端
+    bool usedLocal() const { return m_usedLocal; }
     // 装着的模型不能换掉：当前文件正用着，或者已定下、同一批后面的文件还要用
     bool holdsModel() const { return m_local || m_settled; }
 
@@ -32,5 +37,6 @@ private:
     SherpaConfig m_config;
     bool m_settled = false;
     bool m_local = false;
+    bool m_usedLocal = false;
     bool m_loadFailed = false;
 };

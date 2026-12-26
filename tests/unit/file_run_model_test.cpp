@@ -95,3 +95,40 @@ TEST(FileRunModelTest, CloudFilesSettleNothing)
     EXPECT_EQ(start(run, "B"), "B");
     EXPECT_TRUE(run.holdsModel());
 }
+
+// 每个本地文件开始时都要确认所选模型装好了；定下之后用的是正装着的那个，用户改选了什么都不用再看
+TEST(FileRunModelTest, SelectedModelIsLoadedUntilOneIsSettled)
+{
+    FileRunModel run;
+    start(run, "A");
+    EXPECT_TRUE(run.loadsSelected());
+    start(run, "not installed");
+    EXPECT_TRUE(run.loadsSelected());
+    start(run, "A");
+    run.progress(1);
+    start(run, "not installed");
+    EXPECT_FALSE(run.loadsSelected());
+}
+
+TEST(FileRunModelTest, CloudFilesLoadNoModel)
+{
+    FileRunModel run;
+    start(run, "not installed", false);
+    EXPECT_FALSE(run.loadsSelected());
+    start(run, "A");
+    EXPECT_TRUE(run.loadsSelected());
+}
+
+// 途中改用云端识别，结束时也要知道本地模型用过，好恢复空闲计时
+TEST(FileRunModelTest, RemembersThatALocalModelWasUsed)
+{
+    FileRunModel run;
+    start(run, "A", false);
+    EXPECT_FALSE(run.usedLocal());
+    start(run, "A");
+    EXPECT_TRUE(run.usedLocal());
+    start(run, "A", false);
+    EXPECT_TRUE(run.usedLocal());
+    run = {};
+    EXPECT_FALSE(run.usedLocal());
+}

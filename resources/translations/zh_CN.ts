@@ -837,6 +837,11 @@
         <translation>没有新增文件</translation>
     </message>
     <message>
+        <location filename="../../src/ui/pages/FileTranscribeWidget.cpp" line="733"/>
+        <source>The recognition model is not downloaded yet, download it in Transcription Settings</source>
+        <translation>识别模型还没下载好，请到“转录设置”页下载</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/pages/FileTranscribeWidget.cpp" line="511"/>
         <source>Added %1 files</source>
         <translation>已添加 %1 个文件</translation>

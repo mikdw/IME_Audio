@@ -84,6 +84,15 @@ TEST(ModelLoadCheckTest, CudaFailureKeepsItsOwnNotice)
     EXPECT_FALSE(n.cause.contains(QStringLiteral("重新下载")));
 }
 
+TEST(ModelLoadCheckTest, NotInstalledNoticeSaysWhichModelAndWhatToDo)
+{
+    const auto n = ModelLoadCheck::notInstalledNotice(QStringLiteral("日语"), QStringLiteral("Qwen3"));
+    EXPECT_EQ(n.title, QStringLiteral("识别模型还没下载好"));
+    for (const QString& part : { QStringLiteral("“日语”"), QStringLiteral("Qwen3 还没有下载好"), QStringLiteral("转录设置"),
+                                 QStringLiteral("正在下载的等它下完"), QStringLiteral("改选已下载的模型") })
+        EXPECT_TRUE(n.cause.contains(part)) << qPrintable(part);
+}
+
 TEST_F(ModelFilesTest, IntactModelPasses)
 {
     EXPECT_EQ(ModelLoadCheck::damagedFile(dir.path()), QString());

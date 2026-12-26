@@ -1630,6 +1630,12 @@ QString ModelRegistry::ResolveForMode(const QString& repoId, bool useGpu)
     return GpuVariant::resolveForMode(gpuLinks(Table()), repoId, useGpu, modelInstalled);
 }
 
+bool ModelRegistry::IsSelectedInstalled(const SherpaConfig& settings)
+{
+    return GpuVariant::canLoad(gpuLinks(Table()), FindByDisplayName(settings.languageModel, settings.localModelRepoId),
+                               settings.useGpu, modelInstalled);
+}
+
 GpuVariant::GpuState ModelRegistry::GpuStateOf(const QString& cpuRepoId)
 {
     return GpuVariant::gpuStateOf(gpuLinks(Table()), cpuRepoId, modelInstalled);

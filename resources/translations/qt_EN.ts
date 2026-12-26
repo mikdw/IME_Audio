@@ -837,6 +837,11 @@
         <translation>No new files added</translation>
     </message>
     <message>
+        <location filename="../../src/ui/pages/FileTranscribeWidget.cpp" line="733"/>
+        <source>The recognition model is not downloaded yet, download it in Transcription Settings</source>
+        <translation>The recognition model is not downloaded yet, download it in Transcription Settings</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/pages/FileTranscribeWidget.cpp" line="511"/>
         <source>Added %1 files</source>
         <translation>Added %1 files</translation>

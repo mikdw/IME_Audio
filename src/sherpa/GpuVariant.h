@@ -89,4 +89,11 @@ inline QString resolveForMode(const QList<Link>& links, const QString& repoId, b
     return repoId;
 }
 
+// 选了这个模型能不能加载：显卡版没装时会用 CPU 版，不算没装。repoId 为空 = 模型表里没有
+inline bool canLoad(const QList<Link>& links, const QString& repoId, bool useGpu,
+                    const std::function<bool(const QString&)>& isInstalled)
+{
+    return !repoId.isEmpty() && isInstalled(resolveForMode(links, repoId, useGpu, isInstalled));
+}
+
 }

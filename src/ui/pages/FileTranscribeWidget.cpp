@@ -34,6 +34,8 @@
 #include <QTimer>
 #include "config/AppConfig.h"
 #include "services/TranscriptionService.h"
+#include "sherpa/LanguageCatalog.h"
+#include "sherpa/ModelLoadCheck.h"
 #include "sherpa/SherpaManager.h"
 #include "utils/AppPaths.h"
 #include "utils/Logger.h"
@@ -70,6 +72,14 @@ void setPreviewText(QPlainTextEdit* edit, const QString& text, bool sameFile)
         edit->setPlainText(text);
         if (sameFile) bar->setValue(atBottom ? bar->maximum() : pos);
     }
+}
+
+ModelLoadCheck::Notice notInstalledNotice(const SherpaConfig& settings)
+{
+    LOG_WARN(QString("Selected recognition model is not installed (languageModel=%1, localModelRepoId=%2)")
+                 .arg(settings.languageModel, settings.localModelRepoId));
+    return ModelLoadCheck::notInstalledNotice(LanguageCatalog::displayName(settings.languageModel),
+                                              settings.localModelRepoId);
 }
 }
 
@@ -605,7 +615,7 @@ void FileTranscribeWidget::showContextMenu(const QPoint& pos)
 
     const QAction* chosen = menu.exec(m_list->viewport()->mapToGlobal(pos));
     // 右键重新转录要包含已完成的；工具栏的"开始"不重跑已完成的，所以 runnableRows 默认跳过它们
-    if (chosen == retry) startRun(runnableRows(selectedRows(), true));
+    if (chosen == retry) runCandidates(selectedRows(), true);
     else if (chosen == remove) removeSelected();
     else if (chosen == clear) clearAll();
 }
@@ -706,7 +716,24 @@ void FileTranscribeWidget::transcribeClicked()
             if (state == FileTask::State::Pending || state == FileTask::State::Failed) candidates << row;
         }
     }
-    startRun(runnableRows(candidates));
+    runCandidates(candidates);
+}
+
+void FileTranscribeWidget::runCandidates(const QList<int>& candidates, bool includeDone)
+{
+    // 要在 runnableRows 之前拦：清过缓存的链接会在那里清掉已转好的文字、重新下载
+    if (blockedByMissingModel()) return;
+    startRun(runnableRows(candidates, includeDone));
+}
+
+bool FileTranscribeWidget::blockedByMissingModel()
+{
+    if (m_config->backend != AsrBackendKind::Sherpa || ModelRegistry::IsSelectedInstalled(m_config->sherpa)) return false;
+    // 横条模式下主窗口藏着，弹出的提示看不见，状态栏也要写
+    m_statusLabel->setText(tr("The recognition model is not downloaded yet, download it in Transcription Settings"));
+    const auto notice = notInstalledNotice(m_config->sherpa);
+    emit errorOccurred(notice.title, notice.cause);
+    return true;
 }
 
 QList<int> FileTranscribeWidget::runnableRows(const QList<int>& candidates, bool includeDone)
@@ -747,6 +774,9 @@ void FileTranscribeWidget::startRun(const QList<int>& rows)
 void FileTranscribeWidget::beginRun(const QList<int>& rows)
 {
     if (m_busy || m_dictating || !m_transcription || rows.isEmpty()) return;
+
+    // 链接下完自动开始的没查过，用户点的也可能在核对翻译模型期间改了设置；要赶在下面清掉原有结果之前
+    if (blockedByMissingModel()) return;
 
     for (int row : rows) {
         discardVocals(row);
@@ -794,6 +824,12 @@ void FileTranscribeWidget::startNextFile()
     job.config.sherpa = m_run.startFile(m_config->sherpa, m_config->backend == AsrBackendKind::Sherpa);
     m_transcription->setFileLanguage(job.config.sherpa.languageModel);
     emit localModelInUse(m_run.holdsModel());
+    // 开始后、模型定下之前，用户可能又改选了没下载的
+    if (m_run.loadsSelected() && !ModelRegistry::IsSelectedInstalled(job.config.sherpa)) {
+        onPipelineFileFinished(m_currentRow, FileTranscriptionPipeline::Outcome::Failed,
+                               notInstalledNotice(job.config.sherpa).cause);
+        return;
+    }
     if (!m_pipeline || !m_pipeline->start(job))
         onPipelineFileFinished(m_currentRow, FileTranscriptionPipeline::Outcome::Failed,
                                QStringLiteral("无法启动文件转录"));
@@ -909,7 +945,7 @@ void FileTranscribeWidget::finishFile(FileTask::State state, const QString& erro
 void FileTranscribeWidget::finishAll()
 {
     m_transcription->setFileMode(false);
-    if (m_config->backend == AsrBackendKind::Sherpa) m_sherpa->resumeIdleTimer();
+    if (m_run.usedLocal()) m_sherpa->resumeIdleTimer();
 
     if (m_cancelled)
         m_statusLabel->setText(tr("Cancelled"));
