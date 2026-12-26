@@ -31,6 +31,7 @@ struct ExtractOptions
 
 // @brief 基于 libarchive 的进程内解压（tar.bz2 / tar.gz / zip），不依赖系统 tar。
 //        失败原因通过 error 带回，供界面直接展示。
+//        所在线程收到 QThread::requestInterruption 时尽快停下，按失败返回（退出程序时用）。
 class ExtractTool {
 public:
     static bool extractAndDeploy(const QString& archivePath, const ExtractOptions& options,

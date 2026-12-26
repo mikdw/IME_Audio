@@ -12,6 +12,9 @@ namespace {
 
     constexpr size_t kReadBlockBytes = 256 * 1024;
 
+    // 退出程序时由 TaskQueueManager 发出；GB 级的压缩包要解几十秒，不能让用户等它解完
+    bool stopRequested() { return QThread::currentThread()->isInterruptionRequested(); }
+
     // 条目路径必须是相对路径且不含 ".."：不信任压缩包，防止写出目标目录之外（zip-slip）
     bool isSafeEntryPath(const QString& path)
     {
@@ -35,14 +38,15 @@ namespace {
         const QString canonical = QFileInfo(native).canonicalFilePath();
         if (!canonical.isEmpty()) return canonical;
 
+        // 不能用 QDir::cdUp 往上找：上一层也不存在时它原地不动，会死循环
         QStringList tail;
-        QDir cur(native);
-        while (!cur.exists() && cur.path() != cur.rootPath() && !cur.path().isEmpty()) {
-            tail.prepend(cur.dirName());
-            cur.cdUp();
+        QString cur = native;
+        while (!QFileInfo::exists(cur) && QFileInfo(cur).path() != cur) {
+            tail.prepend(QFileInfo(cur).fileName());
+            cur = QFileInfo(cur).path();
         }
-        QString base = QFileInfo(cur.path()).canonicalFilePath();
-        if (base.isEmpty()) base = cur.path();
+        QString base = QFileInfo(cur).canonicalFilePath();
+        if (base.isEmpty()) base = cur;
         for (const QString& part : tail) base += '/' + part;
         return base;
     }
@@ -126,6 +130,7 @@ namespace {
                 size_t size = 0;
                 la_int64_t offset = 0;
                 while ((r = archive_read_data_block(in, &buf, &size, &offset)) == ARCHIVE_OK) {
+                    if (stopRequested()) return fail(QStringLiteral("interrupted"));
                     // 磁盘写满时返回的只是 ARCHIVE_WARN：放过它就会把写了一半的文件当成解压成功
                     if (archive_write_data_block(out, buf, size, offset) != ARCHIVE_OK)
                         return fail(QString::fromUtf8(archive_error_string(out)));
@@ -196,6 +201,8 @@ bool ExtractTool::extractAll(const QString& archivePath,
 
     if (!runExtract(archivePath, destinationDir, onProgress, error)) {
         if (!destPreExisting) QDir(destinationDir).removeRecursively();
+        // 中途停下的话压缩包是好的，但下次安装会重新下载，留着只是占地方
+        if (removeArchiveAfterExtract && stopRequested()) QFile::remove(archivePath);
         return false;
     }
 
@@ -272,6 +279,7 @@ bool ExtractTool::extractAndDeploy(const QString& archivePath, const ExtractOpti
 
     if (!runExtract(archivePath, tempDir, options.onProgress, error)) {
         QDir(tempDir).removeRecursively();
+        if (options.removeArchiveAfterExtract && stopRequested()) QFile::remove(archivePath);
         return false;
     }
 

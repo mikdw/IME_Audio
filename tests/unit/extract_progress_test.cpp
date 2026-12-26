@@ -7,8 +7,14 @@
 #include <QFileInfo>
 #include <archive.h>
 #include <archive_entry.h>
+#include <QDirIterator>
+#include <QElapsedTimer>
+#include <QPointer>
+#include <QSemaphore>
 #include <QTemporaryDir>
+#include <QThread>
 #include <filesystem>
+#include <memory>
 #include <system_error>
 #include <QString>
 #ifndef Q_OS_WIN
@@ -17,6 +23,7 @@
 #endif
 
 #include "utils/ExtractTool.h"
+#include "utils/ProcessManager.h"
 
 // Helper: create N files in dir, then tar them into archivePath.
 // Returns the number of regular files placed inside the archive.
@@ -396,4 +403,101 @@ TEST_F(ExtractProgressTest, FailedWriteIsNotASuccessfulExtraction) {
     EXPECT_EQ(readAllBytes(target + "/model.onnx"), QByteArray("old"));
     EXPECT_EQ(dirsIn(tmp), QStringList{ "punct" });
 #endif
+}
+
+// 上一层目录也还没有：曾经在找真实路径时死循环
+TEST_F(ExtractProgressTest, ExtractReplacingCreatesMissingParents) {
+    QTemporaryDir tmp;
+    const QString target = tmp.filePath("models/punct"), archive = tmp.filePath("a.tar.bz2");
+    ASSERT_TRUE(writeArchive(archive, Pack::TarBz2, { { "wrapper/model.onnx", "good" } }));
+
+    QString error;
+    EXPECT_TRUE(ExtractTool::extractReplacing(archive, target, "model.onnx", nullptr, &error)) << qPrintable(error);
+    EXPECT_EQ(readAllBytes(target + "/model.onnx"), QByteArray("good"));
+}
+
+// 退出程序时任务队列随主窗口析构，解压可能正在进行
+class ExtractStopTest : public ExtractProgressTest {
+protected:
+    // 每个包两个文件，后一个只有解完才会出现
+    void SetUp() override {
+        ExtractProgressTest::SetUp();
+        archive = tmp.filePath("a.tar.bz2");
+        ASSERT_TRUE(writeArchive(archive, Pack::TarBz2, { { "wrapper/model.onnx", QByteArray(2 * 1024 * 1024, 'm') }, { "wrapper/last.onnx", "last" } }));
+    }
+
+    // 解到第一个文件中间停住，等到析构队列发出停止要求再继续：不靠压缩包大小碰运气
+    void quitWhileExtracting(BaseTask* task) {
+        auto queue = std::make_unique<TaskQueueManager>();
+        QSemaphore extracting;
+        QObject::connect(task, &BaseTask::extractProgress, task, [&extracting, calls = 0](int, int) mutable {
+            if (++calls != 2) return;
+            extracting.release();
+            QElapsedTimer waited;
+            waited.start();
+            while (!QThread::currentThread()->isInterruptionRequested() && waited.elapsed() < 10000) QThread::msleep(1);
+        });
+        bool succeeded = true;
+        QObject::connect(task, &BaseTask::taskFinished, task, [&succeeded](TaskResult r, const QString&) { succeeded = r == TaskResult::Success; });
+        queue->addTask(task);
+        queue->addTask(queued = new ExtractTask(archive, tmp.filePath("queued")));
+        ASSERT_TRUE(extracting.tryAcquire(1, 10000)) << "extraction never started";
+
+        QElapsedTimer quitting;
+        quitting.start();
+        queue.reset();
+        EXPECT_LT(quitting.elapsed(), 5000);
+        EXPECT_FALSE(succeeded);
+    }
+
+    // 已经写出来的文件，不论在哪一层
+    QStringList filesIn(const QString& dir) const {
+        QStringList names;
+        QDirIterator it(dir, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        while (it.hasNext()) names << QFileInfo(it.next()).fileName();
+        names.sort();
+        return names;
+    }
+
+    QTemporaryDir tmp;
+    QString archive;
+    QPointer<ExtractTask> queued;
+};
+
+// 普通识别模型：.installing 标记要留着，下次才知道是半成品
+TEST_F(ExtractStopTest, StopsAndLeavesTheInstallingMarker) {
+    const QString dir = tmp.filePath("model");
+    ASSERT_TRUE(QDir().mkpath(dir));
+    QFile marker(dir + "/.installing");
+    ASSERT_TRUE(marker.open(QIODevice::WriteOnly));
+    marker.close();
+
+    quitWhileExtracting(new ExtractTask(archive, dir));
+    EXPECT_EQ(filesIn(dir), (QStringList{ ".installing", "model.onnx" }));
+    // 要停在文件中间：真实模型单个文件有几百 MB，等它写完就太久了。没写到的部分是 0，文件大小看不出来
+    EXPECT_LT(readAllBytes(dir + "/wrapper/model.onnx").count('m'), 1024 * 1024);
+    EXPECT_FALSE(QFileInfo::exists(archive)) << "a full download nobody will use again";
+    EXPECT_TRUE(queued.isNull());
+    EXPECT_FALSE(QFileInfo::exists(tmp.filePath("queued")));
+}
+
+TEST_F(ExtractStopTest, StopsWhileReplacingAndKeepsTheOldFiles) {
+    writeModel(tmp.filePath("punct"), "old");
+    auto* task = new ExtractTask(archive, tmp.filePath("punct"));
+    task->setReplacing("model.onnx");
+
+    quitWhileExtracting(task);
+    EXPECT_EQ(readAllBytes(tmp.filePath("punct/model.onnx")), QByteArray("old"));
+    EXPECT_EQ(filesIn(tmp.path()), QStringList{ "model.onnx" });
+    EXPECT_EQ(dirsIn(tmp), QStringList{ "punct" });
+}
+
+TEST_F(ExtractStopTest, StopsWhileDeployingAndLeavesNothing) {
+    ExtractOptions opts;
+    opts.destinationDir = tmp.filePath("app");
+    opts.nameFilters = { "*.onnx" };
+
+    quitWhileExtracting(new ExtractExTask(archive, opts));
+    EXPECT_TRUE(filesIn(tmp.path()).isEmpty()) << qPrintable(filesIn(tmp.path()).join(", "));
+    EXPECT_TRUE(QDir(tmp.path()).entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
 }
