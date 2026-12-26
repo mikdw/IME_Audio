@@ -159,6 +159,10 @@ target_compile_definitions(sherpa_onnx INTERFACE IMEAUDIO_SHERPA_VERSION="${SHER
 if(WIN32)
     target_compile_definitions(sherpa_onnx INTERFACE IMEAUDIO_SHERPA_WIN_CUDA_ARCHIVE="${_sherpa_archive_name}")
 endif()
+# macOS / Linux 用的包不含语音合成，朗读时要如实说明，不能怪到音色头上
+if(NOT _sherpa_archive_name MATCHES "no-tts")
+    target_compile_definitions(sherpa_onnx INTERFACE IMEAUDIO_SHERPA_HAS_TTS)
+endif()
 
 if(WIN32)
     target_link_libraries(sherpa_onnx INTERFACE sherpa-onnx-cxx-api sherpa-onnx-c-api)

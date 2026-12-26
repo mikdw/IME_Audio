@@ -53,4 +53,9 @@ public:
     // 解压失败、中途退出时 target 里原有的文件都还在，也不会留下只写了一半的
     static bool extractReplacing(const QString& archivePath, const QString& target, const QString& requiredFile,
                                  const ExtractProgressCb& onProgress = nullptr, QString* error = nullptr);
+
+    // 同上，由 check 判断解压出来的目录能不能用：返回不能用的原因，能用则返回空
+    using StagedCheck = std::function<QString(const QString& stagedDir)>;
+    static bool extractReplacing(const QString& archivePath, const QString& target, const StagedCheck& check,
+                                 const ExtractProgressCb& onProgress = nullptr, QString* error = nullptr);
 };
