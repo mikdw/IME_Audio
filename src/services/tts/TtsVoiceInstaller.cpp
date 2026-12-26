@@ -7,8 +7,19 @@
 
 #include <QDir>
 #include <QFile>
-#include <QFutureWatcher>
-#include <QtConcurrent/QtConcurrentRun>
+#include <QFileInfo>
+#include <QThread>
+
+#include <memory>
+#include <utility>
+
+namespace {
+QString& voicesRoot()
+{
+    static QString dir;
+    return dir;
+}
+}
 
 TtsVoiceInstaller::TtsVoiceInstaller(QNetworkAccessManager* nam, QObject* parent) : QObject(parent)
 {
@@ -19,9 +30,24 @@ TtsVoiceInstaller::TtsVoiceInstaller(QNetworkAccessManager* nam, QObject* parent
             });
 }
 
+TtsVoiceInstaller::~TtsVoiceInstaller()
+{
+    if (!m_unpacker) return;
+    m_unpacker->disconnect(this);
+    m_unpacker->requestInterruption();
+    m_unpacker->wait();
+    delete m_unpacker;
+}
+
+void TtsVoiceInstaller::setVoicesRoot(const QString& dir)
+{
+    voicesRoot() = dir;
+}
+
 QString TtsVoiceInstaller::voiceDir(const QString& id)
 {
-    return QDir(AppPaths::sherpaRoot()).absoluteFilePath("tts/" + id);
+    const QString root = voicesRoot().isEmpty() ? QDir(AppPaths::sherpaRoot()).absoluteFilePath("tts") : voicesRoot();
+    return QDir(root).absoluteFilePath(id);
 }
 
 bool TtsVoiceInstaller::isInstalled(const QString& id)
@@ -71,24 +97,23 @@ void TtsVoiceInstaller::install(const TtsVoice& voice)
 void TtsVoiceInstaller::extract(const QString& archive)
 {
     emit progress(-1);
-    const QString target = voiceDir(m_busyId);
-
-    auto* watcher = new QFutureWatcher<QString>(this);
-    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher]() {
-        const QString error = watcher->result();
-        watcher->deleteLater();
-        finish(error.isEmpty(), error.isEmpty() ? QString() : QStringLiteral("解压失败：%1").arg(error));
+    // 用自己的线程，不用全局线程池：析构时能单独请它停下，并等它停下再走
+    auto error = std::make_shared<QString>();
+    m_unpacker = QThread::create([archive, target = voiceDir(m_busyId), error]() { *error = unpack(archive, target); });
+    connect(m_unpacker, &QThread::finished, this, [this, error]() {
+        std::exchange(m_unpacker, nullptr)->deleteLater();
+        finish(error->isEmpty(), error->isEmpty() ? QString() : QStringLiteral("解压失败：%1").arg(*error));
     });
-    watcher->setFuture(QtConcurrent::run(&TtsVoiceInstaller::unpack, archive, target));
+    m_unpacker->start();
 }
 
 QString TtsVoiceInstaller::unpack(const QString& archive, const QString& target)
 {
     QDir(target + ".partial").removeRecursively();   // 旧版本解压途中退出留下的
     QString error;
-    const bool ok = ExtractTool::extractReplacing(archive, target, [](const QString& stagedDir) {
-        const QString bad = TtsVoiceFiles(stagedDir).damaged();
-        return bad.isEmpty() ? QString() : QStringLiteral("missing or damaged file: ") + QDir(stagedDir).relativeFilePath(bad);
+    const bool ok = ExtractTool::extractReplacing(archive, target, [id = QDir(target).dirName()](const QString& stagedDir) {
+        const QString bad = TtsVoiceFiles(stagedDir, id).damaged();
+        return bad.isEmpty() ? QString() : QStringLiteral("音色包里的 %1 缺少或已损坏").arg(QDir(stagedDir).relativeFilePath(bad));
     }, nullptr, &error);
     // 再装一次总是重新下载，坏的压缩包留着只占地方
     if (!ok) QFile::remove(archive);

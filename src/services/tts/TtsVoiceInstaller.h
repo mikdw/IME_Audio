@@ -6,13 +6,17 @@
 
 class DownloadManager;
 class QNetworkAccessManager;
+class QThread;
 
 // @brief 音色按需下载解压。一次只装一个，其余排队
 class TtsVoiceInstaller : public QObject {
     Q_OBJECT
 public:
     explicit TtsVoiceInstaller(QNetworkAccessManager* nam, QObject* parent = nullptr);
+    ~TtsVoiceInstaller() override;
 
+    // 换掉存放音色的目录，供测试隔离用；为空则恢复默认
+    static void setVoicesRoot(const QString& dir);
     static QString voiceDir(const QString& id);
     static bool isInstalled(const QString& id);
     // 解压并装到 target，返回失败原因，成功则为空。没装成时 target 里原有的文件不动，不留半成品。阻塞，须放工作线程
@@ -37,6 +41,7 @@ private:
     void finish(bool ok, const QString& cause);
 
     DownloadManager* m_downloads = nullptr;
+    QThread* m_unpacker = nullptr;
     QString m_busyId;
     QList<TtsVoice> m_queue;
     QSet<QString> m_damaged;

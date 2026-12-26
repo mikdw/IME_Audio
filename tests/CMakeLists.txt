@@ -73,6 +73,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/hotword_selector_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/tts_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/tts_damaged_voice_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/voice_output_card_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/virtual_cable_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/homophone_matcher_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/ordered_results_test.cpp
@@ -186,6 +187,8 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/TtsVoiceInstaller.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/TtsVoiceInstaller.h
     ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sherpa_tts.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/VoiceOutputCard.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/VoiceOutputCard.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/call/VirtualCable.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/audio/AudioNormalizer.cpp
     # 断句判定与流式 token 分句（纯逻辑）
@@ -410,6 +413,7 @@ add_executable(imeaudio_tests ${TEST_SOURCES} ${TEST_DEPS})
 set_source_files_properties(
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/SherpaTtsEngine.cpp ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sherpa_tts.cpp
     PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/third_party/sherpa-onnx/include)
+target_compile_definitions(imeaudio_tests PRIVATE IMEAUDIO_SHERPA_HAS_TTS)   # 假接口是能合成的
 if(WIN32)
     target_link_libraries(imeaudio_tests onnxruntime_headers)
 endif()

@@ -11,6 +11,12 @@
 #include <functional>
 
 namespace {
+#ifdef IMEAUDIO_SHERPA_HAS_TTS   // 由 cmake/SherpaOnnx.cmake 按所用的包定义
+constexpr bool kHasTts = true;
+#else
+constexpr bool kHasTts = false;
+#endif
+
 using ChunkHandler = std::function<bool(const float*, int32_t)>;
 
 int32_t onChunk(const float* samples, int32_t n, float, void* arg)
@@ -83,14 +89,14 @@ SherpaTtsEngine::LoadResult SherpaTtsEngine::load(const QString& modelDir)
     config.max_num_sentences = 1;
     config.rule_fsts = ruleFsts.constData();
 
-    // 模型或 .fst 只有一半时它抛异常；返回空而没有异常，是运行库不含语音合成
+    // 模型或 .fst 只有一半时它抛异常；返回空而没有异常，是它不接受这份配置，不能说成文件坏了
     QString error;
     m_tts = ModelLoadCheck::callGuarded(error, &SherpaOnnxCreateOfflineTts, &config);
     if (!m_tts) {
         LOG_ERROR(QString("TTS voice cannot be loaded: %1 (%2 bytes): %3")
                       .arg(files.model).arg(QFileInfo(files.model).size())
-                      .arg(error.isEmpty() ? QStringLiteral("no exception, the runtime probably has no TTS") : error));
-        return error.isEmpty() ? LoadResult::Unsupported : LoadResult::Damaged;
+                      .arg(error.isEmpty() ? QStringLiteral("rejected without an exception") : error));
+        return error.isEmpty() ? LoadResult::Rejected : LoadResult::Damaged;
     }
     m_loadedDir = modelDir;
     return LoadResult::Ready;
@@ -99,6 +105,10 @@ SherpaTtsEngine::LoadResult SherpaTtsEngine::load(const QString& modelDir)
 void SherpaTtsEngine::run(const Request& request, quint64 generation)
 {
     if (generation != m_generation.load()) return;
+    if (!kHasTts) {   // 先于检查文件：音色坏没坏都读不了，不能让人白下载一遍
+        emit failed(request.tag, QStringLiteral("这个平台的软件版本不含语音合成，无法朗读"));
+        return;
+    }
 
     const LoadResult loaded = load(request.modelDir);
     if (generation != m_generation.load()) return;
@@ -106,8 +116,8 @@ void SherpaTtsEngine::run(const Request& request, quint64 generation)
         emit voiceDamaged(request.tag, request.modelDir);
         return;
     }
-    if (loaded == LoadResult::Unsupported) {
-        emit failed(request.tag, QStringLiteral("这个平台的软件版本不含语音合成，无法朗读"));
+    if (loaded == LoadResult::Rejected) {
+        emit failed(request.tag, QStringLiteral("音色加载失败，原因见日志"));
         return;
     }
 

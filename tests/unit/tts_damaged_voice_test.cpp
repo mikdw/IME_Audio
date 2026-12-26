@@ -1,103 +1,24 @@
 #include <gtest/gtest.h>
 
-#include <QCoreApplication>
-#include <QDir>
-#include <QFile>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
+#include <QElapsedTimer>
 #include <QTemporaryDir>
-#include <archive.h>
-#include <archive_entry.h>
 #include <memory>
 
+#include "fake_sherpa_tts.h"
 #include "pump_until.h"
 #include "services/tts/SherpaTtsEngine.h"
 #include "services/tts/TtsVoiceFiles.h"
-#include "services/tts/TtsVoiceInstaller.h"
+#include "tts_voice_fixture.h"
+
+using namespace TtsFixture;
 
 namespace {
-using Files = QMap<QString, QByteArray>;
-
-const QByteArray kTokens = "_ 0\n^ 1\n  2\na 3\n\xe1\xb5\xbb 4\n";   // 第三行是空格这个符号，只剩编号
-
-Files piperVoice(const QByteArray& model = "good model")
-{
-    return { { "en_US-amy-medium.onnx", model }, { "tokens.txt", kTokens },
-             { "espeak-ng-data/phontab", "phontab" }, { "espeak-ng-data/phonindex", "phonindex" },
-             { "espeak-ng-data/phondata", "phondata" }, { "espeak-ng-data/intonations", "intonations" },
-             { "espeak-ng-data/en_dict", "dict" } };
-}
-
-Files lexiconVoice()
-{
-    return { { "model.onnx", "good model" }, { "tokens.txt", kTokens }, { "lexicon.txt", "a a\n" }, { "number.fst", "rule" } };
-}
-
-void writeFile(const QString& path, const QByteArray& bytes)
-{
-    ASSERT_TRUE(QDir().mkpath(QFileInfo(path).absolutePath()));
-    QFile f(path);
-    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
-    ASSERT_EQ(f.write(bytes), bytes.size());
-}
-
-void writeVoice(const QString& dir, const Files& files)
-{
-    QDir(dir).removeRecursively();
-    for (auto it = files.cbegin(); it != files.cend(); ++it) writeFile(dir + '/' + it.key(), it.value());
-}
-
-QByteArray readFile(const QString& path)
-{
-    QFile f(path);
-    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
-}
-
 QString damagedIn(const QString& dir, const Files& files)
 {
     writeVoice(dir, files);
     const QString bad = TtsVoiceFiles(dir).damaged();
     return bad.isEmpty() ? bad : QDir(dir).relativeFilePath(bad);
 }
-
-// 与发布的音色包一样：外面套一层目录，bzip2 压缩
-void writePackage(const QString& path, const Files& files)
-{
-    archive* a = archive_write_new();
-    archive_write_set_format_pax_restricted(a);
-    archive_write_add_filter_bzip2(a);
-    ASSERT_EQ(archive_write_open_filename(a, QFile::encodeName(path).constData()), ARCHIVE_OK);
-    for (auto it = files.cbegin(); it != files.cend(); ++it) {
-        archive_entry* e = archive_entry_new();
-        archive_entry_set_pathname(e, ("voice/" + it.key()).toUtf8().constData());
-        archive_entry_set_size(e, it.value().size());
-        archive_entry_set_filetype(e, AE_IFREG);
-        archive_entry_set_perm(e, 0644);
-        archive_write_header(a, e);
-        archive_write_data(a, it.value().constData(), size_t(it.value().size()));
-        archive_entry_free(e);
-    }
-    archive_write_free(a);
-}
-
-QStringList entriesIn(const QString& dir)
-{
-    return QDir(dir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden);
-}
-
-// 把下载请求改成读本地文件，不联网
-class LocalNam : public QNetworkAccessManager {
-public:
-    QString file;
-    int requests = 0;
-
-protected:
-    QNetworkReply* createRequest(Operation op, const QNetworkRequest&, QIODevice* data) override
-    {
-        ++requests;
-        return QNetworkAccessManager::createRequest(op, QNetworkRequest(QUrl::fromLocalFile(file)), data);
-    }
-};
 }
 
 TEST(TtsVoiceFilesTest, GoodVoicesPass)
@@ -112,6 +33,19 @@ TEST(TtsVoiceFilesTest, GoodVoicesPass)
     Files crlf = piperVoice();
     crlf["tokens.txt"].replace("\n", "\r\n");
     EXPECT_EQ(damagedIn(tmp.filePath("vits-piper-crlf"), crlf), QString());
+    // 用词典的音色允许重复的符号和空行，真的音色包里就有
+    Files repeated = lexiconVoice();
+    repeated["tokens.txt"] = kTokens + "a 5\n\n";
+    EXPECT_EQ(damagedIn(tmp.filePath("vits-zh-aishell3"), repeated), QString());
+}
+
+// 解压用的临时目录、符号链接指向的目录，名字都看不出是哪个音色
+TEST(TtsVoiceFilesTest, VoiceIdDoesNotHaveToBeTheDirectoryName)
+{
+    QTemporaryDir tmp;
+    writeVoice(tmp.filePath("staged"), { { "model.onnx", "good model" }, { "tokens.txt", kTokens } });
+    EXPECT_EQ(TtsVoiceFiles(tmp.filePath("staged"), "vits-coqui-de-css10").damaged(), QString());
+    EXPECT_NE(TtsVoiceFiles(tmp.filePath("staged"), "vits-piper-en_US-amy-medium").damaged(), QString());
 }
 
 // 部分包里的 int8 模型只是占位的空文件，用不到它，不能因此说整个音色坏了
@@ -152,11 +86,39 @@ TEST(TtsVoiceFilesTest, FindsMissingEmptyAndZeroedFiles)
 TEST(TtsVoiceFilesTest, FindsUnreadableTokens)
 {
     QTemporaryDir tmp;
-    for (const QByteArray& tokens : { kTokens.chopped(3), kTokens + "b", kTokens + "b x\n", kTokens + "a b 5\n", QByteArray("\n\n") }) {
+    for (const QByteArray& tokens : { kTokens.chopped(3), kTokens + "b", kTokens + "b x\n", kTokens + "a b 5\n", QByteArray("\n\n"),
+                                      kTokens + "a 5\n", kTokens + "\n", kTokens.chopped(8) + QByteArray(8, '\0') }) {
         Files files = piperVoice();
         files["tokens.txt"] = tokens;
         EXPECT_EQ(damagedIn(tmp.path(), files), QString("tokens.txt")) << tokens.toStdString();
     }
+    // 逐字符发音的音色同样不允许重复
+    EXPECT_EQ(damagedIn(tmp.filePath("vits-mms-tha"), { { "model.onnx", "good model" }, { "tokens.txt", kTokens + "a 5\n" } }),
+              QString("tokens.txt"));
+}
+
+// 发音数据只有一半时 sherpa 会死循环或崩溃；词典是空的读得不成样子，缺语言文件则读不出声音
+TEST(TtsVoiceFilesTest, FindsBrokenPronunciationData)
+{
+    QTemporaryDir tmp;
+    const auto damagedWith = [&tmp](const QString& name, const QByteArray& bytes) {
+        Files files = piperVoice();
+        files[name] = bytes;
+        return damagedIn(tmp.path(), files);
+    };
+    EXPECT_EQ(damagedWith("espeak-ng-data/phonindex", "1234"), QString("espeak-ng-data/phonindex"));
+    EXPECT_EQ(damagedWith("espeak-ng-data/phonindex", "123456"), QString("espeak-ng-data/phonindex"));
+    EXPECT_EQ(damagedWith("espeak-ng-data/phonindex", "1234567"), QString());   // 最后一个音素的位置还在文件里
+    for (int kept : { 4, 20, 40, 60, 71 })
+        EXPECT_EQ(damagedWith("espeak-ng-data/phontab", phontab().first(kept)), QString("espeak-ng-data/phontab")) << kept;
+    // 断电后常见的另一种：大小没变，后半截是 0
+    EXPECT_EQ(damagedWith("espeak-ng-data/phontab", phontab().first(4) + QByteArray(68, '\0')), QString("espeak-ng-data/phontab"));
+    EXPECT_EQ(damagedWith("espeak-ng-data/phonindex", QByteArray("12345678") + QByteArray(64, '\0')), QString("espeak-ng-data/phonindex"));
+    for (const QByteArray& dict : { QByteArray(), QByteArray("dict"), QByteArray("dict\x07"), QByteArray("dict\0\0", 6) })
+        EXPECT_EQ(damagedWith("espeak-ng-data/en_dict", dict), QString("espeak-ng-data/en_dict")) << dict.toHex().toStdString();
+    Files noLang = piperVoice();
+    noLang.remove("espeak-ng-data/lang/gmw/en");
+    EXPECT_EQ(damagedIn(tmp.path(), noLang), QString("espeak-ng-data/lang"));
 }
 
 class SherpaTtsEngineTest : public ::testing::Test {
@@ -214,20 +176,55 @@ TEST_F(SherpaTtsEngineTest, ExceptionWhileSpeakingIsReportedAndRecoverable)
     EXPECT_EQ(failed.size(), 0);
 }
 
+// 音色带的文件都要交给 sherpa：少了词典读不出字，少了读法规则会跳过数字
+TEST_F(SherpaTtsEngineTest, HandsAllTheVoiceFilesToSherpa)
+{
+    writeVoice(dir, lexiconVoice());
+    ASSERT_TRUE(speak(7, works));
+    FakeTtsFiles given = lastFakeTtsFiles();
+    const std::string root = dir.toStdString();
+    EXPECT_EQ(given.model, root + "/model.onnx");
+    EXPECT_EQ(given.tokens, root + "/tokens.txt");
+    EXPECT_EQ(given.lexicon, root + "/lexicon.txt");
+    EXPECT_EQ(given.ruleFsts, root + "/date.fst," + root + "/number.fst");
+    EXPECT_EQ(given.dataDir, "");
+
+    dir = tmp.filePath("vits-piper-en_US-ryan-medium");
+    writeVoice(dir, piperVoice());
+    ASSERT_TRUE(speak(8, works));
+    given = lastFakeTtsFiles();
+    EXPECT_EQ(given.dataDir, dir.toStdString() + "/espeak-ng-data");
+    EXPECT_EQ(given.lexicon + given.ruleFsts, "");
+}
+
+// 停掉的那一句不管是好是坏都不再出声、不再提示
+TEST_F(SherpaTtsEngineTest, CancelledSentencesStaySilent)
+{
+    writeVoice(dir, piperVoice("half"));
+    engine.synthesize({ dir, "hello", 0, 1.0f, 7 });
+    engine.synthesize({ dir, "hello", 0, 1.0f, 8 });
+    engine.cancel();
+    const qsizetype before = damaged.size();
+    EXPECT_FALSE(pumpUntil([&] { return damaged.size() > before + 1; }, 300));   // 正在合成的那一句可能已经发出去了
+    writeVoice(dir, piperVoice());
+    ASSERT_TRUE(speak(9, works));
+    EXPECT_EQ(failed.size(), 0);
+}
+
 // 交给 sherpa 就会结束整个程序的文件，不能交给它
 TEST_F(SherpaTtsEngineTest, UnreadableFilesNeverReachSherpa)
 {
-    Files files = piperVoice("no tts");   // 真交过去会得到 failed，而不是 voiceDamaged
+    Files files = piperVoice("rejected");   // 真交过去会得到 failed，而不是 voiceDamaged
     files["tokens.txt"] = "";
     writeVoice(dir, files);
     ASSERT_TRUE(speak(7, damaged));
     EXPECT_EQ(failed.size(), 0);
 }
 
-// 运行库不含语音合成时，重新下载音色没有用
-TEST_F(SherpaTtsEngineTest, RuntimeWithoutTtsIsNotADamagedVoice)
+// 文件都在、sherpa 却不接受这份配置（例如路径里有它不认的字符）：重新下载音色没有用
+TEST_F(SherpaTtsEngineTest, RejectedConfigIsNotADamagedVoice)
 {
-    writeVoice(dir, piperVoice("no tts"));
+    writeVoice(dir, piperVoice("rejected"));
     ASSERT_TRUE(speak(7, failed));
     EXPECT_EQ(damaged.size(), 0);
     EXPECT_FALSE(failed.first().second.contains(QStringLiteral("下载")));
@@ -240,6 +237,7 @@ TEST(TtsVoiceUnpackTest, ReplacesADamagedVoice)
     writeVoice(target, piperVoice("half"));
     writeFile(target + "/left-over.fst", "from the old voice");
     writeFile(target + ".partial/tokens.txt", "left by an older version");
+    writeFile(target + ".new/left-over.fst", "left by a crash while unpacking");
     writePackage(package, piperVoice());
 
     EXPECT_EQ(TtsVoiceInstaller::unpack(package, target), QString());
@@ -248,15 +246,23 @@ TEST(TtsVoiceUnpackTest, ReplacesADamagedVoice)
     EXPECT_EQ(entriesIn(tmp.path()), QStringList{ "vits-piper-en_US-amy-medium" });
 }
 
+// 逐字符发音的音色本来就没有词典和 espeak-ng-data，不能在解压时被当成坏包
+TEST(TtsVoiceUnpackTest, AcceptsVoicesWithoutPronunciationData)
+{
+    QTemporaryDir tmp;
+    const QString package = tmp.filePath("a.tar.bz2");
+    writePackage(package, { { "model.onnx", "good model" }, { "tokens.txt", kTokens } });
+    EXPECT_EQ(TtsVoiceInstaller::unpack(package, tmp.filePath("vits-coqui-de-css10")), QString());
+    writePackage(package, { { "model.onnx", "good model" }, { "tokens.txt", kTokens } });
+    EXPECT_TRUE(TtsVoiceInstaller::unpack(package, tmp.filePath("vits-piper-en_US-amy-medium")).contains("espeak-ng-data"));
+}
+
 // 下载不完整、内容不对：原有的不动，也不留下会被当成装好了的目录
 TEST(TtsVoiceUnpackTest, BadPackageLeavesNothingBehind)
 {
     QTemporaryDir tmp;
     const QString target = tmp.filePath("vits-piper-en_US-amy-medium"), package = tmp.filePath("a.tar.bz2");
-    QByteArray noise;   // 压不动的内容，截断的位置才落在模型中间
-    for (quint32 i = 0, x = 1; i < 200000; ++i) { x = x * 1664525u + 1013904223u; noise.append(char(x >> 24)); }
-    Files big = piperVoice(noise);
-    writePackage(package, big);
+    writePackage(package, piperVoice(noise(200000)));
     const QByteArray whole = readFile(package);
 
     QList<QByteArray> packages{ "", "<html>404</html>" };
@@ -300,47 +306,105 @@ TEST(TtsVoiceUnpackTest, PackageCutNearTheEndIsNeverHalfInstalled)
     EXPECT_GE(installed, 1);   // 完整的那份
 }
 
-// 坏了的音色重新算作没下载，界面上才点得到下载；装好之后恢复，没装成还能再点
-TEST(TtsVoiceInstallerTest, DamagedVoiceCanBeDownloadedAgain)
-{
-    // 安装位置是固定的，用一个不会和真音色重名、测试完自动删掉的目录
-    const QString root = QFileInfo(TtsVoiceInstaller::voiceDir("x")).absolutePath();
-    const bool hadRoot = QDir(root).exists();
-    ASSERT_TRUE(QDir().mkpath(root));
+class TtsVoiceInstallerTest : public ::testing::Test, protected TempVoices {
+protected:
+    TtsVoiceInstallerTest()
     {
-        QTemporaryDir installed(root + "/vits-piper-test-XXXXXX"), tmp;
-        ASSERT_TRUE(installed.isValid());
-        const TtsVoice voice{ QDir(installed.path()).dirName(), "en", "Test", TtsGender::Unknown };
-        writeVoice(installed.path(), piperVoice("half"));
-
-        LocalNam nam;
-        TtsVoiceInstaller installer(&nam);
-        QList<std::pair<bool, QString>> finished;
-        QObject::connect(&installer, &TtsVoiceInstaller::finished, &installer,
-                         [&finished](const QString&, bool ok, const QString& cause) { finished.append({ ok, cause }); });
-        EXPECT_FALSE(installer.needsDownload(voice.id));
-        EXPECT_TRUE(installer.setDamaged(voice.id, true));
-        EXPECT_FALSE(installer.setDamaged(voice.id, true));
-        EXPECT_TRUE(installer.needsDownload(voice.id));
-
-        nam.file = tmp.filePath("bad.tar.bz2");
-        writeFile(nam.file, "not an archive");
-        installer.install(voice);
-        ASSERT_TRUE(pumpUntil([&] { return finished.size() == 1; }, 5000));
-        EXPECT_FALSE(finished.at(0).first);
-        EXPECT_TRUE(installer.needsDownload(voice.id));
-
-        nam.file = tmp.filePath("good.tar.bz2");
-        writePackage(nam.file, piperVoice());
-        installer.install(voice);
-        ASSERT_TRUE(pumpUntil([&] { return finished.size() == 2; }, 5000));
-        EXPECT_TRUE(finished.at(1).first) << finished.at(1).second.toStdString();
-        EXPECT_FALSE(installer.needsDownload(voice.id));
-        EXPECT_EQ(nam.requests, 2);
-        EXPECT_EQ(readFile(installed.path() + "/en_US-amy-medium.onnx"), QByteArray("good model"));
-        EXPECT_FALSE(QFile::exists(installed.path() + ".tar.bz2"));
+        installer = std::make_unique<TtsVoiceInstaller>(&nam);
+        QObject::connect(installer.get(), &TtsVoiceInstaller::finished, installer.get(),
+                         [this](const QString& id, bool ok, const QString& cause) { finished.append({ id, ok, cause }); });
     }
-    if (!hadRoot) QDir().rmdir(root);
+
+    struct Finished { QString id; bool ok; QString cause; };
+    bool waitFinished(int count) { return pumpUntil([&] { return finished.size() >= count; }, 10000); }
+
+    const TtsVoice amy{ "vits-piper-en_US-amy-medium", "en", "Amy", TtsGender::Female };
+    const TtsVoice ryan{ "vits-piper-en_US-ryan-medium", "en", "Ryan", TtsGender::Male };
+    QList<Finished> finished;
+    std::unique_ptr<TtsVoiceInstaller> installer;
+};
+
+// 坏了的音色重新算作没下载，界面上才点得到下载；装好之后恢复，没装成还能再点
+TEST_F(TtsVoiceInstallerTest, DamagedVoiceCanBeDownloadedAgain)
+{
+    const QString dir = TtsVoiceInstaller::voiceDir(amy.id);
+    ASSERT_TRUE(dir.startsWith(tmp.path()));
+    writeVoice(dir, piperVoice("half"));
+    EXPECT_FALSE(installer->needsDownload(amy.id));
+    EXPECT_TRUE(installer->setDamaged(amy.id, true));
+    EXPECT_FALSE(installer->setDamaged(amy.id, true));
+    EXPECT_TRUE(installer->needsDownload(amy.id));
+
+    nam.serve(amy.id, "not an archive");
+    installer->install(amy);
+    ASSERT_TRUE(waitFinished(1));
+    EXPECT_FALSE(finished.at(0).ok);
+    EXPECT_TRUE(installer->needsDownload(amy.id));
+
+    nam.serve(amy.id, piperVoice());
+    installer->install(amy);
+    ASSERT_TRUE(waitFinished(2));
+    EXPECT_TRUE(finished.at(1).ok) << finished.at(1).cause.toStdString();
+    EXPECT_FALSE(installer->needsDownload(amy.id));
+    EXPECT_EQ(nam.requests, 2);
+    EXPECT_EQ(readFile(dir + "/en_US-amy-medium.onnx"), QByteArray("good model"));
+    EXPECT_EQ(entriesIn(tmp.filePath("tts")), QStringList{ amy.id });
+}
+
+// 一次装一个：前一个没装成也要接着装下一个，同一个不排两次
+TEST_F(TtsVoiceInstallerTest, QueueContinuesAfterAFailure)
+{
+    nam.serve(amy.id, "not an archive");
+    nam.serve(ryan.id, piperVoice());
+    installer->install(amy);
+    installer->install(ryan);
+    installer->install(ryan);
+    installer->install(amy);
+    EXPECT_TRUE(installer->isPending(amy.id));
+    EXPECT_TRUE(installer->isPending(ryan.id));
+
+    ASSERT_TRUE(waitFinished(2));
+    EXPECT_EQ(finished.at(0).id, amy.id);
+    EXPECT_FALSE(finished.at(0).ok);
+    EXPECT_EQ(finished.at(1).id, ryan.id);
+    EXPECT_TRUE(finished.at(1).ok) << finished.at(1).cause.toStdString();
+    EXPECT_FALSE(installer->isBusy());
+    EXPECT_EQ(nam.requests, 2);
+}
+
+TEST_F(TtsVoiceInstallerTest, FailedDownloadCanBeRetried)
+{
+    installer->install(amy);   // 服务器上没有
+    ASSERT_TRUE(waitFinished(1));
+    EXPECT_FALSE(finished.at(0).ok);
+    EXPECT_TRUE(finished.at(0).cause.startsWith(QStringLiteral("下载失败")));
+    EXPECT_FALSE(installer->isPending(amy.id));
+
+    nam.serve(amy.id, piperVoice());
+    installer->install(amy);
+    ASSERT_TRUE(waitFinished(2));
+    EXPECT_TRUE(finished.at(1).ok) << finished.at(1).cause.toStdString();
+}
+
+// 解压途中退出：等解压线程停下再走，要么整个装好、要么原样不动
+TEST_F(TtsVoiceInstallerTest, DestroyedWhileUnpacking)
+{
+    const QString dir = TtsVoiceInstaller::voiceDir(amy.id);
+    writeVoice(dir, piperVoice("old model"));
+    const QByteArray model = noise(2 * 1024 * 1024);
+    nam.serve(amy.id, piperVoice(model));
+    bool unpacking = false;
+    QObject::connect(installer.get(), &TtsVoiceInstaller::progress, installer.get(), [&unpacking](int percent) { unpacking |= percent < 0; });
+    installer->install(amy);
+    ASSERT_TRUE(pumpUntil([&] { return unpacking; }, 10000, 0));
+    ASSERT_EQ(finished.size(), 0);
+    installer.reset();
+
+    const QByteArray left = readFile(dir + "/en_US-amy-medium.onnx");
+    EXPECT_TRUE(left == "old model" || left == model);
+    EXPECT_FALSE(QFile::exists(dir + ".new"));
+    pumpUntil([] { return false; }, 100);
+    EXPECT_EQ(finished.size(), 0);
 }
 
 TEST(TtsDamagedCauseTest, SaysWhichVoiceAndHowToDownloadAgain)

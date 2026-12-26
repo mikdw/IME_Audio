@@ -39,7 +39,7 @@ signals:
     void voiceWorks(const QString& modelDir);
 
 private:
-    enum class LoadResult { Ready, Damaged, Unsupported };
+    enum class LoadResult { Ready, Damaged, Rejected };
     LoadResult load(const QString& modelDir);
     void unload();
     void run(const Request& request, quint64 generation);

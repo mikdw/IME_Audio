@@ -13,6 +13,7 @@
 #include <QAudioSink>
 #include <QBuffer>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QEvent>
@@ -325,13 +326,15 @@ void VoiceOutputCard::speakText(const QString& text, const QString& languageCode
     QString id;
     if (!language.isEmpty() && language != m_voiceLanguage) {
         for (const TtsVoice& v : TtsVoices::all()) {
-            if (v.language != language || !isVoiceUsable(v.id)) continue;
-            id = v.id;
-            break;
+            if (v.language != language || !TtsVoiceInstaller::isInstalled(v.id)) continue;
+            const bool usable = isVoiceUsable(v.id);
+            // 只有坏的就还用它：可能已经换回了好文件，仍是坏的也能说清是哪个音色、怎么重新下载
+            if (usable || id.isEmpty()) id = v.id;
+            if (usable) break;
         }
         if (id.isEmpty()) {
             emit errorOccurred(QStringLiteral("语音输出失败"),
-                               QStringLiteral("这个语言还没有能用的音色，请在“语音设置”页里下载"));
+                               QStringLiteral("这个语言还没有已下载的音色，请在“语音设置”页里下载"));
             return;
         }
     }
@@ -487,8 +490,11 @@ void VoiceOutputCard::onVoiceDamaged(qint64 tag, const QString& modelDir)
     if (tag >= 0 ? !m_pendingTags.contains(tag) : !m_previewing) return;
     for (const TtsVoice& v : TtsVoices::all()) {
         if (v.id != id) continue;
-        const bool listed = m_voice->findData(id) >= 0;
-        fail(TtsVoices::damagedCause(v, listed ? QString() : LanguageCatalog::displayName(LanguageCatalog::keyOfCode(v.language))), tag);
+        // 不在下拉框里的，得先换目标语言才看得到；中文在目标语言里分简繁，没有“中文”这一项
+        const QString language = m_voice->findData(id) >= 0 ? QString()
+            : v.language == QLatin1String("zh") ? QCoreApplication::translate("MainWin", "Simplified Chinese")
+                                                : LanguageCatalog::displayName(LanguageCatalog::keyOfCode(v.language));
+        fail(TtsVoices::damagedCause(v, language), tag);
         break;
     }
 }

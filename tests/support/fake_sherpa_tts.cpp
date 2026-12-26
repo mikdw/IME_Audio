@@ -1,8 +1,9 @@
 // 顶替 sherpa-onnx 语音合成的 C 接口。模型文件的内容决定它怎么表现，与用坏文件实测真库的结果对应：
 //   "half"         创建时抛异常（模型或 .fst 被截断）
 //   "bad at run"   创建成功，合成时抛异常
-//   "no tts"       返回空、不抛异常（运行库不含语音合成）
+//   "rejected"     返回空、不抛异常（配置没通过校验）
 //   其它           合成出一段声音
+#include "fake_sherpa_tts.h"
 #include "c-api.h"
 #include <fstream>
 #include <iterator>
@@ -16,14 +17,20 @@ struct SherpaOnnxOfflineTts {
 namespace {
 // 不直接在 extern "C" 函数里写 throw：MSVC 会警告它不该抛异常
 [[noreturn]] void raise(const char* what) { throw std::runtime_error(what); }
+
+FakeTtsFiles lastFiles;   // 合成线程写，测试收到它的信号之后才读
 }
+
+FakeTtsFiles lastFakeTtsFiles() { return lastFiles; }
 
 const SherpaOnnxOfflineTts* SherpaOnnxCreateOfflineTts(const SherpaOnnxOfflineTtsConfig* config)
 {
+    const auto& vits = config->model.vits;
+    lastFiles = { vits.model, vits.tokens, vits.data_dir, vits.lexicon, config->rule_fsts };
     std::ifstream file(config->model.vits.model, std::ios::binary);
     const std::string content((std::istreambuf_iterator<char>(file)), {});
     if (content == "half") raise("Protobuf parsing failed.");
-    if (content == "no tts") return nullptr;
+    if (content == "rejected") return nullptr;
     return new SherpaOnnxOfflineTts{ content };
 }
 
