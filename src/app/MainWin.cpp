@@ -448,13 +448,13 @@ void MainWin::setupUiConnections(){
         ui->model_list_widget->refreshInstalled();
         const QString extractCause = m_installFailCause.take(repoId);
         const bool punct = repoId == ModelRegistry::NeuralPunctModel::repoId;
-        if (success && punct) {
-            notify(NotifyLevel::Success, QStringLiteral("标点模型下载完成"));
-            // 识别模型已经装好的话不会再加载，要补一次才用得上标点；识别模型本身不会重新加载
+        if (punct) {
+            // 识别模型已经装好的话不会再加载，要补一次才用得上标点；识别模型本身不会重新加载。
+            // 没下成也补：留着的文件可能是用户自己拷回来的好文件
             if (m_sherpaManager->isModelLoaded() || m_sherpaManager->loadPending()) requestPreload();
             if (m_listen) m_listen->loadPunctuation();
         }
-        else if (success) notify(NotifyLevel::Success, tr("模型下载完成"));
+        if (success) notify(NotifyLevel::Success, punct ? QStringLiteral("标点模型下载完成") : tr("模型下载完成"));
         else if (m_userCancelledInstall) notify(NotifyLevel::Info, tr("已取消下载"));   // 取消不是失败，不弹错误
         else if (!extractCause.isEmpty()) notify(NotifyLevel::Error, punct ? QStringLiteral("标点模型安装失败") : tr("模型解压失败"), extractCause);
         else notify(NotifyLevel::Error, punct ? QStringLiteral("标点模型下载失败") : tr("模型下载失败"), tr("请检查网络后重试"));

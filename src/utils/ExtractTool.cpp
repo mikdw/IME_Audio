@@ -203,6 +203,22 @@ bool ExtractTool::extractAll(const QString& archivePath,
 }
 
 
+bool ExtractTool::replaceDir(const QString& stagedDir, const QString& target)
+{
+    const QString old = target + QStringLiteral(".old");
+    QDir(old).removeRecursively();   // 上次没删干净的
+    const bool hadTarget = QFileInfo::exists(target);
+    const bool movedAside = !hadTarget || QDir().rename(target, old);
+    if (movedAside && QDir().rename(stagedDir, target)) {
+        QDir(old).removeRecursively();
+        return true;
+    }
+    LOG_ERROR(QString("Cannot replace %1 with %2").arg(target, stagedDir));
+    if (hadTarget && movedAside) QDir().rename(old, target);
+    QDir(stagedDir).removeRecursively();
+    return false;
+}
+
 bool ExtractTool::extractAndDeploy(const QString& archivePath, const ExtractOptions& options, QString* error)
 {
     if (!QFileInfo::exists(archivePath) || options.destinationDir.isEmpty()) {

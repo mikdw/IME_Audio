@@ -45,4 +45,7 @@ public:
                            bool removeArchiveAfterExtract = true,
                            const ExtractProgressCb& onProgress = nullptr,
                            QString* error = nullptr);
+
+    // 用解压好的目录换掉 target（可以还不存在）。换不成时 target 原样留着，stagedDir 删掉
+    static bool replaceDir(const QString& stagedDir, const QString& target);
 };

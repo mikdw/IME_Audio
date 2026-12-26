@@ -71,11 +71,4 @@ inline Notice punctFailureNotice()
                             "在模型列表里点一下正在用的模型，会重新下载标点模型（约 280 MB）") };
 }
 
-// 点了一个识别模型，要不要下载标点模型。坏了的一定重下，不管点的模型用不用它：
-// 用到它的可能是听对方说话那条通道，不能为了重下就让用户改自己的识别语言
-inline bool punctNeedsDownload(bool usedByModel, bool installed, bool broken, bool installing)
-{
-    return !installing && (broken || (usedByModel && !installed));
-}
-
 }

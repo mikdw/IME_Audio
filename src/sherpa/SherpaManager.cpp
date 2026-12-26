@@ -239,16 +239,13 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
     bool punctuatorBound = ModelRegistry::shouldUseNeuralPunct(*desc, config.sherpa.languageModel);
     if (punctuatorBound) {
         QString punctDirName = ModelRegistry::NeuralPunctModel::sharedDir();
-        if (ModelRegistry::NeuralPunctModel::installing) {
-            LOG_INFO("Punctuation model is being installed, it will be loaded afterwards");
-        }else if (!ModelRegistry::NeuralPunctModel::isInstalled()) {
+        if (!ModelRegistry::NeuralPunctModel::isInstalled()) {
 
             LOG_WARN(QString("Model or tokens file does not exist! %1").arg(punctDirName));
         }else {
             const bool punctLoaded = m_punctuator->load(punctDirName);
-            ModelRegistry::NeuralPunctModel::broken = !punctLoaded;
-            if (!punctLoaded) {
-                LOG_WARN("Neural punctuation model failed to load; reverting to heuristic punctuation.");
+            if (!punctLoaded) LOG_WARN("Neural punctuation model failed to load; reverting to heuristic punctuation.");
+            if (ModelRegistry::NeuralPunctModel::state.loadFinished(punctLoaded)) {
                 const auto notice = ModelLoadCheck::punctFailureNotice();
                 emit loadFailed(notice.title, notice.cause);
             }
@@ -756,16 +753,15 @@ bool SherpaInstaller::isInstalled(const QString& repoId)
     return InstallMarker::isInstalled(modelDirFor(repoId));
 }
 
-void SherpaInstaller::ensurePunctModel(const QString& repoId)
+void SherpaInstaller::ensurePunctModel(const QString& repoId, bool autoModel)
 {
     using Punct = ModelRegistry::NeuralPunctModel;
     const ModelDescriptor* desc = ModelRegistry::Find(repoId);
     if (!desc) return;
-    const bool used = ModelRegistry::shouldUseNeuralPunct(*desc, ConfigManager::instance().config().sherpa.languageModel);
-    if (!ModelLoadCheck::punctNeedsDownload(used, Punct::isInstalled(), Punct::broken, Punct::installing)) return;
+    const bool used = !autoModel && ModelRegistry::shouldUseNeuralPunct(*desc, ConfigManager::instance().config().sherpa.languageModel);
+    if (!Punct::state.needsDownload(used, Punct::isInstalled())) return;
 
-    // 坏的旧文件等新的下完再删（onGroupFinished）：下载失败时不至于连它也没了，它有可能只是一时加载不了
-    Punct::installing = true;
+    Punct::state.installStarted();
     const QString groupName = "神经标点模型(zh-en)";
     LOG_INFO("Start downloading punctuation model...");
     // 先发“开始”再提交下载，原因见 installModel
@@ -802,12 +798,12 @@ void SherpaInstaller::ensureStreamingModel(const QString& language)
 
 void SherpaInstaller::installModel(const QString& repoId)
 {
-    // 自动模式的模型用不上标点模型和手动语言的字幕模型：下载前只问过识别模型，别顺带下载没告诉用户的
+    // 自动模式的模型用不上标点模型和手动语言的字幕模型：下载前只问过识别模型，别顺带下载没告诉用户的。
+    // 标点模型坏了的例外：已经提示过点正在用的模型会重下，听对方说话那条通道可能要用
     const AppConfig& cfg = ConfigManager::instance().config();
-    if (!cfg.autoLanguageActive() || !AutoLanguage::modelsFor(cfg.sherpa.autoLanguage).contains(repoId)) {
-        ensurePunctModel(repoId);
-        if (cfg.liveCaptionEnabled.load()) ensureStreamingModel(cfg.sherpa.languageModel);
-    }
+    const bool autoModel = cfg.autoLanguageActive() && AutoLanguage::modelsFor(cfg.sherpa.autoLanguage).contains(repoId);
+    ensurePunctModel(repoId, autoModel);
+    if (!autoModel && cfg.liveCaptionEnabled.load()) ensureStreamingModel(cfg.sherpa.languageModel);
 
     if (isInstalling(repoId)) return;
 
@@ -923,23 +919,16 @@ void SherpaInstaller::onGroupFinished(const QString& groupId, bool success)
     const QString puncGroup = ModelRegistry::NeuralPunctModel::repoId;
     if (groupId == puncGroup) {
         if (!success) {
-            ModelRegistry::NeuralPunctModel::installing = false;
+            ModelRegistry::NeuralPunctModel::state.installFinished(false);
             emit installGroupFinished(puncGroup, false, tr("Neural punctuation model download failed"));
             return;
         }
         const QString archivePath = ModelRegistry::NeuralPunctModel::localPath;
         const QString targetDir = ModelRegistry::NeuralPunctModel::sharedDir();
-        // 旧文件留着的话，解压出来的新文件挪不到它的位置，读到的还是旧的
-        if (!QDir(targetDir).removeRecursively()) {
-            LOG_ERROR(QString("Cannot remove the old punctuation model: %1").arg(targetDir));
-            QFile::remove(archivePath);
-            ModelRegistry::NeuralPunctModel::installing = false;
-            emit extractFailed(puncGroup, QStringLiteral("旧的标点模型删不掉，可能被占用或没有权限：%1").arg(QDir::toNativeSeparators(targetDir)));
-            emit installGroupFinished(puncGroup, false, tr("Neural punctuation decompression failed"));
-            return;
-        }
-        ModelRegistry::NeuralPunctModel::broken = false;
-        auto* task = new ExtractTask(archivePath, targetDir);
+        // 先解压到旁边，成功了再换上去：解压失败、中途退出时原有的文件都还在，也不会留下只写了一半的模型
+        const QString stagedDir = targetDir + QStringLiteral(".new");
+        QDir(stagedDir).removeRecursively();
+        auto* task = new ExtractTask(archivePath, stagedDir);
         QObject::connect(task, &ExtractTask::extractStarted, this,
             [this, groupId](int total) { emit extractStarted(groupId, total); });
         QObject::connect(task, &ExtractTask::extractProgress, this,
@@ -947,10 +936,15 @@ void SherpaInstaller::onGroupFinished(const QString& groupId, bool success)
         QObject::connect(task, &ExtractTask::extractFinished, this,
             [this, groupId](bool ok) { emit extractFinished(groupId, ok); });
         QObject::connect(task, &BaseTask::taskFinished, this,
-            [this, puncGroup](TaskResult result, const QString& message) {
-                const bool ok = result == TaskResult::Success;
-                ModelRegistry::NeuralPunctModel::installing = false;
-                if (!ok) emit extractFailed(puncGroup, message);
+            [this, puncGroup, stagedDir, targetDir](TaskResult result, const QString& message) {
+                const bool extracted = result == TaskResult::Success;
+                const bool ok = extracted && ExtractTool::replaceDir(stagedDir, targetDir);
+                ModelRegistry::NeuralPunctModel::state.installFinished(ok);
+                if (!extracted) {
+                    emit extractFailed(puncGroup, QStringLiteral("下载的文件不完整或磁盘空间不足，请再点一下模型重新下载（%1）").arg(message));
+                } else if (!ok) {
+                    emit extractFailed(puncGroup, QStringLiteral("旧的标点模型换不掉，可能被占用或没有权限：%1").arg(QDir::toNativeSeparators(targetDir)));
+                }
                 emit installGroupFinished(puncGroup, ok, ok ? tr("Neural punctuation model ready") : tr("Neural punctuation decompression failed"));
             });
         m_extractQueue->addTask(task);

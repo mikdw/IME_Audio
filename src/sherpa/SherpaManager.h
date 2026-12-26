@@ -147,7 +147,7 @@ public:
     void installModel(const QString& repoId);
     void cancelInstall(const QString& repoId);
     bool uninstallModel(const QString& repoId);
-    void ensurePunctModel(const QString& repoId);
+    void ensurePunctModel(const QString& repoId, bool autoModel);
     void ensureStreamingModel(const QString& language);
 
     void ensureVadModel();

@@ -250,3 +250,40 @@ TEST_F(ExtractProgressTest, DestinationUnderSymlinkedAncestorIsAccepted) {
     EXPECT_EQ(readAllBytes(realDir + "/out/payload.bin"), QByteArray(4096, 'p'));
     EXPECT_EQ(readAllBytes(link + "/out/payload.bin"), QByteArray(4096, 'p'));
 }
+
+static void writeModel(const QString& dir, const QByteArray& bytes)
+{
+    ASSERT_TRUE(QDir().mkpath(dir));
+    QFile f(dir + "/model.onnx");
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write(bytes);
+}
+
+TEST_F(ExtractProgressTest, ReplaceDirSwapsInTheNewFiles) {
+    QTemporaryDir tmp;
+    const QString target = tmp.filePath("punct");
+    writeModel(target, "broken");
+    writeModel(target + ".old", "left over from an interrupted swap");
+    writeModel(target + ".new", "good");
+
+    EXPECT_TRUE(ExtractTool::replaceDir(target + ".new", target));
+    EXPECT_EQ(readAllBytes(target + "/model.onnx"), QByteArray("good"));
+    EXPECT_EQ(QDir(tmp.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot), QStringList{ "punct" });
+
+    // 首次安装：还没有旧目录
+    const QString fresh = tmp.filePath("fresh");
+    writeModel(fresh + ".new", "good");
+    EXPECT_TRUE(ExtractTool::replaceDir(fresh + ".new", fresh));
+    EXPECT_EQ(readAllBytes(fresh + "/model.onnx"), QByteArray("good"));
+}
+
+// 新目录挪不过去时，原有的文件要原样回来
+TEST_F(ExtractProgressTest, FailedReplaceDirKeepsTheOldFiles) {
+    QTemporaryDir tmp;
+    const QString target = tmp.filePath("punct");
+    writeModel(target, "old");
+
+    EXPECT_FALSE(ExtractTool::replaceDir(tmp.filePath("missing"), target));
+    EXPECT_EQ(readAllBytes(target + "/model.onnx"), QByteArray("old"));
+    EXPECT_EQ(QDir(tmp.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot), QStringList{ "punct" });
+}
