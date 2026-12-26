@@ -88,6 +88,7 @@ void FileTranscribeWidget::setServices(QNetworkAccessManager* networkManager,
     m_sherpa = sherpa;
     m_config = config;
     m_pipeline = new FileTranscriptionPipeline(networkManager, transcription, sherpa, this);
+    connect(sherpa, &SherpaManager::loadFailed, this, [this]() { m_run.loadFailed(); });
     connect(m_pipeline, &FileTranscriptionPipeline::downloadToolStatus, this, [this](const QString& text) {
         m_statusLabel->setText(text.isEmpty() ? tr("Downloading audio...") : text);
     });
@@ -752,7 +753,7 @@ void FileTranscribeWidget::beginRun(const QList<int>& rows)
     }
 
     m_runRows = rows;
-    m_runModelSettled = false;
+    m_run = {};
     m_runWatermark = m_model->rowCount();
     m_fileTotal = rows.size();
     m_fileDone = 0;
@@ -786,15 +787,12 @@ void FileTranscribeWidget::startNextFile()
     m_model->markStarted(m_currentRow);
     m_statusLabel->setText(tr("Processing file %1/%2").arg(m_fileDone + 1).arg(m_fileTotal));
     m_list->scrollTo(m_model->index(m_currentRow));
-    if (!m_runModelSettled) {
-        m_runSherpa = m_config->sherpa;
-        m_transcription->setFileLanguage(m_runSherpa.languageModel);
-    }
     const FileTask& task = m_model->task(m_currentRow);
     FileTranscriptionPipeline::Job job{m_currentRow, task.runToken, task.path, *m_config,
-                                       m_separateCheck->isChecked(), m_runModelSettled};
-    job.config.sherpa = m_runSherpa;
-    m_fileUsesModel = job.config.backend == AsrBackendKind::Sherpa;
+                                       m_separateCheck->isChecked(), m_run.settled()};
+    job.config.sherpa = m_run.startFile(m_config->sherpa, m_config->backend == AsrBackendKind::Sherpa);
+    m_transcription->setFileLanguage(job.config.sherpa.languageModel);
+    emit localModelInUse(m_run.local());
     if (!m_pipeline || !m_pipeline->start(job))
         onPipelineFileFinished(m_currentRow, FileTranscriptionPipeline::Outcome::Failed,
                                QStringLiteral("无法启动文件转录"));
@@ -811,7 +809,7 @@ void FileTranscribeWidget::onPipelineStateChanged(int row, FileTranscriptionPipe
     } else if (state == FileTranscriptionPipeline::State::Separating) {
         m_model->setStageProgress(row, FileTask::State::Separating, done, total);
     } else if (state == FileTranscriptionPipeline::State::Transcribing) {
-        if (done > 0 && m_fileUsesModel) m_runModelSettled = true;
+        m_run.progress(done);
         m_model->setProgress(row, done, total);
     }
 }
@@ -922,6 +920,7 @@ void FileTranscribeWidget::finishAll()
     const QString lastError = m_lastError;
     const bool batch = m_fileTotal > 1;
     setBusy(false);
+    emit localModelInUse(false);
 
     // 批量时错误只汇总弹一次，避免同一原因（如 Key 未配置）连弹 N 次
     if (hasFailure) {

@@ -4,6 +4,7 @@
 #include <QList>
 #include "ui/models/FileTaskModel.h"
 #include "config/AppConfig.h"
+#include "services/FileRunModel.h"
 #include "services/FileTranscriptionPipeline.h"
 
 class QNetworkAccessManager;
@@ -29,6 +30,7 @@ public:
                      SherpaManager* sherpa, const AppConfig* config);
 
     bool isBusy() const { return m_busy; }
+    bool usesLocalModel() const { return m_busy && m_run.local(); }
     // 与听写共用转录服务：听写期间下载完的任务先排着
     void setDictating(bool dictating);
 
@@ -36,6 +38,8 @@ signals:
     void errorOccurred(const QString& title, const QString& cause = {});
     // 批量转录开始 / 结束；横条据此在悬停提示里注明"转录中"
     void busyChanged(bool busy);
+    // 正在转的文件用着本地识别模型：期间不能换掉它。按云端识别开始的文件不受影响
+    void localModelInUse(bool inUse);
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -123,11 +127,7 @@ private:
     QTimer* m_animTimer = nullptr;   // 驱动"解码中"不确定进度条的重绘
 
     QList<int> m_runRows;
-    // 这一批用的语言和模型：转出第一段后就定下来，中途改设置不影响。在那之前（如选的模型加载不了，
-    // 前面的文件都失败了）每个文件都按当时的设置，用户改选别的模型还来得及
-    SherpaConfig m_runSherpa;
-    bool m_runModelSettled = false;
-    bool m_fileUsesModel = false;   // 当前文件是按本地识别开始的；云端识别没有模型可沿用
+    FileRunModel m_run;        // 这一批用的语言和模型
     int m_runWatermark = 0;    // 批次开始时的行数；之后追加的行在队列清空时并入本批
     int m_currentRow = -1;
     int m_fileTotal = 0;

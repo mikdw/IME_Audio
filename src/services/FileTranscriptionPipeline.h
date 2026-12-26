@@ -48,7 +48,7 @@ public:
         QString path;
         AppConfig config;
         bool separateVocals = false;
-        bool keepModel = false;   // 沿用这一批前面的文件用过的模型：所选模型可能中途才下载完，重新加载会换掉它
+        bool keepModel = false;   // 沿用前面的文件用过的模型，不再加载，见 FileRunModel
     };
 
     explicit FileTranscriptionPipeline(QNetworkAccessManager* networkManager,

@@ -168,6 +168,16 @@ TEST_F(WorkflowManagerTest, FileTranscriptionAloneLoadsNothing) {
     EXPECT_EQ(sherpa->loadAsyncCalls + sherpa->reloadCalls, 0);
 }
 
+// 显卡版在转录期间装好：设置没变，reloadModel 认为不用动，还得走一遍普通预加载才会换上
+TEST_F(WorkflowManagerTest, HeldPreloadStillPicksUpAGpuVariantInstalledMeanwhile) {
+    sherpa->reloadReturns = false;
+    wf->setPreloadHeld(true);
+    wf->preloadModel(config);
+    wf->setPreloadHeld(false);
+    EXPECT_EQ(sherpa->reloadCalls, 1);
+    EXPECT_EQ(sherpa->loadAsyncCalls, 1);
+}
+
 // 转录期间先选了本地模型、又改用云端识别：结束后不用再把本地模型装进内存
 TEST_F(WorkflowManagerTest, HeldPreloadIsDroppedAfterSwitchingToCloud) {
     wf->setPreloadHeld(true);

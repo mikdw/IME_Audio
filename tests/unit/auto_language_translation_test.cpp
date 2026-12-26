@@ -315,6 +315,21 @@ TEST_F(AutoTranslationTest, FileKeepsItsLanguageWhenSettingsChange) {
     EXPECT_EQ(finished, QStringList{ "the cat stood." });
 }
 
+// 云端翻译同时只发 3 句，排队的那句轮到时下一批可能已经换了语言：术语表按它入队时的语言取
+TEST_F(AutoTranslationTest, QueuedFileTranslationKeepsTheLanguageItWasQueuedWith) {
+    config.sherpa.autoLanguage.clear();
+    config.sherpa.languageModel = "Chinese";
+    config.polish.translateEnabled = true;
+    service.setFileMode(true);
+    service.setFileLanguage("English");
+    for (int i = 0; i < 4; ++i) service.translateForFile("the cat sat.", [](bool, const QString&, const QString&) {});
+    ASSERT_EQ(requests.size(), 3);
+    service.setFileLanguage("Korean");
+    reply(0, "ok");
+    ASSERT_EQ(requests.size(), 4);
+    EXPECT_EQ(glossaryAsked, QStringList(4, QStringLiteral("en>日文")));
+}
+
 // 标点按这一句的语言补，不按手动选的识别语言（这里是日语，会补全角句号）
 TEST_F(AutoTranslationTest, PunctuationFollowsTheSentenceLanguage) {
     config.polish.engine = AiEngine::Local;

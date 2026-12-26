@@ -705,7 +705,7 @@ void MainWin::setupUiConnections(){
     });
     connect(m_panel, &ExpandPanel::pageChanged, m_controlBar, &ControlBar::setPanelPage);
     connect(m_fileWidget, &FileTranscribeWidget::busyChanged, m_controlBar, &ControlBar::setFileBusy);
-    connect(m_fileWidget, &FileTranscribeWidget::busyChanged, m_workflow, &WorkflowManager::setPreloadHeld);
+    connect(m_fileWidget, &FileTranscribeWidget::localModelInUse, m_workflow, &WorkflowManager::setPreloadHeld);
     connect(m_controlBar, &ControlBar::quitRequested, this, &MainWin::onQuitApplication);
     connect(m_transcriptWidget, &LiveTranscriptWidget::targetLanguageChosen, this, [this](const QString& key) {
         const int i = ui->translate_language_comb->findData(key);
@@ -847,7 +847,7 @@ void MainWin::setupUiConnections(){
                     if (!repos.contains(repoId)) return;   // 装的是手动模式的模型，现在用不上
                 }
                 requestPreload();
-                if (m_fileWidget->isBusy())
+                if (m_fileWidget->usesLocalModel())
                     notify(NotifyLevel::Info, QStringLiteral("文件转录中，暂不切换模型"),
                            QStringLiteral("正在转录的文件仍用原来的模型，结束后再换成所选的"));
                 else m_announceLoad = true;

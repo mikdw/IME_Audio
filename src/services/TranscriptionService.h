@@ -59,7 +59,7 @@ public:
 
     void setFileMode(bool on) { m_fileMode = on; }
     bool fileMode() const { return m_fileMode; }
-    // 文件转录的识别语言（设置里的存储名）。中途改设置不换模型，译文方向、标点和替换规则也得跟着文件走
+    // 文件转录的识别语言（设置里的存储名）。中途改设置不换模型，译文方向和替换规则也得跟着文件走
     void setFileLanguage(const QString& languageModel) { m_fileLanguage = languageModel; }
 
     // 文件转录的译文：开关和目标语言沿用听写的翻译设置。

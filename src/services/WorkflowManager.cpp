@@ -127,9 +127,11 @@ void WorkflowManager::setPreloadHeld(bool held)
 {
     m_preloadHeld = held;
     if (held || !std::exchange(m_preloadWaiting, false)) return;
-    // 期间可能已改用云端识别，那就用不上本地模型了。用 reloadModel：同一个模型只换了语言也要重新加载，
-    // 而最后又选回原来那个时不用动
-    if (m_sherpaManager && m_config.backend == AsrBackendKind::Sherpa) m_sherpaManager->reloadModel(m_config);
+    // 期间可能已改用云端识别，那就用不上本地模型了
+    if (!m_sherpaManager || m_config.backend != AsrBackendKind::Sherpa) return;
+    // reloadModel 比较设置：同一个模型只换了语言也会重新加载。但显卡版刚装好时设置没有变，它看不出来，
+    // 所以它认为不用动时再走一遍普通预加载，由那边按实际该用的仓库判断
+    if (!m_sherpaManager->reloadModel(m_config)) preloadModel(m_config);
 }
 
 void WorkflowManager::togglePause()
