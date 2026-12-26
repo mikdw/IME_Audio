@@ -11,6 +11,10 @@
 #include <filesystem>
 #include <system_error>
 #include <QString>
+#ifndef Q_OS_WIN
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 #include "utils/ExtractTool.h"
 
@@ -277,7 +281,12 @@ TEST_F(ExtractProgressTest, ReplaceDirSwapsInTheNewFiles) {
     EXPECT_EQ(readAllBytes(fresh + "/model.onnx"), QByteArray("good"));
 }
 
-// 新目录挪不过去时，原有的文件要原样回来
+static QStringList dirsIn(const QTemporaryDir& tmp)
+{
+    return QDir(tmp.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+}
+
+// 换不成时，原有的文件要原样回来，新的那份不留在旁边
 TEST_F(ExtractProgressTest, FailedReplaceDirKeepsTheOldFiles) {
     QTemporaryDir tmp;
     const QString target = tmp.filePath("punct");
@@ -285,5 +294,106 @@ TEST_F(ExtractProgressTest, FailedReplaceDirKeepsTheOldFiles) {
 
     EXPECT_FALSE(ExtractTool::replaceDir(tmp.filePath("missing"), target));
     EXPECT_EQ(readAllBytes(target + "/model.onnx"), QByteArray("old"));
-    EXPECT_EQ(QDir(tmp.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot), QStringList{ "punct" });
+
+    // 旧目录挪不开：.old 的位置被一个文件占着
+    QFile blocker(target + ".old");
+    ASSERT_TRUE(blocker.open(QIODevice::WriteOnly));
+    blocker.close();
+    writeModel(target + ".new", "good");
+    EXPECT_FALSE(ExtractTool::replaceDir(target + ".new", target));
+    EXPECT_EQ(readAllBytes(target + "/model.onnx"), QByteArray("old"));
+    EXPECT_EQ(dirsIn(tmp), QStringList{ "punct" });
+}
+
+// 上次换到一半退出，只剩 .old：这次又换不成的话，它要回到原位
+TEST_F(ExtractProgressTest, ReplaceDirRestoresAnInterruptedSwap) {
+    QTemporaryDir tmp;
+    const QString target = tmp.filePath("punct");
+    writeModel(target + ".old", "old");
+
+    EXPECT_FALSE(ExtractTool::replaceDir(tmp.filePath("missing"), target));
+    EXPECT_EQ(readAllBytes(target + "/model.onnx"), QByteArray("old"));
+}
+
+TEST_F(ExtractProgressTest, ExtractReplacingSwapsInAGoodArchive) {
+    QTemporaryDir tmp;
+    const QString target = tmp.filePath("punct"), archive = tmp.filePath("a.tar.bz2");
+    writeModel(target, "broken");
+    ASSERT_TRUE(writeArchive(archive, Pack::TarBz2, { { "wrapper/model.onnx", "good" }, { "wrapper/README.md", "x" } }));
+
+    QString error;
+    EXPECT_TRUE(ExtractTool::extractReplacing(archive, target, "model.onnx", nullptr, &error)) << qPrintable(error);
+    EXPECT_EQ(readAllBytes(target + "/model.onnx"), QByteArray("good"));
+    EXPECT_EQ(dirsIn(tmp), QStringList{ "punct" });
+}
+
+// 压缩包坏了，或者里面没有要的文件：原有的文件不动
+TEST_F(ExtractProgressTest, ExtractReplacingKeepsTheOldFilesOnBadArchive) {
+    QTemporaryDir tmp;
+    const QString target = tmp.filePath("punct");
+    writeModel(target, "old");
+
+    const QString junk = tmp.filePath("junk.tar.bz2"), missing = tmp.filePath("missing.tar.bz2"), empty = tmp.filePath("empty.tar.bz2");
+    QFile f(junk);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("not an archive");
+    f.close();
+    ASSERT_TRUE(writeArchive(missing, Pack::TarBz2, { { "wrapper/README.md", "x" }, { "wrapper/tokens.json", "{}" } }));
+    ASSERT_TRUE(writeArchive(empty, Pack::TarBz2, { { "wrapper/model.onnx", "" }, { "wrapper/README.md", "x" } }));
+    for (const QString& archive : { junk, missing, empty }) {
+        QString error;
+        EXPECT_FALSE(ExtractTool::extractReplacing(archive, target, "model.onnx", nullptr, &error)) << qPrintable(archive);
+        EXPECT_FALSE(error.isEmpty());
+        EXPECT_EQ(readAllBytes(target + "/model.onnx"), QByteArray("old"));
+        EXPECT_EQ(dirsIn(tmp), QStringList{ "punct" });
+    }
+}
+
+// 用户把模型目录链接到别处：换的是链接指向的目录，链接留着，换几次都行
+TEST_F(ExtractProgressTest, ExtractReplacingFollowsASymlinkedTarget) {
+#ifdef Q_OS_WIN
+    GTEST_SKIP() << "needs symlink privileges";
+#else
+    QTemporaryDir tmp;
+    writeModel(tmp.filePath("real"), "broken");
+    const QString link = tmp.filePath("punct"), archive = tmp.filePath("a.tar.bz2");
+    ASSERT_TRUE(QFile::link(tmp.filePath("real"), link));
+    for (const QByteArray& bytes : { QByteArray("good"), QByteArray("better") }) {
+        ASSERT_TRUE(writeArchive(archive, Pack::TarBz2, { { "wrapper/model.onnx", bytes } }));
+        EXPECT_TRUE(ExtractTool::extractReplacing(archive, link, "model.onnx"));
+        EXPECT_EQ(readAllBytes(tmp.filePath("real/model.onnx")), bytes);
+        EXPECT_TRUE(QFileInfo(link).isSymLink());
+        EXPECT_EQ(dirsIn(tmp), (QStringList{ "punct", "real" }));
+    }
+#endif
+}
+
+// 写到一半写不下去（磁盘写满时 libarchive 只返回警告）要算失败，不能拿写了一半的换掉原有的。
+// 用单个文件的大小上限来模拟写不下去
+TEST_F(ExtractProgressTest, FailedWriteIsNotASuccessfulExtraction) {
+#ifdef Q_OS_WIN
+    GTEST_SKIP() << "needs RLIMIT_FSIZE";
+#else
+    QTemporaryDir tmp;
+    const QString target = tmp.filePath("punct"), archive = tmp.filePath("a.tar.bz2");
+    writeModel(target, "old");
+    // 写不下的那个排在最后：后面没有别的文件替它报错
+    ASSERT_TRUE(writeArchive(archive, Pack::TarBz2, { { "wrapper/README.md", "x" }, { "wrapper/model.onnx", QByteArray(4 * 1024 * 1024, 'm') } }));
+
+    rlimit before{};
+    ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &before), 0);
+    const auto oldHandler = std::signal(SIGXFSZ, SIG_IGN);
+    rlimit limited = before;
+    limited.rlim_cur = 1024 * 1024;
+    ASSERT_EQ(setrlimit(RLIMIT_FSIZE, &limited), 0);
+    QString error;
+    const bool ok = ExtractTool::extractReplacing(archive, target, "model.onnx", nullptr, &error);
+    setrlimit(RLIMIT_FSIZE, &before);
+    std::signal(SIGXFSZ, oldHandler);
+
+    EXPECT_FALSE(ok);
+    EXPECT_FALSE(error.isEmpty());
+    EXPECT_EQ(readAllBytes(target + "/model.onnx"), QByteArray("old"));
+    EXPECT_EQ(dirsIn(tmp), QStringList{ "punct" });
+#endif
 }

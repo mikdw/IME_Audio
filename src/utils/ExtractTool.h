@@ -48,4 +48,9 @@ public:
 
     // 用解压好的目录换掉 target（可以还不存在）。换不成时 target 原样留着，stagedDir 删掉
     static bool replaceDir(const QString& stagedDir, const QString& target);
+
+    // 先解压到 target 旁边，确认 requiredFile 在且不是空的，再换上去。
+    // 解压失败、中途退出时 target 里原有的文件都还在，也不会留下只写了一半的
+    static bool extractReplacing(const QString& archivePath, const QString& target, const QString& requiredFile,
+                                 const ExtractProgressCb& onProgress = nullptr, QString* error = nullptr);
 };

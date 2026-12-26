@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QDirIterator>
+#include <QThread>
 #include <QUuid>
 #include <archive.h>
 #include <archive_entry.h>
@@ -125,13 +126,16 @@ namespace {
                 size_t size = 0;
                 la_int64_t offset = 0;
                 while ((r = archive_read_data_block(in, &buf, &size, &offset)) == ARCHIVE_OK) {
-                    if (archive_write_data_block(out, buf, size, offset) < ARCHIVE_WARN)
+                    // 磁盘写满时返回的只是 ARCHIVE_WARN：放过它就会把写了一半的文件当成解压成功
+                    if (archive_write_data_block(out, buf, size, offset) != ARCHIVE_OK)
                         return fail(QString::fromUtf8(archive_error_string(out)));
                     report(fileName);
                 }
                 if (r != ARCHIVE_EOF) return fail(QString::fromUtf8(archive_error_string(in)));
             }
-            archive_write_finish_entry(out);
+            // 这里的 ARCHIVE_WARN 是时间、权限没还原，不影响内容
+            if (archive_write_finish_entry(out) < ARCHIVE_WARN)
+                return fail(QString::fromUtf8(archive_error_string(out)));
             report(fileName);
         }
         report(QString());
@@ -205,18 +209,49 @@ bool ExtractTool::extractAll(const QString& archivePath,
 
 bool ExtractTool::replaceDir(const QString& stagedDir, const QString& target)
 {
+    // Windows 上目录里有文件正被读（杀毒软件扫描刚解压的文件、模型正在加载）就改不了名，通常很快放开
+    const auto rename = [](const QString& from, const QString& to) {
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            if (attempt > 0) QThread::msleep(250);
+            if (QDir().rename(from, to)) return true;
+        }
+        return false;
+    };
     const QString old = target + QStringLiteral(".old");
-    QDir(old).removeRecursively();   // 上次没删干净的
+    // 上次换到一半就退出了：.old 是原有的那份，先放回去
+    if (!QFileInfo::exists(target) && QFileInfo::exists(old)) rename(old, target);
+    QDir(old).removeRecursively();
     const bool hadTarget = QFileInfo::exists(target);
-    const bool movedAside = !hadTarget || QDir().rename(target, old);
-    if (movedAside && QDir().rename(stagedDir, target)) {
+    const bool movedAside = !hadTarget || rename(target, old);
+    if (movedAside && rename(stagedDir, target)) {
         QDir(old).removeRecursively();
         return true;
     }
     LOG_ERROR(QString("Cannot replace %1 with %2").arg(target, stagedDir));
-    if (hadTarget && movedAside) QDir().rename(old, target);
+    if (hadTarget && movedAside) rename(old, target);
     QDir(stagedDir).removeRecursively();
     return false;
+}
+
+bool ExtractTool::extractReplacing(const QString& archivePath, const QString& target, const QString& requiredFile,
+    const ExtractProgressCb& onProgress, QString* error)
+{
+    // target 是符号链接时换的是它指向的目录，暂存目录也要和真实目录在同一个盘上才能改名
+    const QString dir = resolvedDestDir(target);
+    const QString stagedDir = dir + QStringLiteral(".new");
+    QDir(stagedDir).removeRecursively();
+    if (!extractAll(archivePath, stagedDir, true, onProgress, error)) return false;
+    if (QFileInfo(stagedDir + '/' + requiredFile).size() <= 0) {
+        LOG_WARN(QString("Extracted archive has no usable %1").arg(requiredFile));
+        if (error) *error = QStringLiteral("missing or empty file: ") + requiredFile;
+        QDir(stagedDir).removeRecursively();
+        return false;
+    }
+    if (!replaceDir(stagedDir, dir)) {
+        if (error) *error = QStringLiteral("cannot replace directory: ") + QDir::toNativeSeparators(dir);
+        return false;
+    }
+    return true;
 }
 
 bool ExtractTool::extractAndDeploy(const QString& archivePath, const ExtractOptions& options, QString* error)

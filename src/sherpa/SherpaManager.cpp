@@ -243,9 +243,11 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
 
             LOG_WARN(QString("Model or tokens file does not exist! %1").arg(punctDirName));
         }else {
+            // 已经装着时 load 不读文件，说明不了磁盘上那份是好是坏
+            const bool alreadyLoaded = m_punctuator->isLoaded();
             const bool punctLoaded = m_punctuator->load(punctDirName);
             if (!punctLoaded) LOG_WARN("Neural punctuation model failed to load; reverting to heuristic punctuation.");
-            if (ModelRegistry::NeuralPunctModel::state.loadFinished(punctLoaded)) {
+            if (!alreadyLoaded && ModelRegistry::NeuralPunctModel::state.loadFinished(punctLoaded)) {
                 const auto notice = ModelLoadCheck::punctFailureNotice();
                 emit loadFailed(notice.title, notice.cause);
             }
@@ -925,10 +927,8 @@ void SherpaInstaller::onGroupFinished(const QString& groupId, bool success)
         }
         const QString archivePath = ModelRegistry::NeuralPunctModel::localPath;
         const QString targetDir = ModelRegistry::NeuralPunctModel::sharedDir();
-        // 先解压到旁边，成功了再换上去：解压失败、中途退出时原有的文件都还在，也不会留下只写了一半的模型
-        const QString stagedDir = targetDir + QStringLiteral(".new");
-        QDir(stagedDir).removeRecursively();
-        auto* task = new ExtractTask(archivePath, stagedDir);
+        auto* task = new ExtractTask(archivePath, targetDir);
+        task->setReplacing(QStringLiteral("model.onnx"));
         QObject::connect(task, &ExtractTask::extractStarted, this,
             [this, groupId](int total) { emit extractStarted(groupId, total); });
         QObject::connect(task, &ExtractTask::extractProgress, this,
@@ -936,14 +936,11 @@ void SherpaInstaller::onGroupFinished(const QString& groupId, bool success)
         QObject::connect(task, &ExtractTask::extractFinished, this,
             [this, groupId](bool ok) { emit extractFinished(groupId, ok); });
         QObject::connect(task, &BaseTask::taskFinished, this,
-            [this, puncGroup, stagedDir, targetDir](TaskResult result, const QString& message) {
-                const bool extracted = result == TaskResult::Success;
-                const bool ok = extracted && ExtractTool::replaceDir(stagedDir, targetDir);
+            [this, puncGroup](TaskResult result, const QString& message) {
+                const bool ok = result == TaskResult::Success;
                 ModelRegistry::NeuralPunctModel::state.installFinished(ok);
-                if (!extracted) {
-                    emit extractFailed(puncGroup, QStringLiteral("下载的文件不完整或磁盘空间不足，请再点一下模型重新下载（%1）").arg(message));
-                } else if (!ok) {
-                    emit extractFailed(puncGroup, QStringLiteral("旧的标点模型换不掉，可能被占用或没有权限：%1").arg(QDir::toNativeSeparators(targetDir)));
+                if (!ok) {
+                    emit extractFailed(puncGroup, QStringLiteral("可能是下载不完整、磁盘空间不足，或旧文件被占用。请稍后再点一下模型重新下载（%1）").arg(message));
                 }
                 emit installGroupFinished(puncGroup, ok, ok ? tr("Neural punctuation model ready") : tr("Neural punctuation decompression failed"));
             });

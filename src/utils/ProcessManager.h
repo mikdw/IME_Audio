@@ -101,14 +101,19 @@ public:
     ExtractTask(const QString& archive, const QString& target, QObject* parent = nullptr)
         : BaseTask(), m_archive(archive), m_target(target) {}
 
+    // 换掉 target 里原有的文件，见 ExtractTool::extractReplacing
+    void setReplacing(const QString& requiredFile) { m_requiredFile = requiredFile; }
+
     void run() override {
         bool started = false;
         QString error;
-        bool ok = ExtractTool::extractAll(m_archive, m_target, true,
-            [this, &started](const ExtractProgress& p) {
-                if (!started) { started = true; emit extractStarted(p.total); }
-                emit extractProgress(p.current, p.total);
-            }, &error);
+        const auto onProgress = [this, &started](const ExtractProgress& p) {
+            if (!started) { started = true; emit extractStarted(p.total); }
+            emit extractProgress(p.current, p.total);
+        };
+        const bool ok = m_requiredFile.isEmpty()
+            ? ExtractTool::extractAll(m_archive, m_target, true, onProgress, &error)
+            : ExtractTool::extractReplacing(m_archive, m_target, m_requiredFile, onProgress, &error);
         emit extractFinished(ok);
         if (ok) emit taskFinished(TaskResult::Success, "Extraction successful");
         else emit taskFinished(TaskResult::Failed, error);
@@ -117,6 +122,7 @@ public:
 private:
     QString m_archive;
     QString m_target;
+    QString m_requiredFile;
 };
 
 
