@@ -97,7 +97,7 @@ void TtsVoiceInstaller::install(const TtsVoice& voice)
 void TtsVoiceInstaller::extract(const QString& archive)
 {
     emit progress(-1);
-    // 用自己的线程，不用全局线程池：析构时能单独请它停下，并等它停下再走
+    // 用自己的线程，不用全局线程池：析构时只对它请求中断、只等它。没响应中断的话要等整包解压完
     auto error = std::make_shared<QString>();
     m_unpacker = QThread::create([archive, target = voiceDir(m_busyId), error]() { *error = unpack(archive, target); });
     connect(m_unpacker, &QThread::finished, this, [this, error]() {

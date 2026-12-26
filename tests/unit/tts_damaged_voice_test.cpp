@@ -95,6 +95,30 @@ TEST(TtsVoiceFilesTest, FindsUnreadableTokens)
     // 逐字符发音的音色同样不允许重复
     EXPECT_EQ(damagedIn(tmp.filePath("vits-mms-tha"), { { "model.onnx", "good model" }, { "tokens.txt", kTokens + "a 5\n" } }),
               QString("tokens.txt"));
+    // 用词典的音色只宽容重复和空行
+    Files wide = lexiconVoice();
+    wide["tokens.txt"] = kTokens + "a b 5\n";
+    EXPECT_EQ(damagedIn(tmp.filePath("vits-zh-aishell3"), wide), QString("tokens.txt"));
+}
+
+// MeloTTS 的读法是几个音素加同样多个声调，最后一行凑不成对时 sherpa 直接结束进程；别的词典少半行没有关系
+TEST(TtsVoiceFilesTest, FindsUnreadableLexicon)
+{
+    QTemporaryDir tmp;
+    const auto damagedWith = [&tmp](const char* voice, const QByteArray& lexicon) {
+        Files files = lexiconVoice();
+        files["lexicon.txt"] = lexicon;
+        return damagedIn(tmp.filePath(voice), files);
+    };
+    const QByteArray whole = "hello h e l 7 8 9\nhi h i 7 8\n";
+    for (const char* voice : { "vits-melo-tts-en", "vits-zh-aishell3" }) {
+        const bool melo = QByteArray(voice).contains("melo");
+        EXPECT_EQ(damagedWith(voice, whole), QString()) << voice;
+        EXPECT_EQ(damagedWith(voice, whole.chopped(1)), QString()) << voice;
+        for (int cut : { 3, 7 }) EXPECT_EQ(damagedWith(voice, whole.chopped(cut)), melo ? QString("lexicon.txt") : QString()) << voice << cut;
+        EXPECT_EQ(damagedWith(voice, whole.chopped(5) + QByteArray(5, '\0')), QString("lexicon.txt")) << voice;
+        EXPECT_EQ(damagedWith(voice, "\n"), QString("lexicon.txt")) << voice;
+    }
 }
 
 // 发音数据只有一半时 sherpa 会死循环或崩溃；词典是空的读得不成样子，缺语言文件则读不出声音
@@ -106,19 +130,24 @@ TEST(TtsVoiceFilesTest, FindsBrokenPronunciationData)
         files[name] = bytes;
         return damagedIn(tmp.path(), files);
     };
-    EXPECT_EQ(damagedWith("espeak-ng-data/phonindex", "1234"), QString("espeak-ng-data/phonindex"));
-    EXPECT_EQ(damagedWith("espeak-ng-data/phonindex", "123456"), QString("espeak-ng-data/phonindex"));
-    EXPECT_EQ(damagedWith("espeak-ng-data/phonindex", "1234567"), QString());   // 最后一个音素的位置还在文件里
-    for (int kept : { 4, 20, 40, 60, 71 })
+    for (int kept : { 4, 300, 600 })
+        EXPECT_EQ(damagedWith("espeak-ng-data/phonindex", phonindex().first(kept)), QString("espeak-ng-data/phonindex")) << kept;
+    for (int kept : { 4, 20, 40, 60, 71, 72, 100, 108, 123 })
         EXPECT_EQ(damagedWith("espeak-ng-data/phontab", phontab().first(kept)), QString("espeak-ng-data/phontab")) << kept;
     // 断电后常见的另一种：大小没变，后半截是 0
-    EXPECT_EQ(damagedWith("espeak-ng-data/phontab", phontab().first(4) + QByteArray(68, '\0')), QString("espeak-ng-data/phontab"));
-    EXPECT_EQ(damagedWith("espeak-ng-data/phonindex", QByteArray("12345678") + QByteArray(64, '\0')), QString("espeak-ng-data/phonindex"));
+    EXPECT_EQ(damagedWith("espeak-ng-data/phontab", phontab().first(72) + QByteArray(52, '\0')), QString("espeak-ng-data/phontab"));
+    for (int at : { 100, 537 })   // 中间缺一块和尾部缺一块；零星几个 0 是正常内容
+        EXPECT_EQ(damagedWith("espeak-ng-data/phonindex", phonindex().replace(at, 64, QByteArray(64, '\0'))), QString("espeak-ng-data/phonindex")) << at;
+    EXPECT_EQ(damagedWith("espeak-ng-data/phonindex", phonindex().replace(100, 5, QByteArray(5, '\0'))), QString());
     for (const QByteArray& dict : { QByteArray(), QByteArray("dict"), QByteArray("dict\x07"), QByteArray("dict\0\0", 6) })
         EXPECT_EQ(damagedWith("espeak-ng-data/en_dict", dict), QString("espeak-ng-data/en_dict")) << dict.toHex().toStdString();
     Files noLang = piperVoice();
     noLang.remove("espeak-ng-data/lang/gmw/en");
     EXPECT_EQ(damagedIn(tmp.path(), noLang), QString("espeak-ng-data/lang"));
+    ASSERT_TRUE(QDir().mkpath(tmp.filePath("espeak-ng-data/lang/gmw")));   // 目录在，里面没有文件
+    EXPECT_EQ(TtsVoiceFiles(tmp.path()).damaged(), tmp.filePath("espeak-ng-data/lang"));
+    for (const QByteArray& content : { QByteArray(), QByteArray(12, '\0') })
+        EXPECT_EQ(damagedWith("espeak-ng-data/lang/gmw/en", content), QString("espeak-ng-data/lang/gmw/en"));
 }
 
 class SherpaTtsEngineTest : public ::testing::Test {
@@ -391,12 +420,10 @@ TEST_F(TtsVoiceInstallerTest, DestroyedWhileUnpacking)
 {
     const QString dir = TtsVoiceInstaller::voiceDir(amy.id);
     writeVoice(dir, piperVoice("old model"));
-    const QByteArray model = noise(2 * 1024 * 1024);
+    const QByteArray model = noise(4 * 1024 * 1024);   // 够解压好一会儿
     nam.serve(amy.id, piperVoice(model));
-    bool unpacking = false;
-    QObject::connect(installer.get(), &TtsVoiceInstaller::progress, installer.get(), [&unpacking](int percent) { unpacking |= percent < 0; });
     installer->install(amy);
-    ASSERT_TRUE(pumpUntil([&] { return unpacking; }, 10000, 0));
+    ASSERT_TRUE(pumpUntil([&] { return QFile::exists(dir + ".new"); }, 10000, 0));   // 真的在解了，不只是线程刚启动
     ASSERT_EQ(finished.size(), 0);
     installer.reset();
 

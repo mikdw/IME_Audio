@@ -1,6 +1,7 @@
 #include "TtsVoiceFiles.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
@@ -73,8 +74,9 @@ QString TtsVoiceFiles::damaged() const
     const QDir d(dir);
     if (model.isEmpty()) return d.filePath("*.onnx");
     if (tokens.isEmpty() || !tokensReadable()) return d.filePath("tokens.txt");
-    for (const QString& f : QStringList{ model, lexicon } + ruleFsts) {
-        if (!f.isEmpty() && !hasContent(f)) return f;
+    if (!lexicon.isEmpty() && !lexiconReadable()) return lexicon;
+    for (const QString& f : QStringList{ model } + ruleFsts) {
+        if (!hasContent(f)) return f;
     }
     if (!espeakDir.isEmpty()) return damagedInEspeak();
     // 逐字符发音的音色（coqui、mms）两样都不带，其余的缺了就没法把文字变成音素
@@ -105,6 +107,16 @@ bool TtsVoiceFiles::tokensReadable() const
     return true;
 }
 
+// 每行是一个词和它的读法。截断一般只是少几个词；MeloTTS 的读法是几个音素加同样多个声调，凑不成对时 sherpa 会结束进程
+bool TtsVoiceFiles::lexiconReadable() const
+{
+    const QByteArray content = contentOf(lexicon).trimmed();
+    if (content.isEmpty() || content.contains('\0')) return false;
+    if (!id.startsWith(QLatin1String("vits-melo-"))) return true;
+    const QByteArray last = content.mid(content.lastIndexOf('\n') + 1);   // 截断只会伤到最后一行
+    return last.simplified().count(' ') % 2 == 0;
+}
+
 QString TtsVoiceFiles::damagedInEspeak() const
 {
     const QDir d(espeakDir);
@@ -115,11 +127,17 @@ QString TtsVoiceFiles::damagedInEspeak() const
     const qint64 phonindexNeeded = phonindexSizeNeeded(contentOf(phontab));
     if (phonindexNeeded < 0) return phontab;
     const QByteArray index = contentOf(phonindex);
-    if (index.size() < phonindexNeeded || index.endsWith(QByteArray(64, '\0'))) return phonindex;   // 好文件里没有这么长的一串 0
+    if (index.size() < phonindexNeeded || index.contains(QByteArray(64, '\0'))) return phonindex;   // 好文件里没有这么长的一串 0
     for (const QString& dict : d.entryList({ "*_dict" }, QDir::Files)) {
         if (!dictComplete(d.filePath(dict))) return d.filePath(dict);
     }
-    // 缺了它不会崩溃，但读不出声音
-    if (!d.exists("lang")) return d.filePath("lang");
-    return {};
+    // 语言文件缺了、空了不会崩溃，但读不出声音
+    bool anyLanguage = false;
+    QDirIterator languages(d.filePath("lang"), QDir::Files, QDirIterator::Subdirectories);
+    while (languages.hasNext()) {
+        const QString f = languages.next();
+        if (!hasContent(f)) return f;
+        anyLanguage = true;
+    }
+    return anyLanguage ? QString() : d.filePath("lang");
 }

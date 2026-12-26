@@ -324,7 +324,7 @@ void VoiceOutputCard::speakText(const QString& text, const QString& languageCode
 {
     const QString language = languageCode.section(QLatin1Char('-'), 0, 0);
     QString id;
-    if (!language.isEmpty() && language != m_voiceLanguage) {
+    if (!language.isEmpty() && language != m_voiceLanguage && SherpaTtsEngine::isSupported()) {
         for (const TtsVoice& v : TtsVoices::all()) {
             if (v.language != language || !TtsVoiceInstaller::isInstalled(v.id)) continue;
             const bool usable = isVoiceUsable(v.id);
@@ -347,6 +347,11 @@ void VoiceOutputCard::speak(const QString& text, qint64 tag, QString id)
     if (tag >= 0) {
         m_pendingTags.insert(tag);
         emit voiceStateChanged(quint64(tag), VoiceState::Synthesizing);
+    }
+    // 先于检查音色：有没有下载、坏没坏都读不了，不能让人白下载一遍
+    if (!SherpaTtsEngine::isSupported()) {
+        fail(QStringLiteral("这个平台的软件版本不含语音合成，无法朗读"), tag);
+        return;
     }
     if (id.isEmpty()) id = m_voice->currentData().toString();
     // 重新下载期间坏文件还在，别拿它再试一次、又提示一遍去下载

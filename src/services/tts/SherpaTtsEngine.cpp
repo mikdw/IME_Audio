@@ -11,18 +11,21 @@
 #include <functional>
 
 namespace {
-#ifdef IMEAUDIO_SHERPA_HAS_TTS   // 由 cmake/SherpaOnnx.cmake 按所用的包定义
-constexpr bool kHasTts = true;
-#else
-constexpr bool kHasTts = false;
-#endif
-
 using ChunkHandler = std::function<bool(const float*, int32_t)>;
 
 int32_t onChunk(const float* samples, int32_t n, float, void* arg)
 {
     return (*static_cast<ChunkHandler*>(arg))(samples, n) ? 1 : 0;
 }
+}
+
+bool SherpaTtsEngine::isSupported()
+{
+#ifdef IMEAUDIO_SHERPA_HAS_TTS   // 由 cmake/SherpaOnnx.cmake 按所用的包定义
+    return true;
+#else
+    return false;
+#endif
 }
 
 SherpaTtsEngine::SherpaTtsEngine(QObject* parent) : QObject(parent)
@@ -105,10 +108,6 @@ SherpaTtsEngine::LoadResult SherpaTtsEngine::load(const QString& modelDir)
 void SherpaTtsEngine::run(const Request& request, quint64 generation)
 {
     if (generation != m_generation.load()) return;
-    if (!kHasTts) {   // 先于检查文件：音色坏没坏都读不了，不能让人白下载一遍
-        emit failed(request.tag, QStringLiteral("这个平台的软件版本不含语音合成，无法朗读"));
-        return;
-    }
 
     const LoadResult loaded = load(request.modelDir);
     if (generation != m_generation.load()) return;

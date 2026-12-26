@@ -19,23 +19,31 @@ using Files = QMap<QString, QByteArray>;
 
 inline const QByteArray kTokens = "_ 0\n^ 1\n  2\na 3\n\xe1\xb5\xbb 4\n";   // 第三行是空格这个符号，只剩编号
 
-// 一张表、两个音素；第二个音素在 phonindex 的第 3 个 2 字节处
+// 两张表，三个音素；最后一个在 phonindex 的第 300 个 2 字节处，一个字节放不下
 inline QByteArray phontab()
 {
-    QByteArray bytes("\1\0\0\0" "\2\0\0\0", 8);
-    bytes += QByteArray("base").leftJustified(32, '\0');
-    for (char at : { 0, 3 }) {
-        QByteArray phoneme(16, '\0');
-        phoneme[8] = at;
-        bytes += phoneme;
-    }
+    QByteArray bytes("\2\0\0\0", 4);
+    const auto table = [&bytes](const char* name, const QList<int>& positions) {
+        bytes += QByteArray(1, char(positions.size())) + QByteArray(3, '\0') + QByteArray(name).leftJustified(32, '\0');
+        for (int at : positions) {
+            QByteArray phoneme(16, '\0');
+            phoneme[8] = char(at & 0xff);
+            phoneme[9] = char(at >> 8);
+            bytes += phoneme;
+        }
+    };
+    table("base", { 0, 3 });
+    table("en", { 300 });
     return bytes;
 }
+
+// 刚好够上面用
+inline QByteArray phonindex() { return QByteArray(601, 'i'); }
 
 inline Files piperVoice(const QByteArray& model = "good model")
 {
     return { { "en_US-amy-medium.onnx", model }, { "tokens.txt", kTokens },
-             { "espeak-ng-data/phontab", phontab() }, { "espeak-ng-data/phonindex", "12345678" },
+             { "espeak-ng-data/phontab", phontab() }, { "espeak-ng-data/phonindex", phonindex() },
              { "espeak-ng-data/phondata", "phondata" }, { "espeak-ng-data/intonations", "intonations" },
              { "espeak-ng-data/en_dict", QByteArray("dict\x07\0", 6) }, { "espeak-ng-data/lang/gmw/en", "name English" } };
 }

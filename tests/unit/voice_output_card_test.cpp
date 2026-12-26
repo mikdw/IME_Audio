@@ -139,6 +139,32 @@ TEST_F(VoiceOutputCardTest, PreviewOfADamagedVoiceStops)
     EXPECT_EQ(preview->text(), idle);
 }
 
+// 试听途中点了停止，之后才发现音色坏了：不再弹提示
+TEST_F(VoiceOutputCardTest, StoppedPreviewOnlyMarksTheVoice)
+{
+    install(kAmy, "half");
+    showCard();
+    auto* preview = card->findChild<QPushButton*>();
+    preview->click();
+    QThread::msleep(300);   // 不处理事件：合成线程已经报了坏，界面还没收到
+    preview->click();
+    ASSERT_TRUE(pumpUntil([this] { return badge(kAmy) == State::Missing; }, 5000));
+    EXPECT_EQ(notices.size(), 0);
+}
+
+// 换到别的语言再换回来，默认选还能用的那个
+TEST_F(VoiceOutputCardTest, DefaultVoiceIsNotADamagedOne)
+{
+    install(kAmy, "half");
+    install("vits-piper-en_US-ryan-medium", "good model");
+    showCard();
+    ASSERT_EQ(voices->currentData().toString(), kAmy);
+    noticeAfter([this] { card->speakText("hello"); });
+    card->setVoiceLanguage("hi");
+    card->setVoiceLanguage("en");
+    EXPECT_EQ(voices->currentData().toString(), QString("vits-piper-en_US-ryan-medium"));
+}
+
 // 回译等场合读的是另一种语言：坏了就换同语言的下一个；下拉框里看不到坏的那个，要说明怎么找到它
 TEST_F(VoiceOutputCardTest, OtherLanguageSkipsTheDamagedVoice)
 {

@@ -21,6 +21,8 @@ public:
     };
 
     explicit SherpaTtsEngine(QObject* parent = nullptr);
+    // 这个平台用的 sherpa 包含不含语音合成
+    static bool isSupported();
     ~SherpaTtsEngine() override;
 
     void synthesize(const Request& request);
