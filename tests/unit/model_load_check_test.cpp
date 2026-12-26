@@ -119,15 +119,36 @@ TEST(ModelLoadCheckTest, ExceptionThroughCFunctionBecomesNull)
     EXPECT_FALSE(error.isEmpty());
 }
 
-// 标点模型在列表里没有自己的一行：要说清点哪个识别模型，也要说识别没坏，免得用户去卸载识别模型
+// 标点模型在列表里没有自己的一行：要说清去哪点，也要说识别没坏，免得用户去卸载识别模型
 TEST(ModelLoadCheckTest, PunctuationNoticeSaysHowToRedownload)
 {
-    const auto n = ModelLoadCheck::punctFailureNotice(QStringLiteral("中文"), QStringLiteral("Paraformer"));
+    const auto n = ModelLoadCheck::punctFailureNotice();
     EXPECT_EQ(n.title, QStringLiteral("标点模型加载失败"));
     for (const QString& part : { QStringLiteral("可能已损坏"), QStringLiteral("识别不受影响"), QStringLiteral("转录设置"),
-                                 QStringLiteral("“中文”"), QStringLiteral("点一下 Paraformer"), QStringLiteral("重新下载标点模型") })
+                                 QStringLiteral("点一下正在用的模型"), QStringLiteral("重新下载标点模型"), QStringLiteral("约 280 MB") })
         EXPECT_TRUE(n.cause.contains(part)) << qPrintable(part);
     EXPECT_FALSE(n.cause.contains(QStringLiteral("卸载")));
+}
+
+TEST(ModelLoadCheckTest, PunctuationDownloadsWhenMissingAndUsed)
+{
+    EXPECT_TRUE(ModelLoadCheck::punctNeedsDownload(true, false, false, false));
+    EXPECT_FALSE(ModelLoadCheck::punctNeedsDownload(true, true, false, false));
+    EXPECT_FALSE(ModelLoadCheck::punctNeedsDownload(false, false, false, false));
+}
+
+// 坏了的点哪个模型都重下：用到它的可能是听对方说话那条通道，自己用的模型未必需要它
+TEST(ModelLoadCheckTest, BrokenPunctuationDownloadsWhicheverModelIsClicked)
+{
+    EXPECT_TRUE(ModelLoadCheck::punctNeedsDownload(true, true, true, false));
+    EXPECT_TRUE(ModelLoadCheck::punctNeedsDownload(false, true, true, false));
+}
+
+// 下载和解压期间再点，不能再下一份
+TEST(ModelLoadCheckTest, PunctuationIsNotDownloadedTwice)
+{
+    EXPECT_FALSE(ModelLoadCheck::punctNeedsDownload(true, false, false, true));
+    EXPECT_FALSE(ModelLoadCheck::punctNeedsDownload(true, true, true, true));
 }
 
 TEST_F(ModelFilesTest, IntactModelPasses)

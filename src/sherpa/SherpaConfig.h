@@ -453,8 +453,9 @@ public:
         inline static const QString archiveUrl =
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/punctuation-models/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12.tar.bz2";
         inline static const QString localPath = ModelConfigFactory::getSherpaRoot() + "/punct-zh-en.tar.bz2";
-        // 文件在，但最近一次加载失败：用户点模型时据此删掉重新下载。自己和听对方说话两条通道共用这份文件，所以是全局的
-        inline static std::atomic<bool> broken{ false };
+        // 自己和听对方说话两条通道共用这份文件，状态也是全局的
+        inline static std::atomic<bool> broken{ false };       // 文件在，但最近一次加载失败
+        inline static std::atomic<bool> installing{ false };   // 正在下载或解压：旧的坏文件可能还在，这时不要去加载
         static QString sharedDir();         
         static bool isInstalled();        
     };

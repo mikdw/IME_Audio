@@ -63,13 +63,19 @@ inline Notice notInstalledNotice(const QString& language, const QString& model)
                  .arg(language, model) };
 }
 
-// 标点模型不在模型列表里，要点用到它的识别模型才会重新下载（SherpaInstaller::ensurePunctModel）
-inline Notice punctFailureNotice(const QString& language, const QString& model)
+// 标点模型不在模型列表里，点识别模型时顺带下载
+inline Notice punctFailureNotice()
 {
     return { QStringLiteral("标点模型加载失败"),
-             QStringLiteral("模型文件可能已损坏。识别不受影响，标点暂时用简单规则补。请到“转录设置”页，把识别语言选为“%1”，"
-                            "在模型列表里点一下 %2，会重新下载标点模型（约 280 MB）")
-                 .arg(language, model) };
+             QStringLiteral("模型文件可能已损坏。识别不受影响，只是标点会变差。请到“转录设置”页，"
+                            "在模型列表里点一下正在用的模型，会重新下载标点模型（约 280 MB）") };
+}
+
+// 点了一个识别模型，要不要下载标点模型。坏了的一定重下，不管点的模型用不用它：
+// 用到它的可能是听对方说话那条通道，不能为了重下就让用户改自己的识别语言
+inline bool punctNeedsDownload(bool usedByModel, bool installed, bool broken, bool installing)
+{
+    return !installing && (broken || (usedByModel && !installed));
 }
 
 }

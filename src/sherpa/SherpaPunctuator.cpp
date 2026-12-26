@@ -43,7 +43,7 @@ bool SherpaPunctuator::load(const QString& modelDir, bool forceReload)
     config.model.num_threads = 1;
     config.model.provider = "cpu";
 
-    // 文件被截断或为空时它抛异常，不返回空
+    // 文件被截断或为空时它抛异常，不返回空。模型结构完好、只是里面的词表信息不对时它直接结束进程，这里拦不住
     QString error;
     const SherpaOnnxOfflinePunctuation* newPunct =
         ModelLoadCheck::callGuarded(error, &SherpaOnnxCreateOfflinePunctuation, &config);

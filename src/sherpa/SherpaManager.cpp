@@ -239,7 +239,9 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
     bool punctuatorBound = ModelRegistry::shouldUseNeuralPunct(*desc, config.sherpa.languageModel);
     if (punctuatorBound) {
         QString punctDirName = ModelRegistry::NeuralPunctModel::sharedDir();
-        if (!ModelRegistry::NeuralPunctModel::isInstalled()) {
+        if (ModelRegistry::NeuralPunctModel::installing) {
+            LOG_INFO("Punctuation model is being installed, it will be loaded afterwards");
+        }else if (!ModelRegistry::NeuralPunctModel::isInstalled()) {
 
             LOG_WARN(QString("Model or tokens file does not exist! %1").arg(punctDirName));
         }else {
@@ -247,12 +249,8 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
             ModelRegistry::NeuralPunctModel::broken = !punctLoaded;
             if (!punctLoaded) {
                 LOG_WARN("Neural punctuation model failed to load; reverting to heuristic punctuation.");
-                // 回界面线程再取语言名，原因见下面识别模型加载失败处
-                QMetaObject::invokeMethod(this, [this, language = config.sherpa.languageModel,
-                                                 model = ModelRegistry::Find(selectedRepoId)->displayName]() {
-                    const auto notice = ModelLoadCheck::punctFailureNotice(LanguageCatalog::displayName(language), model);
-                    emit loadFailed(notice.title, notice.cause);
-                }, Qt::QueuedConnection);
+                const auto notice = ModelLoadCheck::punctFailureNotice();
+                emit loadFailed(notice.title, notice.cause);
             }
         }
     }else {
@@ -760,24 +758,19 @@ bool SherpaInstaller::isInstalled(const QString& repoId)
 
 void SherpaInstaller::ensurePunctModel(const QString& repoId)
 {
+    using Punct = ModelRegistry::NeuralPunctModel;
     const ModelDescriptor* desc = ModelRegistry::Find(repoId);
     if (!desc) return;
-    if (!ModelRegistry::shouldUseNeuralPunct(*desc, ConfigManager::instance().config().sherpa.languageModel)) return;
-    if (ModelRegistry::NeuralPunctModel::isInstalled() && !ModelRegistry::NeuralPunctModel::broken) return;
-    if (m_downloadManager->tasksInGroup(ModelRegistry::NeuralPunctModel::repoId).isEmpty()) {
-        // 坏文件要先删：留着的话解压出来的新文件挪不到它的位置，下次读到的还是坏的
-        if (ModelRegistry::NeuralPunctModel::broken.exchange(false)
-            && !QDir(ModelRegistry::NeuralPunctModel::sharedDir()).removeRecursively())
-            LOG_WARN(QString("Cannot remove the broken punctuation model: %1").arg(ModelRegistry::NeuralPunctModel::sharedDir()));
-        const QString puncGroup = ModelRegistry::NeuralPunctModel::repoId;
-        const QString groupName = "神经标点模型(zh-en)";
-        m_downloadManager->addGroupTask(puncGroup,
-            groupName,
-            QUrl(ModelRegistry::NeuralPunctModel::archiveUrl),
-            ModelRegistry::NeuralPunctModel::localPath);
-        LOG_INFO("Start downloading punctuation model...");
-        emit installGroupStarted(puncGroup, groupName, 1);
-    }
+    const bool used = ModelRegistry::shouldUseNeuralPunct(*desc, ConfigManager::instance().config().sherpa.languageModel);
+    if (!ModelLoadCheck::punctNeedsDownload(used, Punct::isInstalled(), Punct::broken, Punct::installing)) return;
+
+    // 坏的旧文件等新的下完再删（onGroupFinished）：下载失败时不至于连它也没了，它有可能只是一时加载不了
+    Punct::installing = true;
+    const QString groupName = "神经标点模型(zh-en)";
+    LOG_INFO("Start downloading punctuation model...");
+    // 先发“开始”再提交下载，原因见 installModel
+    emit installGroupStarted(Punct::repoId, groupName, 1);
+    m_downloadManager->addGroupTask(Punct::repoId, groupName, QUrl(Punct::archiveUrl), Punct::localPath);
 }
 
 void SherpaInstaller::ensureStreamingModel(const QString& language)
@@ -930,11 +923,22 @@ void SherpaInstaller::onGroupFinished(const QString& groupId, bool success)
     const QString puncGroup = ModelRegistry::NeuralPunctModel::repoId;
     if (groupId == puncGroup) {
         if (!success) {
+            ModelRegistry::NeuralPunctModel::installing = false;
             emit installGroupFinished(puncGroup, false, tr("Neural punctuation model download failed"));
             return;
         }
         const QString archivePath = ModelRegistry::NeuralPunctModel::localPath;
         const QString targetDir = ModelRegistry::NeuralPunctModel::sharedDir();
+        // 旧文件留着的话，解压出来的新文件挪不到它的位置，读到的还是旧的
+        if (!QDir(targetDir).removeRecursively()) {
+            LOG_ERROR(QString("Cannot remove the old punctuation model: %1").arg(targetDir));
+            QFile::remove(archivePath);
+            ModelRegistry::NeuralPunctModel::installing = false;
+            emit extractFailed(puncGroup, QStringLiteral("旧的标点模型删不掉，可能被占用或没有权限：%1").arg(QDir::toNativeSeparators(targetDir)));
+            emit installGroupFinished(puncGroup, false, tr("Neural punctuation decompression failed"));
+            return;
+        }
+        ModelRegistry::NeuralPunctModel::broken = false;
         auto* task = new ExtractTask(archivePath, targetDir);
         QObject::connect(task, &ExtractTask::extractStarted, this,
             [this, groupId](int total) { emit extractStarted(groupId, total); });
@@ -942,8 +946,11 @@ void SherpaInstaller::onGroupFinished(const QString& groupId, bool success)
             [this, groupId](int cur, int tot) { emit extractProgress(groupId, cur, tot); });
         QObject::connect(task, &ExtractTask::extractFinished, this,
             [this, groupId](bool ok) { emit extractFinished(groupId, ok); });
-        QObject::connect(task, &ExtractTask::extractFinished, this,
-            [this, puncGroup](bool ok) {
+        QObject::connect(task, &BaseTask::taskFinished, this,
+            [this, puncGroup](TaskResult result, const QString& message) {
+                const bool ok = result == TaskResult::Success;
+                ModelRegistry::NeuralPunctModel::installing = false;
+                if (!ok) emit extractFailed(puncGroup, message);
                 emit installGroupFinished(puncGroup, ok, ok ? tr("Neural punctuation model ready") : tr("Neural punctuation decompression failed"));
             });
         m_extractQueue->addTask(task);
