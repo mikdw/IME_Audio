@@ -30,7 +30,7 @@ public:
                      SherpaManager* sherpa, const AppConfig* config);
 
     bool isBusy() const { return m_busy; }
-    bool usesLocalModel() const { return m_busy && m_run.local(); }
+    bool holdsLocalModel() const { return m_busy && m_run.holdsModel(); }
     // 与听写共用转录服务：听写期间下载完的任务先排着
     void setDictating(bool dictating);
 
@@ -38,7 +38,7 @@ signals:
     void errorOccurred(const QString& title, const QString& cause = {});
     // 批量转录开始 / 结束；横条据此在悬停提示里注明"转录中"
     void busyChanged(bool busy);
-    // 正在转的文件用着本地识别模型：期间不能换掉它。按云端识别开始的文件不受影响
+    // 这一批用着本地识别模型：期间不能换掉它。只用云端识别的不受影响
     void localModelInUse(bool inUse);
 
 protected:

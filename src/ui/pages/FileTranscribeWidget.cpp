@@ -88,7 +88,8 @@ void FileTranscribeWidget::setServices(QNetworkAccessManager* networkManager,
     m_sherpa = sherpa;
     m_config = config;
     m_pipeline = new FileTranscriptionPipeline(networkManager, transcription, sherpa, this);
-    connect(sherpa, &SherpaManager::loadFailed, this, [this]() { m_run.loadFailed(); });
+    connect(sherpa, &SherpaManager::loadProviderResolved, this,
+            [this](const GpuLoadResult& result) { m_run.loadFinished(result.success); });
     connect(m_pipeline, &FileTranscriptionPipeline::downloadToolStatus, this, [this](const QString& text) {
         m_statusLabel->setText(text.isEmpty() ? tr("Downloading audio...") : text);
     });
@@ -792,7 +793,7 @@ void FileTranscribeWidget::startNextFile()
                                        m_separateCheck->isChecked(), m_run.settled()};
     job.config.sherpa = m_run.startFile(m_config->sherpa, m_config->backend == AsrBackendKind::Sherpa);
     m_transcription->setFileLanguage(job.config.sherpa.languageModel);
-    emit localModelInUse(m_run.local());
+    emit localModelInUse(m_run.holdsModel());
     if (!m_pipeline || !m_pipeline->start(job))
         onPipelineFileFinished(m_currentRow, FileTranscriptionPipeline::Outcome::Failed,
                                QStringLiteral("无法启动文件转录"));

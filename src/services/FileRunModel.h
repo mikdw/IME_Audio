@@ -13,8 +13,9 @@ public:
         m_loadFailed = false;
         return m_config;
     }
-    // 显卡版加载失败时旧模型还留着，转得出结果，但那不是用户选的，不能就此定下
-    void loadFailed() { m_loadFailed = true; }
+    // 显卡版加载失败时旧模型还留着，转得出结果，但那不是用户选的，不能就此定下。
+    // 成功也要报：开始转文件前那次加载的失败可能迟到，随后这个文件自己的加载成功了就不算数
+    void loadFinished(bool ok) { m_loadFailed = !ok; }
     // done = 当前文件已转出的段数；0 表示刚要求加载模型，之前的失败与这次无关
     void progress(int done)
     {
@@ -24,7 +25,8 @@ public:
 
     // 已定下：不用再加载。所选模型可能中途才下载完，重新加载会换掉正在用的
     bool settled() const { return m_settled; }
-    bool local() const { return m_local; }
+    // 装着的模型不能换掉：当前文件正用着，或者已定下、同一批后面的文件还要用
+    bool holdsModel() const { return m_local || m_settled; }
 
 private:
     SherpaConfig m_config;

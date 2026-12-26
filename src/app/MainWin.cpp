@@ -847,7 +847,7 @@ void MainWin::setupUiConnections(){
                     if (!repos.contains(repoId)) return;   // 装的是手动模式的模型，现在用不上
                 }
                 requestPreload();
-                if (m_fileWidget->usesLocalModel())
+                if (m_fileWidget->holdsLocalModel())
                     notify(NotifyLevel::Info, QStringLiteral("文件转录中，暂不切换模型"),
                            QStringLiteral("正在转录的文件仍用原来的模型，结束后再换成所选的"));
                 else m_announceLoad = true;

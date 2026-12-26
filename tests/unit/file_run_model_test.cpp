@@ -33,7 +33,7 @@ TEST(FileRunModelTest, RepickAfterAFailedFileTakesEffect)
 {
     FileRunModel run;
     EXPECT_EQ(start(run, "broken"), "broken");
-    run.loadFailed();
+    run.loadFinished(false);
     EXPECT_EQ(start(run, "good"), "good");
     run.progress(1);
     EXPECT_EQ(start(run, "other"), "good");
@@ -44,7 +44,7 @@ TEST(FileRunModelTest, ResultsFromTheKeptOldModelDoNotSettle)
 {
     FileRunModel run;
     start(run, "gpu");
-    run.loadFailed();
+    run.loadFinished(false);
     run.progress(1);
     EXPECT_FALSE(run.settled());
     EXPECT_EQ(start(run, "good"), "good");
@@ -57,19 +57,41 @@ TEST(FileRunModelTest, EarlierLoadFailureDoesNotCount)
 {
     FileRunModel run;
     run.startFile(picked("A"), true);
-    run.loadFailed();
+    run.loadFinished(false);
     run.progress(0);
     run.progress(1);
     EXPECT_TRUE(run.settled());
+}
+
+// 同上，但失败来得更晚：这个文件自己的加载随后成功了
+TEST(FileRunModelTest, LateFailureOfAnEarlierLoadDoesNotCount)
+{
+    FileRunModel run;
+    start(run, "A");
+    run.loadFinished(false);
+    run.loadFinished(true);
+    run.progress(1);
+    EXPECT_TRUE(run.settled());
+}
+
+// 一批里夹着按云端识别开始的文件：定下的模型后面还要用，期间也不能换掉
+TEST(FileRunModelTest, SettledModelIsHeldThroughCloudFiles)
+{
+    FileRunModel run;
+    start(run, "A");
+    EXPECT_TRUE(run.holdsModel());
+    run.progress(1);
+    EXPECT_EQ(start(run, "B", false), "A");
+    EXPECT_TRUE(run.holdsModel());
 }
 
 TEST(FileRunModelTest, CloudFilesSettleNothing)
 {
     FileRunModel run;
     start(run, "A", false);
-    EXPECT_FALSE(run.local());
+    EXPECT_FALSE(run.holdsModel());
     run.progress(1);
     EXPECT_FALSE(run.settled());
     EXPECT_EQ(start(run, "B"), "B");
-    EXPECT_TRUE(run.local());
+    EXPECT_TRUE(run.holdsModel());
 }
