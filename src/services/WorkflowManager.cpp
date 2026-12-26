@@ -126,7 +126,10 @@ void WorkflowManager::preloadModel(const AppConfig& cfg)
 void WorkflowManager::setPreloadHeld(bool held)
 {
     m_preloadHeld = held;
-    if (!held && std::exchange(m_preloadWaiting, false)) preloadModel(m_config);
+    if (held || !std::exchange(m_preloadWaiting, false)) return;
+    // 期间可能已改用云端识别，那就用不上本地模型了。用 reloadModel：同一个模型只换了语言也要重新加载，
+    // 而最后又选回原来那个时不用动
+    if (m_sherpaManager && m_config.backend == AsrBackendKind::Sherpa) m_sherpaManager->reloadModel(m_config);
 }
 
 void WorkflowManager::togglePause()

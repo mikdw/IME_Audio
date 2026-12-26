@@ -472,7 +472,8 @@ void MainWin::setupUiConnections(){
         const bool ok = std::exchange(m_lastLoadOk, false);
         if (!m_announceLoad || m_sherpaManager->loadPending()) return;
         m_announceLoad = false;
-        if (ok) notify(NotifyLevel::Info, tr("模型加载成功"));
+        // 界面卡顿时这条通知可能迟到，期间模型又没了就不能再报成功
+        if (ok && m_sherpaManager->isModelLoaded()) notify(NotifyLevel::Info, tr("模型加载成功"));
     });
 
     connect(ui->open_path_btn, &QPushButton::clicked, this, [this]() {
@@ -827,6 +828,9 @@ void MainWin::setupUiConnections(){
         return m_dictionaries->translationGlossary(source.isEmpty() ? LanguageCatalog::codeOf(currentLanguageKey()) : source,
                                                    languageCodeForStored(stored));
     });
+    m_transcriptionService->setReplaceRulesProvider([this](const QString& language) {
+        return m_dictionaries->buildRecognitionRules(language).replaceRules;
+    });
     connect(m_sherpaInstaller, &SherpaInstaller::streamingModelReady, this, &MainWin::syncLiveCaption);
     connect(m_sherpaManager, &SherpaManager::idleUnloaded, this, [this]() {
         m_liveCaption->unload();
@@ -845,7 +849,7 @@ void MainWin::setupUiConnections(){
                 requestPreload();
                 if (m_fileWidget->isBusy())
                     notify(NotifyLevel::Info, QStringLiteral("文件转录中，暂不切换模型"),
-                           QStringLiteral("转录结束后会自动加载所选的模型"));
+                           QStringLiteral("正在转录的文件仍用原来的模型，结束后再换成所选的"));
                 else m_announceLoad = true;
             }
         });

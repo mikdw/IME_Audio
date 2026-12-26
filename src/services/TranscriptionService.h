@@ -47,6 +47,9 @@ public:
     // provider 的两个参数：这段文字的源语言代码、目标语言的存储名
     using GlossaryProvider = std::function<QList<QPair<QString, QString>>(const QString& source, const QString& target)>;
     void setGlossaryProvider(GlossaryProvider provider) { m_glossaryProvider = std::move(provider); }
+    // 按语言代码现算替换规则；只在文件转录的语言与当前设置不同时用
+    using ReplaceRulesProvider = std::function<QString(const QString& language)>;
+    void setReplaceRulesProvider(ReplaceRulesProvider provider) { m_replaceRulesProvider = std::move(provider); }
     void setHotwordHintProvider(std::function<QString()> provider) { m_hotwordHint = std::move(provider); }
 
     // 识别器对一句话返回空时用实时字幕的流式文字顶上：transcribe 时向 provider 取「这一句」的取值函数，结果回来时再取
@@ -56,6 +59,8 @@ public:
 
     void setFileMode(bool on) { m_fileMode = on; }
     bool fileMode() const { return m_fileMode; }
+    // 文件转录的识别语言（设置里的存储名）。中途改设置不换模型，译文方向、标点和替换规则也得跟着文件走
+    void setFileLanguage(const QString& languageModel) { m_fileLanguage = languageModel; }
 
     // 文件转录的译文：开关和目标语言沿用听写的翻译设置。
     // 本地离线翻译引擎走 TranslationService，云端引擎（需开启 AI 增强）发只翻译的请求。
@@ -130,6 +135,7 @@ private:
 
     TextPostProcessor* m_textProcessor;
     bool m_fileMode = false;
+    QString m_fileLanguage;   // 空 = 跟随设置
     OrderedResults<Result> m_results;
     QQueue<Ticket> m_sherpaTickets;
     // 本地识别的提交队列。音量归一化和按读音挑热词要几十到几百毫秒（词典大、字幕长时），放在界面线程会让
@@ -148,7 +154,8 @@ private:
     std::function<QString()> m_hotwordHint;
     std::function<std::function<QString()>()> m_streamText;
     GlossaryProvider m_glossaryProvider;
-    QString configuredSourceCode() const;
+    ReplaceRulesProvider m_replaceRulesProvider;
+    QString configuredSourceCode(bool fileMode = false) const;
 
     // 云端 AI 阶段进行中的句子：回调与超时兜底谁先 take 谁收尾，迟到的一方直接忽略
     AiJobTracker m_aiJobs;
@@ -156,10 +163,11 @@ private:
     QHash<quint64, QString> m_translationSources;
     struct FileTranslateJob {
         QString text;
+        QString source;   // 入队时定下：排到时这一批可能已经结束
         TranslateCallback done;
     };
     void pumpFileTranslations();
-    void dispatchFileTranslation(const QString& text, const QString& target, TranslateCallback done);
+    void dispatchFileTranslation(const QString& text, const QString& source, const QString& target, TranslateCallback done);
     QQueue<FileTranslateJob> m_fileTranslateQueue;
     int m_fileTranslateInFlight = 0;
     QSet<quint64> m_pendingShown;     // 已经把原文先交给界面、还没发"翻译结束"的序号

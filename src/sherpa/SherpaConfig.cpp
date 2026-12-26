@@ -1777,6 +1777,11 @@ ModelRegistry::Result ModelRegistry::GetConfig(const QString& repoId, const Sher
     if (useGpu && !desc->gpuVariant) {
         LOG_INFO(QString("Model is not a GPU variant, using CPU: %1").arg(repoId));
     }
+    const QString damaged = ModelLoadCheck::damagedFile(ModelConfigFactory::getSherpaModel() + "/" + repoId.split("/").last());
+    if (!damaged.isEmpty()) {
+        LOG_ERROR(QString("Damaged model file (%1 bytes), recognizer not created: %2").arg(QFileInfo(damaged).size()).arg(damaged));
+        return result;
+    }
 
 	QString hotwords = allowHotwords ? settings.hotwords : QString();
 	float hotscores = settings.hotscores;

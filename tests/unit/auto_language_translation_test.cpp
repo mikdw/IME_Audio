@@ -48,12 +48,14 @@ private:
 
 class CountingBackend : public ITranslationBackend {
 public:
-    void translate(qint64 id, const QString&, const QString&, const QString&) override {
+    void translate(qint64 id, const QString&, const QString& from, const QString& to) override {
         ++calls;
+        pairs << from + ">" + to;
         emit translated(id, true, "local", {});
     }
     bool isAvailable(const QString&, const QString&) const override { return true; }
     int calls = 0;
+    QStringList pairs;
 };
 
 class AutoTranslationTest : public ::testing::Test {
@@ -276,6 +278,41 @@ TEST_F(AutoTranslationTest, FileSegmentsAreNeverTreatedAsAutoSentences) {
     EXPECT_TRUE(pending.isEmpty());
     EXPECT_TRUE(translated.isEmpty());
     EXPECT_EQ(file, QStringList{ "kumain na tayo." });
+}
+
+// 文件转录途中改识别语言：模型不换，译文方向和替换规则也得继续按文件的语言
+TEST_F(AutoTranslationTest, FileKeepsItsLanguageWhenSettingsChange) {
+    QStringList file, translations;
+    QObject::connect(&service, &TranscriptionService::fileSegmentFinished,
+                     [&file](bool, const QString&, const QString& text, const QString&) { file << text; });
+    const auto done = [&](bool ok, const QString& text, const QString&) { translations << (ok ? text : QStringLiteral("<failed>")); };
+    service.setReplaceRulesProvider([](const QString& language) { return language == "en" ? QStringLiteral("cat=>dog") : QString(); });
+    config.sherpa.autoLanguage.clear();
+    config.sherpa.languageModel = "English";
+    config.replaceRules = "cat=>dog";
+    config.polish.enableAiEnhancement = false;
+    config.polish.engine = AiEngine::Local;
+    config.polish.translateEnabled = true;
+    config.polish.targetLang = QStringLiteral("简体中文");
+    service.setFileMode(true);
+    service.setFileLanguage("English");
+    hear("the cat sat.", "");
+    service.translateForFile("the cat sat.", done);
+    ASSERT_EQ(backend.pairs, QStringList{ "en>zh-Hans" });
+
+    config.sherpa.languageModel = "Chinese";
+    config.replaceRules = "sat=>stood";
+    hear("the cat sat.", "");
+    EXPECT_EQ(file, (QStringList{ "the dog sat.", "the dog sat." }));
+    service.translateForFile("the cat sat.", done);
+    EXPECT_EQ(backend.pairs, (QStringList{ "en>zh-Hans", "en>zh-Hans" }));
+    EXPECT_EQ(translations, (QStringList{ "local", "local" }));
+
+    // 听写仍跟着设置走
+    service.setFileMode(false);
+    config.polish.translateEnabled = false;
+    hear("the cat sat.", "");
+    EXPECT_EQ(finished, QStringList{ "the cat stood." });
 }
 
 // 标点按这一句的语言补，不按手动选的识别语言（这里是日语，会补全角句号）

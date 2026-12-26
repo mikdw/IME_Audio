@@ -267,9 +267,12 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
 	auto result = ModelRegistry::GetConfig(repoId, config.sherpa);
 	if (!result.isLoaded) {
 	    // 模型列表里只有 CPU 版那一行（卸载时连 GPU 版一起删），所以报用户选的那个，不报 GPU 版
-	    const auto notice = ModelLoadCheck::failureNotice(result.cudaFailed,
-	        LanguageCatalog::displayName(config.sherpa.languageModel), ModelRegistry::Find(selectedRepoId)->displayName);
-	    emit loadFailed(notice.title, notice.cause);
+	    // 回界面线程再取语言名：启动时的加载早于翻译装好，在这里取到的是英文，和设置页上的对不上
+	    QMetaObject::invokeMethod(this, [this, cudaFailed = result.cudaFailed, language = config.sherpa.languageModel,
+	                                     model = ModelRegistry::Find(selectedRepoId)->displayName]() {
+	        const auto notice = ModelLoadCheck::failureNotice(cudaFailed, LanguageCatalog::displayName(language), model);
+	        emit loadFailed(notice.title, notice.cause);
+	    }, Qt::QueuedConnection);
 	    if (!keepOldOnFail) m_isLoaded = false;
 	    LOG_ERROR(QString("Load failed: recognizer not created for %1 after %2 ms (dir=%3), "
 	                      "see the recognizer creation error above and voice_ime.stderr.log")

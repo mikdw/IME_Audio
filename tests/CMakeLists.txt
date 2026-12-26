@@ -211,6 +211,7 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/translation/BergamotWorkerClient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/translation/BergamotWorkerClient.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sherpa/LanguageCatalog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/sherpa/ModelLoadCheck.cpp
     # 模型基准：准确度分数换算与"可用"判定（纯逻辑）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sherpa/ModelBenchmarks.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sherpa/ModelLicenses.cpp

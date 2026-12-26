@@ -632,7 +632,7 @@ void TranscriptionService::checkTranslationModel(ModelCheckCallback done, bool f
 }
 
 void TranscriptionService::translateForFile(const QString& text, TranslateCallback done) {
-    m_fileTranslateQueue.enqueue({text, std::move(done)});
+    m_fileTranslateQueue.enqueue({text, configuredSourceCode(true), std::move(done)});
     pumpFileTranslations();
 }
 
@@ -643,8 +643,8 @@ void TranscriptionService::pumpFileTranslations() {
         FileTranslateJob job = m_fileTranslateQueue.dequeue();
         ++m_fileTranslateInFlight;
         // 回调可能同步触发（源语言与目标语言相同），所以先计数再发；结束时补位继续发下一条
-        dispatchFileTranslation(job.text, m_config.polish.activeTargetLang(), [this, done = std::move(job.done)](bool ok, const QString& result,
-                                                                          const QString& error) {
+        dispatchFileTranslation(job.text, job.source, m_config.polish.activeTargetLang(),
+                                [this, done = std::move(job.done)](bool ok, const QString& result, const QString& error) {
             --m_fileTranslateInFlight;
             done(ok, result, error);
             pumpFileTranslations();
@@ -653,18 +653,18 @@ void TranscriptionService::pumpFileTranslations() {
 }
 
 void TranscriptionService::translateTo(const QString& text, const QString& target, TranslateCallback done) {
-    dispatchFileTranslation(text, target, std::move(done));
+    dispatchFileTranslation(text, configuredSourceCode(), target, std::move(done));
 }
 
-void TranscriptionService::dispatchFileTranslation(const QString& text, const QString& target, TranslateCallback done) {
+void TranscriptionService::dispatchFileTranslation(const QString& text, const QString& source, const QString& target,
+                                                   TranslateCallback done) {
     const PolishConfig& p = m_config.polish;
     if (p.usesLocalTranslation()) {
         // 复用听写的语言判定；fileMode 传 false，否则判定会直接跳过翻译
-        const QString recognition = LanguageCatalog::codeOf(m_config.sherpa.languageModel);
-        QString from = resolveSourceCode({}, recognition);
+        QString from = resolveSourceCode({}, source);
         // 译成识别语言时，输入的是语言对里的另一边
         if (from == languageCodeForStored(target)) from = languageCodeForStored(p.targetLang);
-        const auto stage = decideTranslationStage(false, true, from, target, recognition);
+        const auto stage = decideTranslationStage(false, true, from, target, source);
         if (!stage.shouldTranslate) {
             done(true, text, {});
             return;
@@ -682,7 +682,7 @@ void TranscriptionService::dispatchFileTranslation(const QString& text, const QS
     params.model = p.effectiveTranslateModel();
     params.targetLang = target;
     params.translateOnly = true;
-    if (m_glossaryProvider && p.sendsGlossaryToTranslator()) params.glossary = m_glossaryProvider(configuredSourceCode(), params.targetLang);
+    if (m_glossaryProvider && p.sendsGlossaryToTranslator()) params.glossary = m_glossaryProvider(source, params.targetLang);
 
     // 云端请求没有自带超时；结果和超时谁先到用谁，回调只走一次
     auto pending = std::make_shared<TranslateCallback>(std::move(done));
@@ -699,14 +699,16 @@ void TranscriptionService::dispatchFileTranslation(const QString& text, const QS
     m_textPolishService->polishText(text, params, finishOnce);
 }
 
-QString TranscriptionService::configuredSourceCode() const {
-    return LanguageCatalog::codeOf(m_config.sherpa.languageModel);
+QString TranscriptionService::configuredSourceCode(bool fileMode) const {
+    return LanguageCatalog::codeOf(fileMode && !m_fileLanguage.isEmpty() ? m_fileLanguage : m_config.sherpa.languageModel);
 }
 
 QString TranscriptionService::postProcess(const QString &rawText, bool fileMode, const QString &language, bool translated) {
-
-    m_textProcessor->setReplaceRules(m_config.replaceRules);
-    m_textProcessor->setLanguage(language.isEmpty() ? configuredSourceCode() : language);
+    const QString configured = configuredSourceCode(fileMode);
+    // 设置里的规则只对应当前选的语言
+    const bool ownRules = configured != configuredSourceCode() && m_replaceRulesProvider;
+    m_textProcessor->setReplaceRules(ownRules ? m_replaceRulesProvider(configured) : m_config.replaceRules);
+    m_textProcessor->setLanguage(language.isEmpty() ? configured : language);
     m_textProcessor->setAutoPunctuation(!fileMode);
     m_textProcessor->setKeepFillers(translated);
     return m_textProcessor->postProcess(rawText);

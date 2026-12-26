@@ -51,7 +51,7 @@ class FakeSherpaModel : public ISherpaModel {
 public:
     explicit FakeSherpaModel(QObject* parent = nullptr) : ISherpaModel(parent) {}
 
-    bool reloadModel(const AppConfig&) override { ++reloadCalls; return reloadReturns; }
+    bool reloadModel(const AppConfig& cfg) override { ++reloadCalls; lastLoaded = cfg.sherpa.localModelRepoId; return reloadReturns; }
     void loadModelAsync(const AppConfig& cfg, bool) override { ++loadAsyncCalls; lastLoaded = cfg.sherpa.localModelRepoId; }
     bool isModelLoaded() const override { return loaded; }
     bool loadPending() const override { return pendingLoad; }
@@ -143,27 +143,38 @@ TEST_F(WorkflowManagerTest, PreloadWaitsUntilFileTranscriptionEnds) {
     wf->setPreloadHeld(true);
     config.sherpa.localModelRepoId = "first pick";
     wf->preloadModel(config);
-    config.sherpa.localModelRepoId = "last pick";
     wf->preloadModel(config);
-    EXPECT_EQ(sherpa->loadAsyncCalls, 0);
+    config.sherpa.localModelRepoId = "last pick";   // 之后又改了设置：以结束那一刻的为准
+    EXPECT_EQ(sherpa->loadAsyncCalls + sherpa->reloadCalls, 0);
 
+    // 由 reloadModel 比较配置：同一个模型只换了语言也要重新加载，loadModelAsync(…, false) 会沿用旧的
     wf->setPreloadHeld(false);
-    EXPECT_EQ(sherpa->loadAsyncCalls, 1);
+    EXPECT_EQ(sherpa->loadAsyncCalls, 0);
+    EXPECT_EQ(sherpa->reloadCalls, 1);
     EXPECT_EQ(sherpa->lastLoaded, "last pick");
 
     // 之后恢复正常，也不会把上一次的再加载一遍
     wf->setPreloadHeld(true);
     wf->setPreloadHeld(false);
-    EXPECT_EQ(sherpa->loadAsyncCalls, 1);
+    EXPECT_EQ(sherpa->reloadCalls, 1);
     wf->preloadModel(config);
-    EXPECT_EQ(sherpa->loadAsyncCalls, 2);
+    EXPECT_EQ(sherpa->loadAsyncCalls, 1);
 }
 
 // 转录期间没人要求换模型，结束时不该多加载一次
 TEST_F(WorkflowManagerTest, FileTranscriptionAloneLoadsNothing) {
     wf->setPreloadHeld(true);
     wf->setPreloadHeld(false);
-    EXPECT_EQ(sherpa->loadAsyncCalls, 0);
+    EXPECT_EQ(sherpa->loadAsyncCalls + sherpa->reloadCalls, 0);
+}
+
+// 转录期间先选了本地模型、又改用云端识别：结束后不用再把本地模型装进内存
+TEST_F(WorkflowManagerTest, HeldPreloadIsDroppedAfterSwitchingToCloud) {
+    wf->setPreloadHeld(true);
+    wf->preloadModel(config);
+    config.backend = AsrBackendKind::Groq;
+    wf->setPreloadHeld(false);
+    EXPECT_EQ(sherpa->loadAsyncCalls + sherpa->reloadCalls, 0);
 }
 
 // T3 非法转移防御：Idle 直接收到 transcriptionFinished 被拒（状态不变且计数不被破坏）

@@ -4,8 +4,12 @@
 #include <type_traits>
 #include <variant>
 
-// @brief 加载识别模型后的两个判断：装上的识别器能不能用，不能用时怎么告诉用户。不依赖 sherpa，便于单测
+// @brief 加载识别模型的几个判断：文件有没有坏、装上的识别器能不能用、不能用时怎么告诉用户。不依赖 sherpa，便于单测
 namespace ModelLoadCheck {
+
+// 返回第一个明显坏掉的文件（空文件、残缺的分词器 JSON），没有则为空。必须在交给 sherpa 之前查：
+// 分词器 JSON 解析不了时它直接退出整个程序，tokens.txt 是空的则照样加载成功、识别恒为空
+QString damagedFile(const QString& modelDir);
 
 // 缺模型文件或 tokens.txt 时 sherpa 不抛异常，给的是一个空壳（Get() 为空），拿去识别永远得到空文字
 template <typename... Recognizers>

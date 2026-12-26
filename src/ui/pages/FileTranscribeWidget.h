@@ -123,7 +123,11 @@ private:
     QTimer* m_animTimer = nullptr;   // 驱动"解码中"不确定进度条的重绘
 
     QList<int> m_runRows;
-    SherpaConfig m_runSherpa;  // 整批都用开始时选的语言和模型，中途改设置不影响
+    // 这一批用的语言和模型：转出第一段后就定下来，中途改设置不影响。在那之前（如选的模型加载不了，
+    // 前面的文件都失败了）每个文件都按当时的设置，用户改选别的模型还来得及
+    SherpaConfig m_runSherpa;
+    bool m_runModelSettled = false;
+    bool m_fileUsesModel = false;   // 当前文件是按本地识别开始的；云端识别没有模型可沿用
     int m_runWatermark = 0;    // 批次开始时的行数；之后追加的行在队列清空时并入本批
     int m_currentRow = -1;
     int m_fileTotal = 0;

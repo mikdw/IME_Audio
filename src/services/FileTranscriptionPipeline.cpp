@@ -380,7 +380,7 @@ void FileTranscriptionPipeline::onSegmentsReady()
         }
         m_sherpa->pauseIdleTimer();
         // 只看有没有加载不够：此刻装着的可能是自动识别语言模式的模型
-        m_sherpa->reloadModel(m_job.config);
+        if (!m_job.keepModel || !m_sherpa->isModelLoaded()) m_sherpa->reloadModel(m_job.config);
     }
     setState(State::Transcribing, 0, m_segments.size());
     transcribeNext();
