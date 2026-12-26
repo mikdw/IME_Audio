@@ -112,6 +112,8 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/model_load_check_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/punct_model_state_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/file_run_model_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/file_backend_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/file_start_queue_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/gpu_runtime_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/firewall_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/docs_bridge_test.cpp

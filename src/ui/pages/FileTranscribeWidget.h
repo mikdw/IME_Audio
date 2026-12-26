@@ -1,11 +1,12 @@
 #pragma once
-#include <QPersistentModelIndex>
 #include <QWidget>
 #include <QList>
 #include "ui/models/FileTaskModel.h"
 #include "config/AppConfig.h"
 #include "services/FileRunModel.h"
+#include "services/FileStartQueue.h"
 #include "services/FileTranscriptionPipeline.h"
+#include "services/textpolish/ModelPrecheck.h"
 
 class QNetworkAccessManager;
 class AnimatedCheckBox;
@@ -60,7 +61,6 @@ private:
     void enqueueDownload(int row);
     void onLinkFinished(quint64 id, bool ok, const QString& path, const QString& title, const QString& error);
     void queueForTranscription(int row);
-    void startDeferred();
     QList<int> runnableRows(const QList<int>& candidates, bool includeDone = false);
     void updateAnimTimer();
     static QString exportBaseName(const FileTask& task);
@@ -81,7 +81,10 @@ private:
     // 本地识别选的模型没下载好：提示用户并返回 true
     bool blockedByMissingModel();
     void startRun(const QList<int>& rows);
-    void beginRun(const QList<int>& rows);
+    // 把排着的任务开始转：先核对翻译模型，核对完接着 beginRun；正在核对或听写时不动
+    void startQueued();
+    void onTranslationModelChecked(ModelCheck check, const QString& model);
+    void beginRun(const QList<int>& candidates);
     void startNextFile();
     void collectAppendedRows();
     void cancel();
@@ -148,9 +151,8 @@ private:
     QString m_lastLinkError;
 
     bool m_busy = false;
-    bool m_modelCheckPending = false;       // 开始前核对翻译模型的请求在途，期间不接受第二次开始
     bool m_dictating = false;
-    QList<QPersistentModelIndex> m_deferred;
+    FileStartQueue m_startQueue;            // 核对翻译模型期间、听写期间要转的都先排在这里
     bool m_fileActive = false;
     bool m_cancelled = false;
 };

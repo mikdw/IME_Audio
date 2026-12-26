@@ -495,26 +495,20 @@ void FileTranscribeWidget::onLinkFinished(quint64 id, bool ok, const QString& pa
 void FileTranscribeWidget::setDictating(bool dictating)
 {
     m_dictating = dictating;
-    // 推迟一拍，让切换语言后的重开听写先开始
-    if (!dictating && !m_deferred.isEmpty())
-        QTimer::singleShot(0, this, &FileTranscribeWidget::startDeferred);
-}
-
-void FileTranscribeWidget::startDeferred()
-{
-    if (m_dictating) return;
-    for (const QPersistentModelIndex& index : std::exchange(m_deferred, {})) {
-        if (index.isValid() && m_model->task(index.row()).state == FileTask::State::Pending)
-            queueForTranscription(index.row());
+    if (dictating) {
+        m_startQueue.setDictating(true);
+        return;
     }
+    // 推迟一拍才算结束，让切换语言后的重开听写先开始；核对翻译模型刚好在这一拍里回来也不能抢先
+    QTimer::singleShot(0, this, [this]() {
+        if (m_dictating) return;
+        m_startQueue.setDictating(false);
+        startQueued();
+    });
 }
 
 void FileTranscribeWidget::queueForTranscription(int row)
 {
-    if (m_dictating) {
-        m_deferred << QPersistentModelIndex(m_model->index(row));
-        return;
-    }
     if (m_busy) {
         if (!m_cancelled) {
             m_runRows << row;
@@ -522,7 +516,8 @@ void FileTranscribeWidget::queueForTranscription(int row)
         }
         return;
     }
-    startRun({row});
+    m_startQueue.add(m_model->index(row));
+    startQueued();
 }
 
 void FileTranscribeWidget::addFiles(const QStringList& paths)
@@ -755,28 +750,54 @@ QList<int> FileTranscribeWidget::runnableRows(const QList<int>& candidates, bool
 
 void FileTranscribeWidget::startRun(const QList<int>& rows)
 {
-    if (m_busy || m_dictating || m_modelCheckPending || !m_transcription || rows.isEmpty()) return;
+    if (m_busy) return;
+    for (int row : rows) m_startQueue.add(m_model->index(row));
+    startQueued();
+}
+
+void FileTranscribeWidget::startQueued()
+{
+    if (m_busy || !m_transcription || !m_startQueue.beginCheck()) return;
 
     // 翻译模型失效时整批文件译文都会失败，开始前先拦下；列表拿不到则照常开始
-    m_modelCheckPending = true;
     QPointer<FileTranscribeWidget> self(this);
-    m_transcription->checkTranslationModel([self, rows](ModelCheck check, const QString& model) {
-        if (!self) return;
-        self->m_modelCheckPending = false;
-        if (check == ModelCheck::Missing) {
-            emit self->errorOccurred(QStringLiteral("翻译模型不可用"), missingModelMessage(model));
-            return;
-        }
-        self->beginRun(rows);
+    m_transcription->checkTranslationModel([self](ModelCheck check, const QString& model) {
+        if (self) self->onTranslationModelChecked(check, model);
     }, true);
 }
 
-void FileTranscribeWidget::beginRun(const QList<int>& rows)
+void FileTranscribeWidget::onTranslationModelChecked(ModelCheck check, const QString& model)
 {
-    if (m_busy || m_dictating || !m_transcription || rows.isEmpty()) return;
+    const QList<int> rows = m_startQueue.finishCheck();
+    if (rows.isEmpty()) return;
+    if (check == ModelCheck::Missing) {
+        // 横条模式下主窗口藏着，弹出的提示看不见，状态栏也要写
+        m_statusLabel->setText(tr("The translation model is not available, choose another one in Settings"));
+        emit errorOccurred(QStringLiteral("翻译模型不可用"), missingModelMessage(model));
+        return;
+    }
+    beginRun(rows);
+}
 
+void FileTranscribeWidget::beginRun(const QList<int>& candidates)
+{
     // 链接下完自动开始的没查过，用户点的也可能在核对翻译模型期间改了设置；要赶在下面清掉原有结果之前
     if (blockedByMissingModel()) return;
+
+    QList<int> rows;
+    for (int row : candidates) {
+        const FileTask& t = m_model->task(row);
+        if (t.state == FileTask::State::Downloading) continue;
+        // 等待期间清了缓存：重新下载，下完会再排进来。路径还在、文件却没了的不在这里重下，交给解码报错：
+        // 文件要是每次一下完就被别的程序删掉，会没完没了地下载
+        if (t.isLink() && t.path.isEmpty()) {
+            m_model->restartDownload(row);
+            enqueueDownload(row);
+            continue;
+        }
+        rows << row;
+    }
+    if (rows.isEmpty()) return;
 
     for (int row : rows) {
         discardVocals(row);
@@ -822,7 +843,7 @@ void FileTranscribeWidget::startNextFile()
     FileTranscriptionPipeline::Job job{m_currentRow, task.runToken, task.path, *m_config,
                                        m_separateCheck->isChecked(), m_run.settled()};
     job.config.sherpa = m_run.startFile(m_config->sherpa, m_config->backend == AsrBackendKind::Sherpa);
-    m_transcription->setFileLanguage(job.config.sherpa.languageModel);
+    m_transcription->setFileRecognition(job.config.backend, job.config.sherpa.languageModel);
     emit localModelInUse(m_run.holdsModel());
     // 开始后、模型定下之前，用户可能又改选了没下载的
     if (m_run.loadsSelected() && !ModelRegistry::IsSelectedInstalled(job.config.sherpa)) {

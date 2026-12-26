@@ -842,6 +842,11 @@
         <translation>识别模型还没下载好，请到“转录设置”页下载</translation>
     </message>
     <message>
+        <location filename="../../src/ui/pages/FileTranscribeWidget.cpp" line="775"/>
+        <source>The translation model is not available, choose another one in Settings</source>
+        <translation>翻译模型不可用，请到设置页重新选择</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/pages/FileTranscribeWidget.cpp" line="511"/>
         <source>Added %1 files</source>
         <translation>已添加 %1 个文件</translation>

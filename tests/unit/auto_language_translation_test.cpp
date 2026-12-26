@@ -295,7 +295,7 @@ TEST_F(AutoTranslationTest, FileKeepsItsLanguageWhenSettingsChange) {
     config.polish.translateEnabled = true;
     config.polish.targetLang = QStringLiteral("简体中文");
     service.setFileMode(true);
-    service.setFileLanguage("English");
+    service.setFileRecognition(config.backend, "English");
     hear("the cat sat.", "");
     service.translateForFile("the cat sat.", done);
     ASSERT_EQ(backend.pairs, QStringList{ "en>zh-Hans" });
@@ -321,10 +321,10 @@ TEST_F(AutoTranslationTest, QueuedFileTranslationKeepsTheLanguageItWasQueuedWith
     config.sherpa.languageModel = "Chinese";
     config.polish.translateEnabled = true;
     service.setFileMode(true);
-    service.setFileLanguage("English");
+    service.setFileRecognition(config.backend, "English");
     for (int i = 0; i < 4; ++i) service.translateForFile("the cat sat.", [](bool, const QString&, const QString&) {});
     ASSERT_EQ(requests.size(), 3);
-    service.setFileLanguage("Korean");
+    service.setFileRecognition(config.backend, "Korean");
     reply(0, "ok");
     ASSERT_EQ(requests.size(), 4);
     EXPECT_EQ(glossaryAsked, QStringList(4, QStringLiteral("en>日文")));
