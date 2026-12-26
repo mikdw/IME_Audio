@@ -2,6 +2,8 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QPointer>
+#include <QSemaphore>
 #include <QThread>
 #include <QTimer>
 
@@ -30,6 +32,29 @@ class InstantTask : public BaseTask {
 public:
     explicit InstantTask(QObject* parent = nullptr) : BaseTask() {}
     void run() override { emit taskFinished(TaskResult::Success, "ok"); }
+};
+
+// run 返回后任务还没完，线程停在事件循环里（ElevatedProcessTask 等安装程序跑完时就是这样）
+class PendingTask : public BaseTask {
+    Q_OBJECT
+public:
+    void run() override {}
+};
+
+// 像 ElevatedProcessTask 一样换到自己的线程去，比队列活得久（那个线程不用真的跑起来）
+class DetachedTask : public BaseTask {
+    Q_OBJECT
+public:
+    explicit DetachedTask(QThread* ownThread) : m_ownThread(ownThread) {}
+    void run() override {
+        m_queueThread = QThread::currentThread();
+        moveToThread(m_ownThread);
+        m_started.release();
+    }
+    int finishedReceivers() const { return receivers(SIGNAL(taskFinished(TaskResult,QString))); }
+    QThread* m_ownThread;
+    QPointer<QThread> m_queueThread;
+    QSemaphore m_started;
 };
 
 class TaskQueueAsyncTest : public ::testing::Test {
@@ -86,6 +111,46 @@ TEST_F(TaskQueueAsyncTest, TaskFinishesAndQueueCompletes) {
 
     EXPECT_TRUE(finished) << "taskFinished was not emitted";
     EXPECT_TRUE(allDone) << "allTasksFinished was not emitted after queue drained";
+}
+
+// 任务刚加进去、刚跑完时就析构：线程可能还没开始，也可能正在收尾
+TEST_F(TaskQueueAsyncTest, DestroyingRightAfterAddTaskIsSafe) {
+    for (int i = 0; i < 200; ++i) {
+        TaskQueueManager mgr;
+        mgr.addTask(new InstantTask());
+        mgr.addTask(new InstantTask());
+        if (i % 2) QThread::usleep(50);
+    }
+}
+
+TEST_F(TaskQueueAsyncTest, DestroyingWhileATaskIsStillPendingDoesNotHang) {
+    QPointer<PendingTask> task = new PendingTask();
+    {
+        TaskQueueManager mgr;
+        mgr.addTask(task);
+        QThread::msleep(20);
+    }
+    EXPECT_TRUE(task.isNull());
+}
+
+TEST_F(TaskQueueAsyncTest, TaskOutlivingTheQueueCanStillFinish) {
+    QThread ownThread;
+    auto* task = new DetachedTask(&ownThread);
+    {
+        TaskQueueManager mgr;
+        mgr.addTask(task);
+        ASSERT_TRUE(task->m_started.tryAcquire(1, 5000));
+    }
+    const QPointer<QThread> thread = task->m_queueThread;
+    ASSERT_FALSE(thread.isNull()) << "finishing the task quits this thread, it must still exist";
+    emit task->taskFinished(TaskResult::Success, "ok");
+
+    // 事件循环还在的话线程会被删掉，这时任务再结束也不能碰到它
+    QCoreApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    EXPECT_TRUE(thread.isNull());
+    EXPECT_EQ(task->finishedReceivers(), 0);
+    delete task;
 }
 
 #include "task_queue_async_test.moc"

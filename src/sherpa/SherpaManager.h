@@ -153,6 +153,7 @@ public:
     void ensureVadModel();
 
     bool isInstalling(const QString& repoId) const;
+    bool isWritingModels() const;   // 有下载或解压正在往模型目录里写；VAD、标点模型不在那里，不算
     static bool isInstalled(const QString& repoId);
 
 signals:

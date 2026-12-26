@@ -396,17 +396,23 @@ void MainWin::setupUiConnections(){
     }
 
     connect(ui->uninstall_sherpa_btn, &QPushButton::clicked, this, [this]() {
-        if (isRecognitionBusy()) {
-            notify(NotifyLevel::Error, QStringLiteral("识别中，暂不能卸载"), QStringLiteral("请等录音或转录结束后再卸载模型"));
-            return;
-        }
+        const auto blocked = [this]() {
+            if (isRecognitionBusy()) {
+                notify(NotifyLevel::Error, QStringLiteral("识别中，暂不能卸载"), QStringLiteral("请等录音或转录结束后再卸载模型"));
+                return true;
+            }
+            // 连“安装中”标记一起删掉的话，还在写的那个模型最后会缺文件却显示已安装
+            if (m_sherpaInstaller->isWritingModels()) {
+                notify(NotifyLevel::Error, QStringLiteral("模型正在下载或解压"), QStringLiteral("请等它结束后再全部卸载"));
+                return true;
+            }
+            return false;
+        };
+        if (blocked()) return;
         if (QMessageBox::question(this, tr("Uninstall All"),
                                   tr("Delete every downloaded recognition model? They will have to be downloaded again."),
                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
-        if (isRecognitionBusy()) {
-            notify(NotifyLevel::Error, QStringLiteral("识别中，暂不能卸载"), QStringLiteral("请等录音或转录结束后再卸载模型"));
-            return;
-        }
+        if (blocked()) return;   // 确认框开着的时候可能刚开始录音或下载
         releaseRecognizersFor({});
         m_sherpaInstaller->uninstallAll();
         ui->model_list_widget->refreshInstalled();
