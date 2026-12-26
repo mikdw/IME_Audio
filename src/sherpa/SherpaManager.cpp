@@ -243,8 +243,16 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
 
             LOG_WARN(QString("Model or tokens file does not exist! %1").arg(punctDirName));
         }else {
-            if (!m_punctuator->load(punctDirName)) {
+            const bool punctLoaded = m_punctuator->load(punctDirName);
+            ModelRegistry::NeuralPunctModel::broken = !punctLoaded;
+            if (!punctLoaded) {
                 LOG_WARN("Neural punctuation model failed to load; reverting to heuristic punctuation.");
+                // 回界面线程再取语言名，原因见下面识别模型加载失败处
+                QMetaObject::invokeMethod(this, [this, language = config.sherpa.languageModel,
+                                                 model = ModelRegistry::Find(selectedRepoId)->displayName]() {
+                    const auto notice = ModelLoadCheck::punctFailureNotice(LanguageCatalog::displayName(language), model);
+                    emit loadFailed(notice.title, notice.cause);
+                }, Qt::QueuedConnection);
             }
         }
     }else {
@@ -367,12 +375,15 @@ void SherpaManager::loadAutoModels(const AppConfig& config, bool isReload)
                           .arg(pair, repoId, modelDir));
             emit loadProviderResolved({repoId, GpuProvider::Unknown, result.requestedCuda, false});
             const ModelDescriptor* desc = ModelRegistry::Find(repoId);
-            // 模型列表只列当前识别语言的模型，要先换过去才看得到
-            const QString language = LanguageCatalog::displayName(
-                LanguageCatalog::keyOfCode(repoId == repos[0] ? QStringLiteral("zh") : pair));
-            emit loadFailed(QStringLiteral("自动识别语言的模型加载失败"),
-                            QStringLiteral("模型文件可能已损坏。请到“转录设置”页把识别语言换成“%1”，在模型列表里卸载 %2，再重新选择组合下载")
-                                .arg(language, desc ? desc->displayName : name));
+            // 回界面线程再取语言名，原因见 loadModel
+            QMetaObject::invokeMethod(this, [this, code = repoId == repos[0] ? QStringLiteral("zh") : pair,
+                                             model = desc ? desc->displayName : name]() {
+                // 模型列表只列当前识别语言的模型，要先换过去才看得到
+                const QString language = LanguageCatalog::displayName(LanguageCatalog::keyOfCode(code));
+                emit loadFailed(QStringLiteral("自动识别语言的模型加载失败"),
+                                QStringLiteral("模型文件可能已损坏。请到“转录设置”页把识别语言换成“%1”，在模型列表里卸载 %2，再重新选择组合下载")
+                                    .arg(language, model));
+            }, Qt::QueuedConnection);
             return;
         }
         recognizers.push_back(std::move(*offline));
@@ -752,8 +763,12 @@ void SherpaInstaller::ensurePunctModel(const QString& repoId)
     const ModelDescriptor* desc = ModelRegistry::Find(repoId);
     if (!desc) return;
     if (!ModelRegistry::shouldUseNeuralPunct(*desc, ConfigManager::instance().config().sherpa.languageModel)) return;
-    if (ModelRegistry::NeuralPunctModel::isInstalled()) return;
+    if (ModelRegistry::NeuralPunctModel::isInstalled() && !ModelRegistry::NeuralPunctModel::broken) return;
     if (m_downloadManager->tasksInGroup(ModelRegistry::NeuralPunctModel::repoId).isEmpty()) {
+        // 坏文件要先删：留着的话解压出来的新文件挪不到它的位置，下次读到的还是坏的
+        if (ModelRegistry::NeuralPunctModel::broken.exchange(false)
+            && !QDir(ModelRegistry::NeuralPunctModel::sharedDir()).removeRecursively())
+            LOG_WARN(QString("Cannot remove the broken punctuation model: %1").arg(ModelRegistry::NeuralPunctModel::sharedDir()));
         const QString puncGroup = ModelRegistry::NeuralPunctModel::repoId;
         const QString groupName = "神经标点模型(zh-en)";
         m_downloadManager->addGroupTask(puncGroup,

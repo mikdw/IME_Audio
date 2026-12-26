@@ -30,6 +30,8 @@ public:
     // 删除模型前：查这条通道占着哪个流式模型，并让它放掉文件（通道继续听，断句只靠 VAD）
     QString streamingRepoId() const;
     void releaseStreamingModel();
+    // 标点模型刚下载好：这条通道的识别模型装着的话补加载标点，识别模型本身不动
+    void loadPunctuation();
 
 signals:
     void pending(quint64 seq, const QString& sourceText);

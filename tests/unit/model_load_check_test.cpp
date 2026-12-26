@@ -3,6 +3,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
+#include <cstdlib>
+#include <stdexcept>
 #include "sherpa/ModelLoadCheck.h"
 
 namespace {
@@ -91,6 +93,41 @@ TEST(ModelLoadCheckTest, NotInstalledNoticeSaysWhichModelAndWhatToDo)
     for (const QString& part : { QStringLiteral("“日语”"), QStringLiteral("Qwen3 还没有下载好"), QStringLiteral("转录设置"),
                                  QStringLiteral("正在下载的等它下完"), QStringLiteral("改选已下载的模型") })
         EXPECT_TRUE(n.cause.contains(part)) << qPrintable(part);
+}
+
+namespace {
+int same(const void*, const void*) { return 0; }
+int throwing(const void*, const void*) { throw std::runtime_error("Protobuf parsing failed."); }
+int throwingOther(const void*, const void*) { throw 1; }
+}
+
+// bsearch 是现成的 C 接口，比较函数里抛的异常要穿过它，与标点模型被截断时 sherpa 的 C 接口抛异常是一回事。
+// 直接调用再 catch，在 MSVC 的 Release 版里接不住、测试程序会中止
+TEST(ModelLoadCheckTest, ExceptionThroughCFunctionBecomesNull)
+{
+    const int key = 1;
+    const int items[] = { 1 };
+    QString error;
+    EXPECT_EQ(ModelLoadCheck::callGuarded(error, &bsearch, &key, items, 1, sizeof(int), &same), items);
+    EXPECT_EQ(error, QString());
+
+    EXPECT_EQ(ModelLoadCheck::callGuarded(error, &bsearch, &key, items, 1, sizeof(int), &throwing), nullptr);
+    EXPECT_EQ(error, QStringLiteral("Protobuf parsing failed."));
+
+    error.clear();
+    EXPECT_EQ(ModelLoadCheck::callGuarded(error, &bsearch, &key, items, 1, sizeof(int), &throwingOther), nullptr);
+    EXPECT_FALSE(error.isEmpty());
+}
+
+// 标点模型在列表里没有自己的一行：要说清点哪个识别模型，也要说识别没坏，免得用户去卸载识别模型
+TEST(ModelLoadCheckTest, PunctuationNoticeSaysHowToRedownload)
+{
+    const auto n = ModelLoadCheck::punctFailureNotice(QStringLiteral("中文"), QStringLiteral("Paraformer"));
+    EXPECT_EQ(n.title, QStringLiteral("标点模型加载失败"));
+    for (const QString& part : { QStringLiteral("可能已损坏"), QStringLiteral("识别不受影响"), QStringLiteral("转录设置"),
+                                 QStringLiteral("“中文”"), QStringLiteral("点一下 Paraformer"), QStringLiteral("重新下载标点模型") })
+        EXPECT_TRUE(n.cause.contains(part)) << qPrintable(part);
+    EXPECT_FALSE(n.cause.contains(QStringLiteral("卸载")));
 }
 
 TEST_F(ModelFilesTest, IntactModelPasses)

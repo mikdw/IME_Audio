@@ -433,8 +433,10 @@ void MainWin::setupUiConnections(){
     connect(ui->model_list_widget, &ModelListWidget::cancelRequested, m_sherpaInstaller, &SherpaInstaller::cancelInstall);
     connect(ui->model_list_widget, &ModelListWidget::retryRequested, m_sherpaInstaller, &SherpaInstaller::installModel);
 
-    connect(m_sherpaInstaller, &SherpaInstaller::installGroupStarted, this, [=]() {
-        notify(NotifyLevel::Info, tr("开始下载模型..."));
+    // 标点模型是点识别模型时顺带下载的，提示里要说清，否则和识别模型的“下载完成”分不开
+    connect(m_sherpaInstaller, &SherpaInstaller::installGroupStarted, this, [=](const QString& repoId) {
+        notify(NotifyLevel::Info, repoId == ModelRegistry::NeuralPunctModel::repoId ? QStringLiteral("开始下载标点模型...")
+                                                                                   : tr("开始下载模型..."));
     });
     connect(m_sherpaInstaller, &SherpaInstaller::installCancelled, this, [this](const QString&) { m_userCancelledInstall = true; });
     connect(m_sherpaInstaller, &SherpaInstaller::extractFailed, this, [this](const QString& repoId, const QString& cause) {
@@ -444,7 +446,13 @@ void MainWin::setupUiConnections(){
         if (repoId == m_autoGpuRepoId) m_autoGpuRepoId.clear();
         ui->model_list_widget->refreshInstalled();
         const QString extractCause = m_installFailCause.take(repoId);
-        if (success) notify(NotifyLevel::Success, tr("模型下载完成"));
+        if (success && repoId == ModelRegistry::NeuralPunctModel::repoId) {
+            notify(NotifyLevel::Success, QStringLiteral("标点模型下载完成"));
+            // 识别模型已经装好的话不会再加载，要补一次才用得上标点；识别模型本身不会重新加载
+            if (m_sherpaManager->isModelLoaded() || m_sherpaManager->loadPending()) requestPreload();
+            if (m_listen) m_listen->loadPunctuation();
+        }
+        else if (success) notify(NotifyLevel::Success, tr("模型下载完成"));
         else if (m_userCancelledInstall) notify(NotifyLevel::Info, tr("已取消下载"));   // 取消不是失败，不弹错误
         else if (!extractCause.isEmpty()) notify(NotifyLevel::Error, tr("模型解压失败"), extractCause);
         else notify(NotifyLevel::Error, tr("模型下载失败"), tr("请检查网络后重试"));

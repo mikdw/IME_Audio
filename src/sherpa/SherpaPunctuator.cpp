@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QMutexLocker>
+#include "ModelLoadCheck.h"
 #include "c-api.h"
 #include "utils/Logger.h"
 
@@ -42,11 +43,14 @@ bool SherpaPunctuator::load(const QString& modelDir, bool forceReload)
     config.model.num_threads = 1;
     config.model.provider = "cpu";
 
-    const SherpaOnnxOfflinePunctuation* newPunct = SherpaOnnxCreateOfflinePunctuation(&config);
+    // 文件被截断或为空时它抛异常，不返回空
+    QString error;
+    const SherpaOnnxOfflinePunctuation* newPunct =
+        ModelLoadCheck::callGuarded(error, &SherpaOnnxCreateOfflinePunctuation, &config);
     if (!newPunct) {
-        LOG_ERROR(QString("Punctuator: SherpaOnnxCreateOfflinePunctuation returned null for %1 (%2 bytes), "
-                          "see voice_ime.stderr.log for the cause")
-                      .arg(modelFile).arg(QFileInfo(modelFile).size()));
+        LOG_ERROR(QString("Punctuator: cannot load %1 (%2 bytes): %3")
+                      .arg(modelFile).arg(QFileInfo(modelFile).size())
+                      .arg(error.isEmpty() ? QStringLiteral("see voice_ime.stderr.log for the cause") : error));
         return false;
     }
     LOG_DEBUG(QString("Punctuator: loaded %1").arg(modelFile));
@@ -85,8 +89,10 @@ QString SherpaPunctuator::punctuate(const QString& text)
         return text;
     }
     const QByteArray in = text.toUtf8();
-    const char* result = SherpaOfflinePunctuationAddPunct(m_punct, in.constData());
+    QString error;
+    const char* result = ModelLoadCheck::callGuarded(error, &SherpaOfflinePunctuationAddPunct, m_punct, in.constData());
     if (!result) {
+        if (!error.isEmpty()) LOG_WARN(QString("Punctuator: failed, text left as is: %1").arg(error));
         return text;
     }
     const QString out = QString::fromUtf8(result);

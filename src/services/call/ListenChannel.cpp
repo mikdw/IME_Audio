@@ -120,6 +120,11 @@ void ListenChannel::releaseStreamingModel()
     m_caption->unload(true);
 }
 
+void ListenChannel::loadPunctuation()
+{
+    if (m_sherpa->isModelLoaded() || m_sherpa->loadPending()) m_workflow->preloadModel(m_config);
+}
+
 void ListenChannel::stop()
 {
     if (isActive()) m_workflow->stop();

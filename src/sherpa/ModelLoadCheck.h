@@ -1,10 +1,11 @@
 #pragma once
 #include <QString>
+#include <exception>
 #include <memory>
 #include <type_traits>
 #include <variant>
 
-// @brief 加载识别模型的几个判断：文件有没有坏、装上的识别器能不能用、不能用时怎么告诉用户。不依赖 sherpa，便于单测
+// @brief 加载识别、标点模型的几个判断：文件有没有坏、装上的识别器能不能用、不能用时怎么告诉用户。不依赖 sherpa，便于单测
 namespace ModelLoadCheck {
 
 // 返回第一个明显坏掉的文件（空文件、残缺的分词器 JSON），没有则为空。必须在交给 sherpa 之前查：
@@ -19,6 +20,23 @@ bool usable(const std::variant<std::monostate, std::unique_ptr<Recognizers>...>&
         if constexpr (std::is_same_v<std::decay_t<decltype(r)>, std::monostate>) return false;
         else return r && r->Get();
     }, recognizer);
+}
+
+// 调用 sherpa 的 C 接口：里面抛出异常时返回空，原因写进 error。
+// 不能直接写 try { function(...) }：MSVC 按默认的 /EHsc 编译时认定 extern "C" 函数不抛异常，Release 版里那个 catch 不生效，
+// 程序照样中止。经 volatile 函数指针调用，编译器认不出调的是谁，三个平台都接得住
+template <typename R, typename... Params, typename... Args>
+R* callGuarded(QString& error, R* (*function)(Params...), Args... args)
+{
+    R* (*volatile call)(Params...) = function;
+    try {
+        return call(args...);
+    } catch (const std::exception& e) {
+        error = QString::fromLocal8Bit(e.what());
+    } catch (...) {
+        error = QStringLiteral("unknown error");
+    }
+    return nullptr;
 }
 
 struct Notice {
@@ -42,6 +60,15 @@ inline Notice notInstalledNotice(const QString& language, const QString& model)
 {
     return { QStringLiteral("识别模型还没下载好"),
              QStringLiteral("“%1”选的 %2 还没有下载好。请到“转录设置”页点它下载（正在下载的等它下完），或改选已下载的模型，再重新开始转录")
+                 .arg(language, model) };
+}
+
+// 标点模型不在模型列表里，要点用到它的识别模型才会重新下载（SherpaInstaller::ensurePunctModel）
+inline Notice punctFailureNotice(const QString& language, const QString& model)
+{
+    return { QStringLiteral("标点模型加载失败"),
+             QStringLiteral("模型文件可能已损坏。识别不受影响，标点暂时用简单规则补。请到“转录设置”页，把识别语言选为“%1”，"
+                            "在模型列表里点一下 %2，会重新下载标点模型（约 280 MB）")
                  .arg(language, model) };
 }
 
