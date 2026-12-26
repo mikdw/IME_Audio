@@ -842,6 +842,11 @@
         <translation>The recognition model is not downloaded yet, download it in Transcription Settings</translation>
     </message>
     <message>
+        <location filename="../../src/ui/pages/FileTranscribeWidget.cpp" line="775"/>
+        <source>The translation model is not available, choose another one in Settings</source>
+        <translation>The translation model is not available, choose another one in Settings</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/pages/FileTranscribeWidget.cpp" line="511"/>
         <source>Added %1 files</source>
         <translation>Added %1 files</translation>

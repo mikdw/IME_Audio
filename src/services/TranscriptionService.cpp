@@ -67,9 +67,10 @@ TranscriptionService::TranscriptionService(
 
 void TranscriptionService::transcribe(const QByteArray& rawPcm, int sampleRate, int channels, int bitsPerSample){
     Ticket t{ m_results.reserve(), m_fileMode };
+    const AsrBackendKind backend = t.fileMode ? m_fileBackend.value_or(m_config.backend) : m_config.backend;
     t.autoLanguage = !t.fileMode && m_config.autoLanguageActive();
     const QString autoPair = t.autoLanguage ? m_config.sherpa.autoLanguage : QString();
-    if (m_streamText && StreamFallback::allowed(m_config.backend, m_fileMode, autoPair)) t.streamText = m_streamText();
+    if (m_streamText && StreamFallback::allowed(backend, t.fileMode, autoPair)) t.streamText = m_streamText();
     // 每个序号都必须有结果，否则会挡住后面所有结果；SherpaManager 对空音频不入队也不回结果
     if (rawPcm.isEmpty()) {
         LOG_WARN("Transcription failed: empty audio");
@@ -77,7 +78,7 @@ void TranscriptionService::transcribe(const QByteArray& rawPcm, int sampleRate, 
         return;
     }
 
-    if (m_config.backend == AsrBackendKind::Sherpa) {
+    if (backend == AsrBackendKind::Sherpa) {
         m_sherpaTickets.enqueue(t);
         const quint64 prepSeq = m_sherpaPrep.reserve();
         // 文件转录没有实时字幕可参考，沿用全局热词
@@ -123,7 +124,7 @@ void TranscriptionService::transcribe(const QByteArray& rawPcm, int sampleRate, 
 
     armTimeout(t);
     QByteArray wavBytes = buildWavBytes(pcmData, sampleRate, channels, bitsPerSample);
-    switch (m_config.backend) {
+    switch (backend) {
     case AsrBackendKind::Groq:   transcribeGroq(wavBytes, t); break;
     case AsrBackendKind::Gladia: transcribeGladia(wavBytes, t); break;
     case AsrBackendKind::Gemini: transcribeGemini(wavBytes, t); break;

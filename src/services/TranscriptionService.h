@@ -59,8 +59,12 @@ public:
 
     void setFileMode(bool on) { m_fileMode = on; }
     bool fileMode() const { return m_fileMode; }
-    // 文件转录的识别语言（设置里的存储名）。中途改设置不换模型，译文方向和替换规则也得跟着文件走
-    void setFileLanguage(const QString& languageModel) { m_fileLanguage = languageModel; }
+    // 每个文件开始时定下它的识别方式和识别语言（设置里的存储名），中途改设置不影响它：
+    // 模型装没装、要不要加载都是按开始时的设置定的，译文方向和替换规则也得跟着文件走
+    void setFileRecognition(AsrBackendKind backend, const QString& languageModel) {
+        m_fileBackend = backend;
+        m_fileLanguage = languageModel;
+    }
 
     // 文件转录的译文：开关和目标语言沿用听写的翻译设置。
     // 本地离线翻译引擎走 TranslationService，云端引擎（需开启 AI 增强）发只翻译的请求。
@@ -135,7 +139,8 @@ private:
 
     TextPostProcessor* m_textProcessor;
     bool m_fileMode = false;
-    QString m_fileLanguage;   // 空 = 跟随设置
+    std::optional<AsrBackendKind> m_fileBackend;   // 空 = 跟随设置
+    QString m_fileLanguage;                        // 同上
     OrderedResults<Result> m_results;
     QQueue<Ticket> m_sherpaTickets;
     // 本地识别的提交队列。音量归一化和按读音挑热词要几十到几百毫秒（词典大、字幕长时），放在界面线程会让
