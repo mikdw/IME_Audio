@@ -11,6 +11,7 @@
 
 #include "config/AppConfig.h"
 #include "engine/EngineLiveSpeech.h"
+#include "engine/EngineProcess.h"
 
 using EngineProtocol::Message;
 using EngineProtocol::Type;
@@ -800,6 +801,36 @@ TEST_F(EngineLiveSpeechTest, ProcessLeftOverFromAFailedCaptionModelGoesAway)
     EXPECT_TRUE(armed);
 }
 
+TEST_F(EngineLiveSpeechTest, WatchdogRunsWhileTheEngineDoes)
+{
+    const auto watching = [this] {
+        for (const QTimer* t : live.findChildren<QTimer*>()) if (!t->isSingleShot() && t->isActive()) return true;
+        return false;
+    };
+    EXPECT_FALSE(watching());
+    begin();
+    EXPECT_TRUE(watching());
+    live.crash();
+    EXPECT_TRUE(watching());
+}
+
+TEST_F(EngineLiveSpeechTest, ClearedCaptionsStayClearedAfterARestart)
+{
+    live.loadCaptions(QStringLiteral("cap"), 1);
+    live.restartCaptions(9);
+    live.sent.clear();
+    live.crash();
+    EXPECT_EQ(live.last(Type::CaptionRestart).epoch, 9u);
+}
+
+TEST_F(EngineLiveSpeechTest, GivingUpCountsAsSpeakingAtOnce)
+{
+    begin();
+    record(1);
+    for (int i = 0; i < 3; ++i) { live.crash(); record(0.1); }
+    EXPECT_EQ(speaking, QList<bool>{ true });
+}
+
 #ifdef Q_OS_MACOS
 // ---- 真的引擎程序和 VAD 模型 ----
 
@@ -941,10 +972,123 @@ TEST_F(RealLiveSpeechTest, LengthLimitIsPassedOn)
     expectInOrder();
 }
 
+TEST_F(RealLiveSpeechTest, SilenceLengthIsPassedOn)
+{
+    live.reloadDetector(2500);
+    feed(audio(1, 0) + voice(2) + audio(1.5, 0) + voice(2) + audio(3, 0));
+    sentences += live.finishSession();
+    EXPECT_EQ(sentences.size(), 1);   // 停顿不够长，不断开
+}
+
+TEST_F(RealLiveSpeechTest, UndividedRecordingIsNotSegmented)
+{
+    live.loadCaptions(QStringLiteral("no such model"), 1);   // 有字幕模型时才会送
+    const QByteArray pcm = voice(2) + audio(2, 0);
+    live.acceptAudio(pcm, 0, false);
+    EXPECT_TRUE(live.hearsSpeech(voice(1)));                 // 等前面的都处理完
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < 200) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    EXPECT_TRUE(sentences.isEmpty());
+}
+
 TEST_F(RealLiveSpeechTest, TellsSpeechFromSilence)
 {
     EXPECT_TRUE(live.hearsSpeech(voice(1)));
     EXPECT_FALSE(live.hearsSpeech(audio(1, 0)));
+}
+
+// ---- 进程收发：用脚本冒充引擎 ----
+
+class EngineProcessIoTest : public ::testing::Test {
+protected:
+    QString script(const QByteArray& body)
+    {
+        const QString path = dir.filePath(QStringLiteral("engine%1.sh").arg(++count));
+        QFile f(path);
+        EXPECT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("#!/bin/sh\n" + body + "\n");
+        f.close();
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        return path;
+    }
+    QString frames(const QByteArray& bytes)
+    {
+        const QString path = dir.filePath(QStringLiteral("out%1").arg(++count));
+        QFile f(path);
+        EXPECT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write(bytes);
+        return path;
+    }
+    void watch(EngineProcess& engine)
+    {
+        QObject::connect(&engine, &EngineProcess::received, [this](const Message& m) { events << QString::number(m.id); });
+        QObject::connect(&engine, &EngineProcess::gone, [this] { events << QStringLiteral("gone"); });
+        QObject::connect(&engine, &EngineProcess::unusable, [this] { events << QStringLiteral("unusable"); });
+    }
+    void run(int ms, const std::function<bool()>& done = [] { return false; })
+    {
+        QElapsedTimer t;
+        t.start();
+        while (!done() && t.elapsed() < ms) QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+    static QByteArray frame(quint64 id)
+    {
+        Message m;
+        m.type = Type::Pong;
+        m.id = id;
+        return EngineProtocol::encodeHead(m);
+    }
+
+    QTemporaryDir dir;
+    int count = 0;
+    QStringList events;
+};
+
+TEST_F(EngineProcessIoTest, LastWordsArriveBeforeTheExitNotice)
+{
+    EngineProcess engine(script("cat '" + frames(frame(1) + frame(2)).toUtf8() + "'"), {});
+    watch(engine);
+    engine.start();
+    run(5000, [this] { return events.contains("gone"); });
+    EXPECT_EQ(events, (QStringList{ "1", "2", "gone" }));
+}
+
+TEST_F(EngineProcessIoTest, UnreadableOutputAndOtherVersionsAreRefused)
+{
+    EngineProcess garbage(script("cat '" + frames(QByteArray(64, char(0xff))).toUtf8() + "'; exec sleep 30"), {});
+    watch(garbage);
+    garbage.start();
+    run(5000, [this] { return !events.isEmpty(); });
+    EXPECT_EQ(events, QStringList{ "gone" });
+    EXPECT_EQ(garbage.pid(), 0);
+
+    events.clear();
+    QByteArray other = frame(1);
+    other[EngineProtocol::kHeaderBytes + 1] = char(EngineProtocol::kVersion + 1);
+    EngineProcess newer(script("cat '" + frames(other).toUtf8() + "'; exec sleep 30"), {});
+    watch(newer);
+    newer.start();
+    run(5000, [this] { return !events.isEmpty(); });
+    EXPECT_EQ(events, QStringList{ "unusable" });
+}
+
+TEST_F(EngineProcessIoTest, NothingComesFromAReplacedProcess)
+{
+    // 第一次只发半帧，换掉之后再启动的那个发完整的
+    const QByteArray flag = dir.filePath("second").toUtf8();
+    const QByteArray half = frames(frame(1).left(20)).toUtf8(), whole = frames(frame(2)).toUtf8();
+    EngineProcess engine(script("if [ -e '" + flag + "' ]; then cat '" + whole + "'; else touch '" + flag + "'; cat '" + half
+                                + "'; fi; exec sleep 30"), {});
+    watch(engine);
+    engine.start();
+    run(5000, [&] { return QFile::exists(flag); });
+    run(200);
+    engine.kill();
+    engine.start();
+    run(5000, [this] { return !events.isEmpty(); });
+    run(100);
+    EXPECT_EQ(events, QStringList{ "2" });
 }
 #endif
 
