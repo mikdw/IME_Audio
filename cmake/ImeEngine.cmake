@@ -42,6 +42,8 @@ if(APPLE)
         "${_engine_src}/services/hotword/PinyinTable.cpp"
         "${_engine_src}/translation/LanguageRouting.cpp"
         "${_engine_src}/utils/AppPaths.cpp"
+        "${_engine_src}/utils/Background.cpp"
+        "${_engine_src}/utils/CrashHistory.cpp"
         "${_engine_src}/utils/DiagnosticsFiles.cpp"
         "${_engine_src}/utils/ExtractTool.cpp"
         "${_engine_src}/utils/Logger.h" "${_engine_src}/utils/Logger.cpp")

@@ -66,7 +66,9 @@ Qt6 桌面语音输入法（Windows / macOS / Linux）。领域术语见 [CONTEX
 
 - 注释用中文，说明"为什么"；类头用 `// @brief` 简述职责。
 - 命名：类 `PascalCase`，方法 `camelCase`，成员 `m_camelCase`，常量 `kPascalCase`。
-- 优先使用信号槽与 `Qt::QueuedConnection` 跨线程通信；后台计算用 `QtConcurrent::run` + `QFutureWatcher`。
+- 优先使用信号槽与 `Qt::QueuedConnection` 跨线程通信；后台计算用 `Background::run` + `QFutureWatcher`，
+  线程也一律经 [src/utils/Background.h](src/utils/Background.h) 创建（有测试检查）：异常跑出线程函数会结束整个程序。
+  异常也不能穿过 Qt 的函数（官方 macOS 版 Qt 没有栈展开信息），槽里可能抛异常的代码要在槽内接住。
 - 不引入新的第三方依赖前先确认；Qt 模块限于 CMake 已列出的（含 Multimedia、Concurrent）。
 
 ## 构建与验证

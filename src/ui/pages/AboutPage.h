@@ -21,6 +21,8 @@ public:
     void setUpdateManager(UpdateManager* updates);
     // 页面已接管更新提示时，宿主不再显示重复弹窗。
     bool isUserDriven() const;
+    // 有崩溃记录时才显示打开它的按钮
+    void refreshCrashRecords();
 
 protected:
     void changeEvent(QEvent* event) override;
@@ -40,6 +42,7 @@ private:
     QLabel* m_versionLabel = nullptr;
     QPushButton* m_checkBtn = nullptr;
     QPushButton* m_installBtn = nullptr;
+    QPushButton* m_crashBtn = nullptr;
     QPushButton* m_aboutQtBtn = nullptr;
     QLabel* m_statusLabel = nullptr;
     QProgressBar* m_progress = nullptr;

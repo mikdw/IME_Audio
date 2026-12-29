@@ -48,7 +48,6 @@ constexpr int kLanguageLabelPadding = 24;      // 语言按钮文字两侧的留
 constexpr int kMinLanguageButtonWidth = 100;   // 大字号下顶栏放不下时，语言按钮最窄收到这里
 constexpr int kBarSideMargin = 12;   // 顶栏左右留白，按钮不贴窗口边
 constexpr int kBarGap = 10;          // 语言胶囊与左右两组按钮之间至少留的间隔
-constexpr int kSaveDelayMs = 2000;   // 说话时每句都在追加，合并成一次写入
 constexpr char kLayoutKey[] = "liveTranscript/layout";
 constexpr char kSpeakTranslateKey[] = "liveTranscript/speakTranslate";
 // 听对方通道的句子序号和听写的都从 0 开始，进同一个稿子时用最高位分开
@@ -200,7 +199,7 @@ void LiveTranscriptWidget::setupUi()
 
     m_saveTimer = new QTimer(this);
     m_saveTimer->setSingleShot(true);
-    m_saveTimer->setInterval(kSaveDelayMs);
+    m_saveTimer->setInterval(0);   // 每句都马上存：等一等再存的话，软件意外退出会丢掉最后几句。0 只是把同一次操作的几个改动合成一次写入
     connect(m_saveTimer, &QTimer::timeout, this, &LiveTranscriptWidget::flushSave);
 
     m_model = new TranscriptLineModel(this);
@@ -724,11 +723,17 @@ void LiveTranscriptWidget::setSessionFile(const QString& path)
     connect(qApp, &QCoreApplication::aboutToQuit, this, &LiveTranscriptWidget::flushSave, Qt::UniqueConnection);
 }
 
+QString LiveTranscriptWidget::lastLineTime() const
+{
+    const int rows = m_model->rowCount();
+    return rows == 0 ? QString() : m_model->index(rows - 1).data(TranscriptLineModel::TimeRole).toString();
+}
+
 void LiveTranscriptWidget::scheduleSave()
 {
     if (!m_store || m_restoring) return;
     m_dirty = true;
-    m_saveTimer->start();
+    if (!m_saveTimer->isActive()) m_saveTimer->start();
 }
 
 void LiveTranscriptWidget::flushSave()

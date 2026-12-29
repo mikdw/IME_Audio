@@ -11,6 +11,7 @@
 
 #import <ApplicationServices/ApplicationServices.h>
 
+#include "utils/Background.h"
 #include "utils/Logger.h"
 #include "utils/PlatformPermissions.h"
 
@@ -87,7 +88,7 @@ struct PrefixWatcher::Impl {
             CGRequestListenEventAccess();
         }
         std::atomic<bool> ready{false};
-        thread = std::thread([this, &ready]() {
+        thread = Background::createNativeThread("prefix watcher", [this, &ready]() {
             // 主动拦截（能吞键）需要辅助功能权限；没授权时 CGEventTapCreate 返回空，只记日志，不影响其它功能
             tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
                                    CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp),

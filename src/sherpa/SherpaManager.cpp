@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QDebug>
 #include <QTimer>
+#include "utils/Background.h"
 #include "utils/Logger.h"
 #include "utils/Diagnostics.h"
 #include "utils/AppPaths.h"
@@ -36,7 +37,7 @@ SherpaManager::SherpaManager(QObject* parent)
         }, Qt::QueuedConnection);
     }, Qt::DirectConnection);
 
-    m_workerThread = QThread::create([this]() { workerLoop(); });
+    m_workerThread = Background::createThread("recognizer", [this]() { workerLoop(); });
     m_workerThread->start();
 
     m_idleTimer = new QTimer(this);

@@ -1,6 +1,6 @@
 #include "InProcessFileAudio.h"
+#include "utils/Background.h"
 
-#include <QtConcurrent/QtConcurrentRun>
 
 #include "audio/AudioFileDecoder.h"
 #include "audio/FileAudioWork.h"
@@ -28,7 +28,7 @@ void InProcessFileAudio::start(const Job& job)
 {
     m_cancel = std::make_shared<std::atomic_bool>(false);
     const auto cancel = m_cancel;
-    m_watcher.setFuture(QtConcurrent::run([this, job, cancel]() {
+    m_watcher.setFuture(Background::run("file audio", QThreadPool::globalInstance(), [this, job, cancel]() {
         Result result;
         FileAudioWork::Events events;
         // 从后台线程发信号，接收方在界面线程，会自动排队
@@ -36,6 +36,10 @@ void InProcessFileAudio::start(const Job& job)
         events.vocalsWritten = [this, &job]() { emit vocalsReady(job.vocalsPath); };
         events.segment = [&result](const Segment& segment) { result.segments.append(segment); };
         result.error = FileAudioWork::run(job, *cancel, events);
+        return result;
+    }, []() {
+        Result result;
+        result.error = QStringLiteral("处理文件时程序内部出错");
         return result;
     }));
 }

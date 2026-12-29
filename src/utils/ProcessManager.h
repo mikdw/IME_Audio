@@ -6,6 +6,7 @@
 #include <QThread>
 #include <QElapsedTimer>
 #include <QDir>
+#include "Background.h"
 #include "ExtractTool.h"
 
 
@@ -72,7 +73,7 @@ public:
     }
 
     void run() override {
-        m_thread = new QThread();
+        m_thread = Background::createEventThread("elevated task");
         connect(m_thread, &QThread::started, this, &ElevatedProcessTask::runElevatedBlocking);
         connect(this, &ElevatedProcessTask::elevatedFinished, m_thread, &QThread::quit);
         connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
@@ -198,10 +199,15 @@ private:
         // task 必须无 parent 才能 moveToThread，误设 parent 时先清掉，否则 move 失败、任务仍跑在主线程。
         m_currentTask->setParent(nullptr);
 
-        QThread* thread = new QThread(this);
+        QThread* thread = Background::createEventThread("task queue", this);
         m_currentTask->moveToThread(thread);
 
-        connect(thread, &QThread::started, m_currentTask, &BaseTask::run);
+        connect(thread, &QThread::started, m_currentTask, [task = m_currentTask]() {
+            // 出错也要发 taskFinished，否则队列永远停在这一项
+            if (Background::guarded("queued task", [task]() { task->run(); })) return;
+            emit task->extractFinished(false);
+            emit task->taskFinished(TaskResult::Failed, QStringLiteral("程序内部出错"));
+        });
         connect(m_currentTask, &BaseTask::taskFinished, this, &TaskQueueManager::onTaskDone);
         // 用直接连接在 worker 线程调用 thread->quit()：排队到主线程的话，主线程一旦阻塞就永远收不到，worker 的 exec() 死等、析构死锁。
         connect(m_currentTask, &BaseTask::taskFinished, thread, &QThread::quit, Qt::DirectConnection);

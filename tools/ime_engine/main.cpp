@@ -1,13 +1,18 @@
 // @brief 引擎进程：替主程序跑 sherpa。它崩溃、被结束都不影响主程序，由主程序重新启动。
 // 标准输入收任务，标准输出回结果，格式见 src/engine/EngineProtocol.h。
 // 不带参数时做正式识别，一次只会收到一个任务；带 --live 时边录边断句、识别实时字幕；
-// 带 --file 时替文件转录解码、分离人声、切段。
+// 带 --file 时替文件转录解码、分离人声、切段；带 --reopen 时不碰引擎，只在主程序崩溃后把它重新打开。
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QDateTime>
 #include <QMutex>
+#include <QProcess>
 #include <QThread>
 
 #include <cerrno>
 #include <csignal>
+#include <cstdlib>
 #include <functional>
 #include <unistd.h>
 
@@ -16,6 +21,9 @@
 #include "engine/EngineProtocol.h"
 #include "services/InProcessLiveSpeech.h"
 #include "sherpa/SherpaManager.h"
+#include "utils/AppPaths.h"
+#include "utils/Background.h"
+#include "utils/CrashHistory.h"
 #include "utils/Logger.h"
 
 using EngineProtocol::Message;
@@ -317,10 +325,45 @@ Message make(Type type)
     serve(app, out, handle);
 }
 
+// 主程序崩溃的那一刻起的这个进程，见 src/platform/mac/AppLifecycle_mac.mm。
+// 参数：--reopen <主程序进程号> <.app 路径> <数据目录> <当时在录什么>
+int reopen(int& argc, char* argv[])
+{
+    const CrashHistory::Crash crash{ QDateTime::currentDateTime(), std::atoi(argv[5]) };
+    const pid_t crashed = pid_t(std::atoi(argv[2]));
+    if (crashed <= 1) return 1;
+    QCoreApplication app(argc, argv);
+    const QString dataDir = QFile::decodeName(argv[4]);
+    Logger::instance().setLogPath(QDir(dataDir).absoluteFilePath(QStringLiteral("voice_ime.log")));
+
+    // 系统写完崩溃报告它才真正结束，单实例锁那时才放开。没有结束就不算崩溃，不留记录
+    for (int i = 0; i < 600 && ::kill(crashed, 0) == 0; ++i) QThread::msleep(100);
+    if (::kill(crashed, 0) == 0) {
+        LOG_WARN("The crashed process is still there, giving up reopening");
+        return 1;
+    }
+    const bool allowed = CrashHistory(dataDir).add(crash);
+    LOG_ERROR(QString("ImeAudio (pid %1) crashed, %2").arg(crashed)
+                  .arg(allowed ? "reopening it" : "not reopening: it crashed too often"));
+    if (!allowed) return 0;
+
+    // 用 open 而不是直接运行：权限（麦克风、辅助功能）要算在软件自己头上。-g 不抢焦点，用户可能正在别处打字
+    QStringList args{ QStringLiteral("-g"), QStringLiteral("-n") };
+    const QString dataDirOverride = qEnvironmentVariable(AppPaths::kDataDirEnv);
+    if (!dataDirOverride.isEmpty())
+        args << QStringLiteral("--env") << QStringLiteral("%1=%2").arg(QLatin1String(AppPaths::kDataDirEnv), dataDirOverride);
+    args << QFile::decodeName(argv[3]);
+    const int code = QProcess::execute(QStringLiteral("/usr/bin/open"), args);
+    if (code != 0) LOG_ERROR(QString("Cannot reopen ImeAudio, open returned %1").arg(code));
+    return code;
+}
+
 }
 
 int main(int argc, char* argv[])
 {
+    if (argc == 6 && qstrcmp(argv[1], "--reopen") == 0) return reopen(argc, argv);
+
     std::signal(SIGPIPE, SIG_IGN);
     // 标准输出只能走协议：第三方库往里打印一行就会让主程序读不懂，所以换成标准错误
     const int outFd = ::dup(STDOUT_FILENO);
@@ -334,6 +377,9 @@ int main(int argc, char* argv[])
         m.text = text;
         out.send(m);
     });
+
+    // 引擎里出了意外就直接结束：主程序马上知道并重启它，比留着一个不干活的线程好
+    Background::setFailureHandler([](const QString&) { ::_exit(3); });
 
     if (app.arguments().contains(QStringLiteral("--live"))) runLive(app, out);
     if (app.arguments().contains(QStringLiteral("--file"))) runFile(app, out);

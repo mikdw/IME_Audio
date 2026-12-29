@@ -10,6 +10,7 @@
 #include <QTranslator>
 #include <qprocess.h>
 #include <QSystemTrayIcon>
+#include "utils/CrashHistory.h"
 #include "ui/controls/LiveOverlay.h"
 #include <QTableWidgetItem>
 #include <QNetworkAccessManager>
@@ -85,6 +86,8 @@ public:
     void initialize();
     void setupUiConnections();
     void readIni();
+    // 退出前：停下输入，保存内容，停掉后台任务。之后进程直接结束，不走析构（见 AppLifecycle::exitsDirectly）
+    void shutDown();
 
 protected:
     virtual void changeEvent(QEvent *event) override;
@@ -193,6 +196,12 @@ private:
 
     bool startDictation();
 
+    // 上次是崩溃退出的话，说明文字恢复到了哪里，并把崩溃报告存进数据目录
+    void reportLastCrash();
+    void collectCrashReport(const CrashHistory::Crash& crash, int attempt);
+    void resumeRecording(int activity);
+    void updateCrashActivity();
+
     quint64 m_dictationSession = 0;
     bool m_dictationStopping = false;   // 已按停止，还在识别剩下的句子
     void setDictationIndicator(bool recording);
@@ -289,6 +298,7 @@ private:
     HoldRecordingBadge* m_holdBadge = nullptr;
     PermissionNotice* m_permissionNotice = nullptr;   // 首次缺权限时才建；独立顶层窗口，析构时手动删
     bool m_holdOwned = false;   // 这次录音由长按手势发起：只有它发起的，松开时才替它停
+    QElapsedTimer m_failureNotifyTimer;
     QElapsedTimer m_injectWarnTimer;
     QElapsedTimer m_docsWarnTimer;
     QElapsedTimer m_modelRetryTimer;   // 失败后补拉的节流，服务长时间不在线时不连续请求

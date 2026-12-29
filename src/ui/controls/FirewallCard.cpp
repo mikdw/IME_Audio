@@ -1,4 +1,5 @@
 #include "FirewallCard.h"
+#include "utils/Background.h"
 #include "utils/Logger.h"
 #include "utils/ProcessManager.h"
 #include <QCoreApplication>
@@ -9,7 +10,6 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
-#include <QtConcurrent>
 
 FirewallCard::FirewallCard(QWidget* parent) : QFrame(parent)
 {
@@ -90,7 +90,7 @@ void FirewallCard::refresh()
         applyState(watcher->result());
         watcher->deleteLater();
     });
-    watcher->setFuture(QtConcurrent::run([exe]() { return Firewall::state(exe); }));
+    watcher->setFuture(Background::run("firewall state", [exe]() { return Firewall::state(exe); }));
 }
 
 void FirewallCard::onButtonClicked()

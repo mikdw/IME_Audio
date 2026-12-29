@@ -1,4 +1,5 @@
 #include "InProcessLiveSpeech.h"
+#include "utils/Background.h"
 
 #include <QCoreApplication>
 #include <QThread>
@@ -9,7 +10,7 @@
 
 InProcessLiveSpeech::InProcessLiveSpeech(const AppConfig& config, QObject* parent) : LiveSpeech(parent)
 {
-    m_segmenterThread = new QThread(this);
+    m_segmenterThread = Background::createEventThread("segmenter", this);
     m_segmenter = new SpeechSegmenter(config, config.audio.sampleRate);
     m_segmenter->moveToThread(m_segmenterThread);
     connect(m_segmenterThread, &QThread::finished, m_segmenter, &QObject::deleteLater);
@@ -137,7 +138,7 @@ void InProcessLiveSpeech::loadScorer(const QString& modelDir)
 {
     if (m_scorer || m_scorerLoading) return;
     m_scorerLoading = true;
-    m_scorerPool.start([this, modelDir]() {
+    Background::post("load scorer", m_scorerPool, [this, modelDir]() {
         auto scorer = std::make_shared<EouClassifier>();
         if (!scorer->load(modelDir)) scorer.reset();
         QMetaObject::invokeMethod(this, [this, scorer]() {

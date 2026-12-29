@@ -123,6 +123,14 @@
         <source>更新说明</source>
         <translation>Update Notes</translation>
     </message>
+    <message>
+        <source>Crash Records</source>
+        <translation>Crash Records</translation>
+    </message>
+    <message>
+        <source>Kept on this computer only, never uploaded</source>
+        <translation>Kept on this computer only, never uploaded</translation>
+    </message>
 </context>
 <context>
     <name>AudioRecorderService</name>
@@ -3236,6 +3244,34 @@
         <location filename="../../src/app/MainWin.ui" line="261"/>
         <source>Voice + translation</source>
         <translation>Voice + translation</translation>
+    </message>
+    <message>
+        <source>ImeAudio closed unexpectedly</source>
+        <translation>ImeAudio closed unexpectedly</translation>
+    </message>
+    <message>
+        <source>ImeAudio quit unexpectedly and is open again.</source>
+        <translation>ImeAudio quit unexpectedly and is open again.</translation>
+    </message>
+    <message>
+        <source>The transcript is restored up to the sentence at %1.</source>
+        <translation>The transcript is restored up to the sentence at %1.</translation>
+    </message>
+    <message>
+        <source>There was no saved transcript to restore.</source>
+        <translation>There was no saved transcript to restore.</translation>
+    </message>
+    <message>
+        <source>Recording has stopped. It does not resume by itself.</source>
+        <translation>Recording has stopped. It does not resume by itself.</translation>
+    </message>
+    <message>
+        <source>Resume Recording</source>
+        <translation>Resume Recording</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>OK</translation>
     </message>
 </context>
 <context>

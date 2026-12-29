@@ -1,8 +1,8 @@
 #include "GpuRuntime.h"
 
-#include <QtConcurrent/QtConcurrent>
 
 #include "installers/CudaPlatform.h"
+#include "utils/Background.h"
 #include "utils/Logger.h"
 
 namespace {
@@ -129,7 +129,7 @@ void GpuRuntime::detectAsync()
     });
 
     const Detector detector = m_detector;
-    m_watcher->setFuture(QtConcurrent::run([detector]() { return detector(); }));
+    m_watcher->setFuture(Background::run("gpu detection", [detector]() { return detector(); }));
 }
 
 void GpuRuntime::finishDetection(const GpuDetectionResult& result)

@@ -9,7 +9,6 @@
 #include <QBuffer>
 #include <QTimer>
 #include <QFutureWatcher>
-#include <QtConcurrent>
 #include "audio/AudioNormalizer.h"
 #include "sherpa/HotwordPrompt.h"
 #include "textpolish/AiStagePlan.h"
@@ -22,6 +21,7 @@
 #include "translation/TranslationStage.h"
 #include "ollama/OllamaErrors.h"
 #include "utils/EnhancementFallback.h"
+#include "utils/Background.h"
 #include "utils/Logger.h"
 #include "utils/ReplyLog.h"
 
@@ -106,10 +106,14 @@ void TranscriptionService::transcribe(const QByteArray& rawPcm, int sampleRate, 
             m_sherpaPrep.complete(prepSeq, std::move(job));
             flushSherpaJobs();
         });
-        watcher->setFuture(QtConcurrent::run(&m_prepPool, [rawPcm, normalize, hint, selector = m_hotwordSelector]() {
+        watcher->setFuture(Background::run("prepare utterance", &m_prepPool, [rawPcm, normalize, hint, selector = m_hotwordSelector]() {
             Prepared r;
             r.pcm = normalize ? AudioNormalizer::normalizePcm16(rawPcm, &r.gain) : rawPcm;
             if (!hint.isEmpty()) r.picked = selector.select(hint);
+            return r;
+        }, [rawPcm]() {
+            Prepared r;   // 调音量或挑热词出错，就用原来的录音，这一句不能丢
+            r.pcm = rawPcm;
             return r;
         }));
         return;

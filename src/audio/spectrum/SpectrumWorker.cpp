@@ -1,4 +1,5 @@
 #include "SpectrumWorker.h"
+#include "utils/Background.h"
 
 #include <QtMath>
 #include <algorithm>
@@ -61,8 +62,11 @@ void SpectrumWorker::computeBandLayout()
 
 void SpectrumWorker::processChunk(const QByteArray chunk)
 {
-    updateLevel(chunk);
-    updateSpectrum(chunk);
+    // 只影响音量动画，出错就少画一帧
+    Background::guarded("spectrum", [&]() {
+        updateLevel(chunk);
+        updateSpectrum(chunk);
+    });
 }
 
 void SpectrumWorker::updateLevel(const QByteArray& chunk)

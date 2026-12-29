@@ -3,12 +3,12 @@
 #include <QThread>
 #include <vector>
 #include "config/AppConfig.h"
+#include "utils/Background.h"
 #include "utils/Logger.h"
 
 StreamingEngine::StreamingEngine()
 {
-    m_thread = new QThread();
-    m_thread->setObjectName(QStringLiteral("    "));
+    m_thread = Background::createEventThread("streaming");
     moveToThread(m_thread);
     m_thread->start();
 }

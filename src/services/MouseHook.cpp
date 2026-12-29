@@ -4,6 +4,7 @@
 #include <chrono>
 #include <uiohook.h>
 
+#include "utils/Background.h"
 #include "utils/Logger.h"
 
 namespace {
@@ -61,7 +62,7 @@ void MouseHook::start()
     if (m_thread.joinable()) m_thread.join();
     g_hook = this;
     hook_set_dispatch_proc(&dispatch);
-    m_thread = std::thread([this]() { run(); });
+    m_thread = Background::createNativeThread("mouse hook", [this]() { run(); });
 }
 
 void MouseHook::run()

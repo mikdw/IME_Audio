@@ -5,7 +5,10 @@
 #include "sherpa/ModelLicenses.h"
 #include "sherpa/SherpaConfig.h"
 #include "ui/models/UpdateStatusModel.h"
+#include "utils/AppPaths.h"
+#include "utils/CrashHistory.h"
 #include <QApplication>
+#include <QDesktopServices>
 #include <QEvent>
 #include <QFile>
 #include <QMap>
@@ -21,6 +24,7 @@
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QTextEdit>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -155,12 +159,14 @@ void AboutPage::setupUi()
     m_progress->setTextVisible(true);
     m_checkBtn = new QPushButton(card);
     m_installBtn = new QPushButton(card);
+    m_crashBtn = new QPushButton(card);
     m_aboutQtBtn = new QPushButton(card);
     auto* buttons = new QHBoxLayout;
     buttons->setSpacing(10);
     buttons->addWidget(m_checkBtn);
     buttons->addWidget(m_installBtn);
     buttons->addStretch();
+    buttons->addWidget(m_crashBtn);
     buttons->addWidget(m_aboutQtBtn);
     cardLayout->addWidget(m_statusLabel);
     cardLayout->addWidget(m_progress);
@@ -194,7 +200,17 @@ void AboutPage::setupUi()
     });
     connect(m_aboutQtBtn, &QPushButton::clicked, this, []() { QMessageBox::aboutQt(nullptr, "About Qt"); });
 
+    connect(m_crashBtn, &QPushButton::clicked, this, []() {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(CrashHistory(AppPaths::dataDir()).dir()));
+    });
+
+    refreshCrashRecords();
     retranslateUi();
+}
+
+void AboutPage::refreshCrashRecords()
+{
+    m_crashBtn->setVisible(CrashHistory(AppPaths::dataDir()).hasRecords());
 }
 
 void AboutPage::setUpdateManager(UpdateManager* updates)
@@ -234,6 +250,8 @@ void AboutPage::retranslateUi()
     m_checkBtn->setText(tr("Check for Updates"));
     m_installBtn->setText(tr("Download and Install"));
     m_aboutQtBtn->setText(tr("About Qt"));
+    m_crashBtn->setText(tr("Crash Records"));
+    m_crashBtn->setToolTip(tr("Kept on this computer only, never uploaded"));
     // 模型里的文字在状态变化时才生成；换语言后重新取一遍
     refresh();
 

@@ -10,6 +10,7 @@
 #include "audio/spectrum/SpectrumWorker.h"
 #include "services/LiveSpeechFactory.h"
 #include "services/interfaces/live_speech.h"
+#include "utils/Background.h"
 #include "utils/Logger.h"
 #include "utils/PlatformPermissions.h"
 
@@ -35,7 +36,7 @@ QAudioDevice findDevice(const QList<QAudioDevice>& devices, const QAudioDevice& 
 AudioRecorderService::AudioRecorderService(const AppConfig& config, QObject* parent)
     : IRecorder(parent), m_config(config)
 {
-    m_spectrumThread = new QThread(this);
+    m_spectrumThread = Background::createEventThread("spectrum", this);
     m_spectrumWorker = new SpectrumWorker(m_config.audio.sampleRate);
     m_spectrumWorker->moveToThread(m_spectrumThread);
     connect(m_spectrumThread, &QThread::finished, m_spectrumWorker, &QObject::deleteLater);

@@ -57,6 +57,10 @@ public:
     QCheckBox* autoListenCheckBox() const { return m_autoListenCheck; }
 
     explicit LiveTranscriptWidget(QWidget* parent = nullptr);
+    // 最后一句的时间（hh:mm:ss），空稿子返回空串
+    QString lastLineTime() const;
+    // 有没存的改动就马上写盘
+    void flushSave();
     ~LiveTranscriptWidget() override;
 
     void setLanguagePair(const QString& source, const QString& target);
@@ -152,7 +156,6 @@ private:
     void placeEditor();
     void exportText();
     void scheduleSave();
-    void flushSave();
     void clearAll();
     void confirmClear();
     bool withTime() const;

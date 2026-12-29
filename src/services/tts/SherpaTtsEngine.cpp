@@ -4,6 +4,7 @@
 #include "TtsVoiceFiles.h"
 #include "c-api.h"
 #include "sherpa/ModelLoadCheck.h"
+#include "utils/Background.h"
 #include "utils/Logger.h"
 
 #include <QElapsedTimer>
@@ -38,7 +39,7 @@ SherpaTtsEngine::~SherpaTtsEngine()
 void SherpaTtsEngine::synthesize(const Request& request)
 {
     const quint64 generation = m_generation.load();
-    m_pool.start([this, request, generation]() { run(request, generation); });
+    Background::post("speak", m_pool, [this, request, generation]() { run(request, generation); });
 }
 
 void SherpaTtsEngine::cancel()
@@ -48,7 +49,7 @@ void SherpaTtsEngine::cancel()
 
 void SherpaTtsEngine::releaseModel()
 {
-    m_pool.start([this]() { unload(); });
+    Background::post("release voice", m_pool, [this]() { unload(); });
 }
 
 void SherpaTtsEngine::unload()

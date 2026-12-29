@@ -69,6 +69,9 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/caption_position_picker_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/subtitle_format_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/single_instance_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/background_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/crash_history_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/leftovers_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/live_caption_model_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/hotword_selector_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/tts_test.cpp
@@ -207,6 +210,9 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/AppPaths.cpp
     # SingleInstanceGuard 是 Q_OBJECT，.h 也要交给 AUTOMOC
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/SingleInstanceGuard.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/Background.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/CrashHistory.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/Leftovers.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/SingleInstanceGuard.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/Logger.cpp
     # TextPolishService is a Q_OBJECT class; include its .cpp + header so AUTOMOC
@@ -530,6 +536,20 @@ add_custom_command(TARGET fake_ollama POST_BUILD
             $<TARGET_FILE_DIR:fake_ollama>/llama-server${CMAKE_EXECUTABLE_SUFFIX})
 add_dependencies(imeaudio_tests fake_ollama)
 target_compile_definitions(imeaudio_tests PRIVATE IME_AUDIO_FAKE_OLLAMA="$<TARGET_FILE:fake_ollama>")
+
+# 真的崩给自动重开看：放进一个假的 .app 里，重开程序换成只记下参数的脚本
+if(APPLE)
+    add_executable(crash_probe ${CMAKE_CURRENT_SOURCE_DIR}/support/crash_probe.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/platform/mac/AppLifecycle_mac.mm
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/Background.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/Logger.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/Logger.h)
+    target_link_libraries(crash_probe Qt6::Core)
+    set_target_properties(crash_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/CrashProbe.app/Contents/MacOS")
+    add_dependencies(imeaudio_tests crash_probe)
+    target_compile_definitions(imeaudio_tests PRIVATE IME_AUDIO_CRASH_PROBE="$<TARGET_FILE:crash_probe>")
+endif()
+target_compile_definitions(imeaudio_tests PRIVATE IME_AUDIO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 # Register with CTest (gtest_discover_tests enumerates each TEST case as a CTest entry)
 include(GoogleTest)

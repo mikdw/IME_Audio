@@ -58,6 +58,8 @@
 #include "installers/TranslationModelInstaller.h"
 #include "installers/TranslationModelStore.h"
 #include "translation/LanguageRouting.h"
+#include "utils/AppLifecycle.h"
+#include "utils/Background.h"
 #include "utils/Logger.h"
 #include "utils/AppPaths.h"
 #include "services/interfaces/local_recognizer.h"
@@ -132,6 +134,17 @@ MainWin::MainWin(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWin) {
   registerSettings();
   onLoadConfig();
   alignSettingsCards();
+
+  // 可能从任何线程来，回到界面线程再弹提示；一直出错时别刷屏
+  Background::setFailureHandler([self = QPointer<MainWin>(this)](const QString&) {
+      QMetaObject::invokeMethod(qApp, [self]() {
+          if (!self || (self->m_failureNotifyTimer.isValid() && self->m_failureNotifyTimer.elapsed() < 30000)) return;
+          self->m_failureNotifyTimer.start();
+          self->notify(NotifyLevel::Error, QStringLiteral("刚才的操作出错了"),
+                       QStringLiteral("程序内部出错，这一步没有完成，其他功能不受影响；反复出现请重启软件"));
+      }, Qt::QueuedConnection);
+  });
+  QTimer::singleShot(0, this, &MainWin::reportLastCrash);
 }
 
 namespace {
@@ -1020,7 +1033,94 @@ void MainWin::setupUiConnections(){
 
 }
 
+void MainWin::updateCrashActivity()
+{
+    int activity = CrashHistory::Idle;
+    if (m_workflow->state() != WorkflowState::Idle) activity |= CrashHistory::Dictating;
+    if (m_listen && m_listen->isActive()) activity |= CrashHistory::Listening;
+    AppLifecycle::setActivity(activity);
+}
+
+void MainWin::reportLastCrash()
+{
+    const auto crash = CrashHistory(AppPaths::dataDir()).takeUnreported();
+    if (!crash) return;
+    LOG_WARN(QString("Last run crashed at %1").arg(crash->time.toString(Qt::ISODate)));
+    collectCrashReport(*crash, 0);
+
+    // 不用 notify：重开后可能只有横条，主窗口里的提示条看不到；也不抢焦点，用户可能正在别处打字
+    auto* box = new QMessageBox(QMessageBox::Warning, tr("ImeAudio closed unexpectedly"),
+                                tr("ImeAudio quit unexpectedly and is open again."), QMessageBox::NoButton);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setAttribute(Qt::WA_ShowWithoutActivating);
+    box->setWindowFlag(Qt::WindowStaysOnTopHint);
+    box->setWindowModality(Qt::NonModal);
+    const QString last = m_transcriptWidget->lastLineTime();
+    QString detail = !last.isEmpty() ? tr("The transcript is restored up to the sentence at %1.").arg(last)
+                                    : tr("There was no saved transcript to restore.");
+    if (crash->activity != CrashHistory::Idle) {
+        detail += QLatin1Char('\n') + tr("Recording has stopped. It does not resume by itself.");
+        QPushButton* resume = box->addButton(tr("Resume Recording"), QMessageBox::AcceptRole);
+        connect(resume, &QPushButton::clicked, this, [this, activity = crash->activity]() { resumeRecording(activity); });
+    }
+    box->setInformativeText(detail);
+    box->setDefaultButton(box->addButton(tr("OK"), QMessageBox::RejectRole));
+    connect(this, &QObject::destroyed, box, &QObject::deleteLater);
+    box->show();
+}
+
+void MainWin::collectCrashReport(const CrashHistory::Crash& crash, int attempt)
+{
+    const CrashHistory history(AppPaths::dataDir());
+    // 日志马上存：再写下去旧的部分会被轮换掉。系统的崩溃报告要过一会儿才写好，多等几次
+    if (attempt == 0) history.saveLog(crash, AppPaths::logFile());
+    static constexpr int kRetryMs[] = { 3000, 15000, 60000 };
+    const bool saved = history.saveReport(crash, QDir::homePath() + QStringLiteral("/Library/Logs/DiagnosticReports"),
+                                          QFileInfo(QCoreApplication::applicationFilePath()).fileName());
+    ui->about_page->refreshCrashRecords();
+    if (saved || attempt >= int(std::size(kRetryMs))) {
+        if (!saved) LOG_WARN("No system crash report found for the last crash");
+        return;
+    }
+    QTimer::singleShot(kRetryMs[attempt], this, [this, crash, attempt]() { collectCrashReport(crash, attempt + 1); });
+}
+
+void MainWin::resumeRecording(int activity)
+{
+    if ((activity & CrashHistory::Dictating) && m_workflow->state() == WorkflowState::Idle) startDictation();
+    if ((activity & CrashHistory::Listening) && !m_listen->isActive() && !m_fileWidget->isBusy())
+        m_listen->start(ConfigManager::instance().config(), m_transcriptWidget->listenDevice());
+}
+
+void MainWin::shutDown()
+{
+    LOG_INFO("Shutting down");
+    // 已经要走了：这之后出什么错都不重开，拖太久就强行结束
+    AppLifecycle::disarmReopen();
+    AppLifecycle::limitExitTime(8000);
+
+    // 1. 不再接收新操作
+    m_mouseHook->stop();
+    delete std::exchange(m_prefixWatcher, nullptr);
+    for (QWidget* window : QApplication::topLevelWidgets()) window->hide();
+
+    // 2. 先保存，再停别的：后面不管出什么问题，内容都已经在盘上
+    m_transcriptWidget->flushSave();
+    m_snippetStore->flush();
+    if (!ConfigManager::instance().save()) LOG_ERROR("Save Configuration Failed");
+    delete std::exchange(m_callScene, nullptr);   // 析构时还原系统麦克风
+
+    // 3. 停后台任务和自己起的服务；引擎、翻译和下载程序在进程结束前一起结束
+    delete std::exchange(m_dedicatedOllama, nullptr);
+    Background::stopThreads(3000);
+    AppLifecycle::killChildren();
+    QDir(AppPaths::separatedDir()).removeRecursively();   // 人声和下载的视频属隐私，不留到下次启动
+    QDir(AppPaths::linkDownloadsDir()).removeRecursively();
+    LOG_INFO("Shut down");
+}
+
 MainWin::~MainWin() {
+  Background::setFailureHandler({});
   // 先摘钩子：钩子线程的回调会排队到本对象，必须在对象析构前停掉线程
   m_mouseHook->stop();
   // 尽早结束专用翻译服务：后面的清理万一出错，也不会把它留在后台占着内存
@@ -1787,6 +1887,7 @@ void MainWin::setupListenChannel() {
     connect(m_listen, &ListenChannel::errorOccurred, this,
             [this](const QString& title, const QString& cause) { notify(NotifyLevel::Error, title, cause); });
     connect(m_listen, &ListenChannel::activeChanged, this, [this](bool active) {
+        updateCrashActivity();
         m_transcriptWidget->setRecording(active || m_workflow->state() != WorkflowState::Idle);
     });
 
@@ -2483,6 +2584,7 @@ void MainWin::haltDictation() {
 
 void MainWin::onStateChanged(WorkflowState state)
 {
+    updateCrashActivity();
     setSettingsLocked(state != WorkflowState::Idle);
     m_transcriptWidget->setRecording(state != WorkflowState::Idle || (m_listen && m_listen->isActive()));
     m_controlBar->setWorkflowState(state);

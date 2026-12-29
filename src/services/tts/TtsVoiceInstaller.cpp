@@ -3,6 +3,7 @@
 #include "utils/AppPaths.h"
 #include "utils/DownloadManager.h"
 #include "utils/ExtractTool.h"
+#include "utils/Background.h"
 #include "utils/Logger.h"
 
 #include <QDir>
@@ -99,7 +100,10 @@ void TtsVoiceInstaller::extract(const QString& archive)
     emit progress(-1);
     // 用自己的线程，不用全局线程池：析构时只对它请求中断、只等它。没响应中断的话要等整包解压完
     auto error = std::make_shared<QString>();
-    m_unpacker = QThread::create([archive, target = voiceDir(m_busyId), error]() { *error = unpack(archive, target); });
+    m_unpacker = Background::createThread("unpack voice", [archive, target = voiceDir(m_busyId), error]() {
+        *error = QStringLiteral("程序内部出错");   // 中途抛异常时留着这句
+        *error = unpack(archive, target);
+    });
     connect(m_unpacker, &QThread::finished, this, [this, error]() {
         std::exchange(m_unpacker, nullptr)->deleteLater();
         finish(error->isEmpty(), error->isEmpty() ? QString() : QStringLiteral("解压失败：%1").arg(*error));
