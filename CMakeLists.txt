@@ -97,3 +97,6 @@ add_subdirectory(src)
 
 # tests
 add_subdirectory(tests)
+if(APPLE)
+    add_subdirectory(tests/acceptance)
+endif()

@@ -218,7 +218,7 @@ TEST_F(CrashProbeTest, EveryKindOfCrashStartsTheReopenerOnce)
         ASSERT_EQ(calls.size(), 1) << how;
         EXPECT_TRUE(calls[0].startsWith(QString("--reopen %1 ").arg(pid))) << how << ": " << qPrintable(calls[0]);
         EXPECT_TRUE(calls[0].contains("CrashProbe.app ")) << qPrintable(calls[0]);
-        EXPECT_TRUE(calls[0].endsWith(" 3")) << qPrintable(calls[0]);
+        EXPECT_TRUE(calls[0].endsWith(" 3 " + QFileInfo(IME_AUDIO_CRASH_PROBE).fileName())) << qPrintable(calls[0]);
         // 照样以崩溃结束，系统才会写崩溃报告
         EXPECT_EQ(probe.exitStatus(), QProcess::CrashExit) << how;
     }

@@ -326,7 +326,7 @@ Message make(Type type)
 }
 
 // 主程序崩溃的那一刻起的这个进程，见 src/platform/mac/AppLifecycle_mac.mm。
-// 参数：--reopen <主程序进程号> <.app 路径> <数据目录> <当时在录什么>
+// 参数：--reopen <主程序进程号> <.app 路径> <数据目录> <当时在录什么> <程序文件名>
 int reopen(int& argc, char* argv[])
 {
     const CrashHistory::Crash crash{ QDateTime::currentDateTime(), std::atoi(argv[5]) };
@@ -349,7 +349,7 @@ int reopen(int& argc, char* argv[])
     history.saveLog(crash, QDir(dataDir).absoluteFilePath(QStringLiteral("voice_ime.stderr.log")));
     const auto saveReport = [&]() {
         return history.saveReport(crash, QDir::homePath() + QStringLiteral("/Library/Logs/DiagnosticReports"),
-                                  QFileInfo(QFile::decodeName(argv[3])).completeBaseName());
+                                  QFile::decodeName(argv[6]));
     };
     bool reported = saveReport();
     LOG_ERROR(QString("ImeAudio (pid %1) crashed, %2").arg(crashed)
@@ -382,7 +382,7 @@ int reopen(int& argc, char* argv[])
 
 int main(int argc, char* argv[])
 {
-    if (argc == 6 && qstrcmp(argv[1], "--reopen") == 0) return reopen(argc, argv);
+    if (argc == 7 && qstrcmp(argv[1], "--reopen") == 0) return reopen(argc, argv);
 
     std::signal(SIGPIPE, SIG_IGN);
     // 标准输出只能走协议：第三方库往里打印一行就会让主程序读不懂，所以换成标准错误

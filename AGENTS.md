@@ -77,6 +77,8 @@ Qt6 桌面语音输入法（Windows / macOS / Linux）。领域术语见 [CONTEX
   产物在 `app/Release/`。
 - 改完必须编译通过再提交；涉及 UI 的改动需实际运行确认，编译通过不代表界面正常。
 - 测试相关决策见 [docs/adr/0001-test-stack-selection.md](docs/adr/0001-test-stack-selection.md)。
+- 提交 PR 前在 macOS 上跑一遍总验收：`python3 tools/check_before_pr.py`（编译、单元测试、弄崩各部分后看能否恢复、反复退出）；
+  改到录音、断句、识别或内存时再单独跑一次 `--soak-hours 8`（按 8 倍速放录音，约 1 小时）。它在临时文件夹里跑，不碰正式安装的软件。
 
 ## Git
 

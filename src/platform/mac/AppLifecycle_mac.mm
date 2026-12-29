@@ -28,9 +28,10 @@ namespace {
 std::string s_helper;
 std::string s_bundle;
 std::string s_dataDir;
+std::string s_program;
 char s_pid[24];
 char s_activity[2] = { '0', 0 };
-char* s_argv[7];
+char* s_argv[8];
 posix_spawnattr_t s_attr;
 std::atomic_bool s_armed{ false };
 constexpr size_t kStackBytes = 64 * 1024;
@@ -91,6 +92,8 @@ void installReopen(const QString& helper, const QString& dataDir)
     s_helper = QFile::encodeName(helper).toStdString();
     s_bundle = QFile::encodeName(bundle).toStdString();
     s_dataDir = QFile::encodeName(dataDir).toStdString();
+    // 崩溃报告按程序文件名命名；用户给 .app 改过名的话从包名推不出来，崩溃后再问系统又常常问不到
+    s_program = QFile::encodeName(QCoreApplication::applicationFilePath().section(QLatin1Char('/'), -1)).toStdString();
     snprintf(s_pid, sizeof(s_pid), "%d", getpid());
     static char mode[] = "--reopen";
     s_argv[0] = s_helper.data();
@@ -99,7 +102,8 @@ void installReopen(const QString& helper, const QString& dataDir)
     s_argv[3] = s_bundle.data();
     s_argv[4] = s_dataDir.data();
     s_argv[5] = s_activity;
-    s_argv[6] = nullptr;
+    s_argv[6] = s_program.data();
+    s_argv[7] = nullptr;
 
     sigset_t none;
     sigset_t all;

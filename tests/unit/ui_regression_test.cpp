@@ -1521,6 +1521,32 @@ TEST(OverlayHistory, SentenceCacheIsBoundedAndDroppedWithTheTranscript) {
     EXPECT_EQ(delegate->cachedTexts(), 0);
 }
 
+TEST(TranscriptLineDelegateTest, RememberedRowHeightFollowsWidthFontAndText) {
+    TranscriptLineModel model;
+    model.add(QString("a sentence long enough to wrap when the window gets narrow ").repeated(4));
+    const auto height = [&](QListView& view, const TranscriptLineDelegate& d) { return d.sizeHint({}, model.index(0, 0)).height(); };
+    const auto fresh = [&](QListView& view) { TranscriptLineDelegate d(&view); return height(view, d); };
+    QListView view;
+    view.setModel(&model);
+    view.resize(700, 400);
+    view.show();
+    pump(20);
+    TranscriptLineDelegate kept(&view);
+    const int wide = height(view, kept);
+    EXPECT_EQ(height(view, kept), wide);
+    view.resize(260, 400);
+    pump(20);
+    EXPECT_GT(height(view, kept), wide);
+    EXPECT_EQ(height(view, kept), fresh(view));
+    QFont font = view.font();
+    font.setPixelSize(30);
+    view.setFont(font);
+    const int narrow = height(view, kept);
+    EXPECT_EQ(narrow, fresh(view));
+    model.setText(0, "short");
+    EXPECT_LT(height(view, kept), narrow);
+}
+
 TEST(OverlayHistory, LineSeparatorsAndTabsDoNotReachTheRows) {
     TranscriptLineModel model;
     for (const ushort c : { 0x2028, 0x2029, 0x0085, 0x000B, 0x000C, 0x0009 }) {

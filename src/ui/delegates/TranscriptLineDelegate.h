@@ -24,7 +24,7 @@ public:
     QList<Line> wrap(const QString& text, int width) const;
     // 断行缓存只为改尺寸时少重复量，换了稿子或攒得太多就整个丢掉
     static constexpr int kMaxCachedTexts = 20000;
-    void clearCache() { m_pieces.clear(); m_words.clear(); }
+    void clearCache() { m_pieces.clear(); m_words.clear(); m_heights.clear(); }
     int cachedTexts() const { return int(m_pieces.size()); }
 
     // 点在行内哪个区域
@@ -66,4 +66,6 @@ private:
     mutable QHash<QString, QList<Piece>> m_pieces;   // 整句 → 各段
     mutable QHash<QString, Piece> m_words;           // 段的文字 → 宽高（词和汉字大量重复）
     mutable QFont m_measureFont;
+    mutable QHash<QPair<QString, int>, int> m_heights;   // 普通样式：文字和宽度 → 高度
+    mutable QFont m_heightFont;
 };

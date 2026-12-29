@@ -156,7 +156,16 @@ QRect TranscriptLineDelegate::columnRect(const QRect& row, bool right) const
 int TranscriptLineDelegate::textHeight(int width, const QString& text) const
 {
     if (!m_compactPalette) {
-        return m_view->fontMetrics().boundingRect(QRect(0, 0, width, INT_MAX), kTextFlags, text).height();
+        // 每加一句列表都要重问所有行的高度，不记下来的话几千行的稿子每句都会卡住界面
+        if (m_view->font() != m_heightFont || m_heights.size() > kMaxCachedTexts) {
+            m_heightFont = m_view->font();
+            m_heights.clear();
+        }
+        const auto key = qMakePair(text, width);
+        if (const auto it = m_heights.constFind(key); it != m_heights.constEnd()) return *it;
+        const int height = m_view->fontMetrics().boundingRect(QRect(0, 0, width, INT_MAX), kTextFlags, text).height();
+        m_heights.insert(key, height);
+        return height;
     }
     qreal height = 0;
     for (const Line& line : wrap(text, width)) height += line.height;

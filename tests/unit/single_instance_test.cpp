@@ -86,12 +86,15 @@ TEST_F(SingleInstanceGuardTest, OwnerIsNotifiedOncePerLaunchAttempt) {
 
     SingleInstanceGuard first(dataDir());
     ASSERT_FALSE(first.acquireOrNotifyExisting());
+    // 先等到，再多等一会儿看有没有多出来的：机器忙时半秒不一定够
+    for (int i = 0; i < 100 && notifications < 1; ++i) pumpEvents(50);
     pumpEvents();
     EXPECT_EQ(notifications, 1);
 
     // 每次启动尝试恰好一次，不能重复计数
     SingleInstanceGuard second(dataDir());
     ASSERT_FALSE(second.acquireOrNotifyExisting());
+    for (int i = 0; i < 100 && notifications < 2; ++i) pumpEvents(50);
     pumpEvents();
     EXPECT_EQ(notifications, 2);
 }
