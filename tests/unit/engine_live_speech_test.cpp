@@ -1026,7 +1026,8 @@ TEST_F(ScorerTest, StoppingWhileItIsStuckDropsIt)
     record(2);
     score();
     EXPECT_EQ(live.finishSession().size(), 1);
-    begin();
+    ASSERT_TRUE(live.ensureDetector(800));
+    live.reply(Type::DetectorDone);
     EXPECT_EQ(live.count(Type::ScorerLoad), 1);
 }
 
@@ -1066,6 +1067,20 @@ TEST_F(ScorerTest, SentenceHeldBackThenCrashThenStopLosesAndRepeatsNothing)
     EXPECT_EQ(rest[0].pcm, audio(3, 4));
     QCoreApplication::processEvents();
     EXPECT_EQ(sentences.size(), 1);
+}
+
+TEST_F(ScorerTest, SentenceHeldBackIsNotRecordedAgainAfterACrash)
+{
+    ready();
+    record(3, 4);
+    answer(0.5f, [this] { live.reply(Type::Sentence, kRate, true, audio(1, 4)); });
+    score();
+    live.sent.clear();
+    live.crash();                                   // 还没回到事件循环引擎就没了
+    EXPECT_EQ(sentences.size(), 1);
+    EXPECT_EQ(live.sentAudio(), audio(2, 4));
+    live.loadScorer(QStringLiteral("eou"));         // 断句还没装好
+    EXPECT_EQ(live.count(Type::ScorerLoad), 0);
 }
 
 TEST_F(ScorerTest, MessagesHeldBackDoNotReachTheNextRecording)
