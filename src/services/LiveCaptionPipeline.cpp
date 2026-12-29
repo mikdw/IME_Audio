@@ -1,35 +1,25 @@
 #include "LiveCaptionPipeline.h"
 
 #include <QPointer>
-#include <QMetaObject>
 
-#include "audio/SpeechSegmenter.h"
 #include "services/RecorderService.h"
 #include "services/TranscriptionService.h"
 #include "services/WorkflowManager.h"
-#include "sherpa/StreamingEngine.h"
+#include "services/interfaces/live_speech.h"
 #include "ui/models/LiveCaptionModel.h"
 
 LiveCaptionPipeline::LiveCaptionPipeline(AudioRecorderService* recorder, WorkflowManager* workflow,
                                          TranscriptionService* transcription, QObject* parent)
-    : QObject(parent), m_recorder(recorder), m_model(new LiveCaptionModel(this)), m_engine(new StreamingEngine())
+    : QObject(parent), m_recorder(recorder), m_model(new LiveCaptionModel(this)), m_live(recorder->liveSpeech())
 {
-    connect(recorder, &AudioRecorderService::audioChunk, m_engine, &StreamingEngine::acceptAudio);
-    // 进度直接送到断句线程，不经界面线程
-    connect(m_engine, &StreamingEngine::progressed, recorder->segmenter(), &SpeechSegmenter::onStreamProgress);
-    connect(m_engine, &StreamingEngine::partialText, m_model, &LiveCaptionModel::setPartial);
-    connect(m_engine, &StreamingEngine::modelReady, this, [this](const QString& repoId, bool ok) {
-        m_recorder->setAudioTapEnabled(ok);
-        emit modelReady(repoId, ok);
-    });
-    // 切点要在界面线程当场取（下一句交出时就变了），所以接收者是本对象而不是引擎。
+    connect(m_live, &LiveSpeech::partialText, m_model, &LiveCaptionModel::setPartial);
+    connect(m_live, &LiveSpeech::captionsReady, this, &LiveCaptionPipeline::modelReady);
+    // 切点要在界面线程当场取（下一句交出时就变了），所以不能排队到引擎再取。
     // clear() 也会发 epochChanged，紧接着的 restart 会盖过这次 cut
     connect(m_model, &LiveCaptionModel::epochChanged, this, [this](quint64 epoch) {
         const qint64 position = m_recorder->lastSentenceEnd();
         const qint64 begin = m_recorder->lastSentenceBegin();
-        QMetaObject::invokeMethod(m_engine,
-                                  [engine = m_engine, epoch, position, begin]() { engine->cut(epoch, position, begin); },
-                                  Qt::QueuedConnection);
+        m_live->cutCaptions(epoch, position, begin);
     });
     connect(recorder, &AudioRecorderService::voiceStarted, m_model, [this]() { m_model->setSpeaking(true); });
     connect(recorder, &AudioRecorderService::voiceStopped, m_model, [this]() { m_model->setSpeaking(false); });
@@ -43,9 +33,7 @@ LiveCaptionPipeline::LiveCaptionPipeline(AudioRecorderService* recorder, Workflo
     connect(workflow, &WorkflowManager::utteranceRecognized, this, [this](quint64 id, const QString& text) {
         const auto it = m_epochs.constFind(id);
         if (it == m_epochs.constEnd() || text.isEmpty()) return;
-        QMetaObject::invokeMethod(m_engine,
-                                  [engine = m_engine, epoch = it.value(), text]() { engine->setFinalText(epoch, text); },
-                                  Qt::QueuedConnection);
+        m_live->setFinalText(it.value(), text);
     });
     connect(workflow, &WorkflowManager::utteranceFinished, this,
             [this](const QString&, quint64 id) { m_epochs.remove(id); });
@@ -65,32 +53,23 @@ LiveCaptionPipeline::LiveCaptionPipeline(AudioRecorderService* recorder, Workflo
     });
 }
 
-LiveCaptionPipeline::~LiveCaptionPipeline()
-{
-    delete m_engine;
-}
-
 void LiveCaptionPipeline::load(const QString& repoId, int numThreads)
 {
-    QMetaObject::invokeMethod(m_engine, [engine = m_engine, repoId, numThreads]() { engine->loadModel(repoId, numThreads); },
-                              Qt::QueuedConnection);
+    m_live->loadCaptions(repoId, numThreads);
 }
 
 void LiveCaptionPipeline::unload(bool blocking)
 {
-    m_recorder->setAudioTapEnabled(false);
-    QMetaObject::invokeMethod(m_engine, &StreamingEngine::unloadModel,
-                              blocking ? Qt::BlockingQueuedConnection : Qt::QueuedConnection);
+    m_live->unloadCaptions(blocking);
 }
 
 void LiveCaptionPipeline::clear()
 {
     m_model->clear();
-    QMetaObject::invokeMethod(m_engine, [engine = m_engine, epoch = m_model->epoch()]() { engine->restart(epoch); },
-                              Qt::QueuedConnection);
+    m_live->restartCaptions(m_model->epoch());
 }
 
 QString LiveCaptionPipeline::loadedRepoId() const
 {
-    return m_engine->loadedRepoId();
+    return m_live->captionRepoId();
 }

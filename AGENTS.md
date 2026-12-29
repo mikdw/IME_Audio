@@ -44,7 +44,7 @@ Qt6 桌面语音输入法（Windows / macOS / Linux）。领域术语见 [CONTEX
 - **听写结果会被注入前台窗口**。任何非听写来源（如文件转录）必须走独立通道
   （`TranscriptionService::setFileMode` + `fileSegmentFinished`），否则结果会被打进别的软件。
 - **macOS 上本地识别在单独的进程里跑**（`ime_engine`，入口 [tools/ime_engine/main.cpp](tools/ime_engine/main.cpp)）：第三方引擎崩了、卡死了只影响那个进程，
-  主程序会重启它并重做没完成的句子。主程序一侧是 `EngineRecognizer`，消息格式见 [src/engine/EngineProtocol.h](src/engine/EngineProtocol.h)。
+  主程序会重启它并重做没完成的句子。主程序一侧，正式识别是 `EngineRecognizer`，断句和实时字幕是 `EngineLiveSpeech`，各用一个进程；消息格式见 [src/engine/EngineProtocol.h](src/engine/EngineProtocol.h)。
   界面和工作流只认 `LocalRecognizer` 接口、用 `createLocalRecognizer()` 创建，不要直接用 `SherpaManager`；它在 Windows / Linux 上仍跑在主程序里。
   引擎进程只链 Qt Core，用到的源文件逐个列在 [cmake/ImeEngine.cmake](cmake/ImeEngine.cmake)，不要让它们依赖界面、网络或多媒体库。
 - 模型加载/转录任务在 `SherpaManager` 的 worker 线程队列里**串行**执行；不要在界面线程直接调识别器。

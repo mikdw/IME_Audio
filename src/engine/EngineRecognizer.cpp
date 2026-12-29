@@ -1,20 +1,23 @@
 #include "EngineRecognizer.h"
 
 #include <QElapsedTimer>
-#include <QProcess>
-#include <QProcessEnvironment>
 #include <QTimer>
 #include <algorithm>
 
-#include "utils/AppPaths.h"
+#include "EngineProcess.h"
 #include "utils/Logger.h"
 
 using EngineProtocol::Message;
 using EngineProtocol::Type;
 
 EngineRecognizer::EngineRecognizer(QString enginePath, Models models, QObject* parent)
-    : LocalRecognizer(parent), m_enginePath(std::move(enginePath)), m_models(std::move(models))
+    : LocalRecognizer(parent), m_models(std::move(models))
 {
+    m_engine = new EngineProcess(std::move(enginePath), {}, this);
+    connect(m_engine, &EngineProcess::received, this, &EngineRecognizer::onMessage);
+    connect(m_engine, &EngineProcess::gone, this, &EngineRecognizer::onEngineGone);
+    connect(m_engine, &EngineProcess::unusable, this, &EngineRecognizer::onEngineUnusable);
+
     m_idleTimer = new QTimer(this);
     m_idleTimer->setSingleShot(true);
     m_idleTimer->setInterval(kIdleUnloadMs);
@@ -34,19 +37,11 @@ EngineRecognizer::EngineRecognizer(QString enginePath, Models models, QObject* p
     connect(m_watchdog, &QTimer::timeout, this, [this]() { tick(); });
 }
 
-EngineRecognizer::~EngineRecognizer()
-{
-    // 刚换下来、还没收尾的旧进程也在里面
-    for (QProcess* process : findChildren<QProcess*>()) {
-        process->disconnect(this);
-        process->kill();
-        process->waitForFinished(1000);
-    }
-}
+EngineRecognizer::~EngineRecognizer() = default;
 
 qint64 EngineRecognizer::enginePid() const
 {
-    return m_process ? m_process->processId() : 0;
+    return m_engine->pid();
 }
 
 qint64 EngineRecognizer::nowMs() const
@@ -193,13 +188,6 @@ void EngineRecognizer::onMessage(const Message& m)
 {
     m_silentSec = 0;
     switch (m.type) {
-    case Type::Ready:
-        if (m.version != EngineProtocol::kVersion)
-            onEngineUnusable(QString("protocol version %1, expected %2").arg(m.version).arg(EngineProtocol::kVersion));
-        return;
-    case Type::Log:
-        Logger::instance().log(m.level, m.text);
-        return;
     case Type::Stage:
         m_stage = m.repoId;
         m_earlyDeaths = 0;
@@ -297,7 +285,6 @@ void EngineRecognizer::onEngineGone(const QString& reason)
     const quint64 sent = std::exchange(m_sent, 0);
     const bool restoring = std::exchange(m_restoring, false);
     m_running = false;
-    m_reader = {};
     m_watchdog->stop();
     m_needRestore = m_loaded.has_value();
 
@@ -367,7 +354,7 @@ void EngineRecognizer::onLoadCrashed(bool restoring)
 void EngineRecognizer::onEngineUnusable(const QString& reason)
 {
     if (!m_running) return;
-    LOG_ERROR(QString("Recognition engine cannot be used: %1 (%2)").arg(reason, m_enginePath));
+    LOG_ERROR(QString("Recognition engine cannot be used: %1 (%2)").arg(reason, m_engine->program()));
     m_running = false;
     m_sent = 0;
     m_restoring = false;
@@ -412,7 +399,6 @@ void EngineRecognizer::stopEngine()
     m_needRestore = false;
     m_streamHotwords = false;
     m_watchdog->stop();
-    m_reader = {};
     if (std::exchange(m_running, false)) killEngine();
 }
 
@@ -467,66 +453,6 @@ void EngineRecognizer::armIdleTimer()
     if (!m_idlePaused && m_loaded) m_idleTimer->start();
 }
 
-void EngineRecognizer::startEngine()
-{
-    auto* process = new QProcess(this);
-    m_process = process;
-    m_reader = {};
-    process->setProgram(m_enginePath);
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert(AppPaths::kDataDirEnv, AppPaths::dataDir());
-#ifdef Q_OS_MACOS
-    // 加载模型时读文件、整理权重用过的内存，系统分配器释放后默认留着备用：SenseVoice 要多占约 220 MB，
-    // 而且一直不还。省内存模式马上还给系统，识别速度没有差别。只能在进程启动前经环境变量打开
-    env.insert(QStringLiteral("MallocSpaceEfficient"), QStringLiteral("1"));
-#endif
-    process->setProcessEnvironment(env);
-    // sherpa 的报错只走 stderr，和以前一样落进 voice_ime.stderr.log
-    process->setProcessChannelMode(QProcess::ForwardedErrorChannel);
-
-    connect(process, &QProcess::readyReadStandardOutput, this, [this, process]() {
-        m_reader.append(process->readAllStandardOutput());
-        // 处理消息时可能结束这个进程、换上新的，那之后剩下的都不算数
-        while (m_process == process) {
-            const std::optional<Message> message = m_reader.next();
-            if (!message) break;
-            onMessage(*message);
-        }
-        if (m_process == process && m_reader.broken()) {
-            killEngine();
-            onEngineGone(QStringLiteral("unreadable output"));
-        }
-    });
-    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
-        if (error != QProcess::FailedToStart || m_process != process) return;
-        m_process = nullptr;
-        process->deleteLater();
-        onEngineUnusable(process->errorString());
-    });
-    connect(process, &QProcess::finished, this, [this, process](int code, QProcess::ExitStatus status) {
-        if (m_process != process) return;
-        m_process = nullptr;
-        process->deleteLater();
-        onEngineGone(status == QProcess::CrashExit ? QString("signal %1").arg(code) : QString("exit code %1").arg(code));
-    });
-    process->start();
-}
-
-void EngineRecognizer::send(const Message& message)
-{
-    if (!m_process) return;
-    m_process->write(EngineProtocol::encodeHead(message));
-    if (!message.audio.isEmpty()) m_process->write(message.audio);
-}
-
-void EngineRecognizer::killEngine()
-{
-    QProcess* process = m_process;
-    m_process = nullptr;
-    if (!process) return;
-    process->disconnect(this);
-    // 等它真的结束再删对象：运行中直接删，QProcess 会阻塞等待
-    connect(process, &QProcess::finished, process, &QObject::deleteLater);
-    process->kill();
-    if (process->state() == QProcess::NotRunning) process->deleteLater();
-}
+void EngineRecognizer::startEngine() { m_engine->start(); }
+void EngineRecognizer::send(const Message& message) { m_engine->send(message); }
+void EngineRecognizer::killEngine() { m_engine->kill(); }

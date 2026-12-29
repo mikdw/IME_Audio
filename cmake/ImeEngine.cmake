@@ -1,5 +1,5 @@
-# 引擎进程 ime_engine：把 sherpa 放到主程序之外跑（目前只有 macOS，见 src/platform/*/LocalRecognizer_*）。
-# 只编识别要用到的源文件、只链 Qt Core：它常驻内存，不能带上界面库。
+# 引擎进程 ime_engine：把 sherpa 放到主程序之外跑（目前只有 macOS，见 src/platform/*/LocalRecognizer_* 和 LiveSpeech_*）。
+# 只编识别、断句和实时字幕要用到的源文件、只链 Qt Core：它常驻内存，不能带上界面库。
 #   imeaudio_deploy_engine(<t>)   # 构建后复制到主程序旁
 # 依赖 SherpaOnnx.cmake、LibArchive.cmake。
 include_guard(GLOBAL)
@@ -21,9 +21,16 @@ if(APPLE)
         "${_engine_src}/sherpa/ModelBenchmarks.cpp"
         "${_engine_src}/sherpa/ModelLoadCheck.cpp"
         "${_engine_src}/sherpa/ModelLoadNotice.cpp"
+        "${_engine_src}/sherpa/CaptionTokenTrack.cpp"
+        "${_engine_src}/sherpa/StreamingEngine.h" "${_engine_src}/sherpa/StreamingEngine.cpp"
         "${_engine_src}/audio/PauseCut.cpp"
         "${_engine_src}/audio/SpeechScan.cpp"
+        "${_engine_src}/audio/SpeechSegmenter.h" "${_engine_src}/audio/SpeechSegmenter.cpp"
+        "${_engine_src}/audio/SpeechSpanTracker.cpp"
+        "${_engine_src}/services/interfaces/live_speech.h"
+        "${_engine_src}/services/InProcessLiveSpeech.h" "${_engine_src}/services/InProcessLiveSpeech.cpp"
         "${_engine_src}/services/UtteranceJoiner.cpp"
+        "${_engine_src}/services/hotword/PinyinTable.cpp"
         "${_engine_src}/translation/LanguageRouting.cpp"
         "${_engine_src}/utils/AppPaths.cpp"
         "${_engine_src}/utils/DiagnosticsFiles.cpp"

@@ -20,13 +20,13 @@ SpeechSpanTracker::Settings SpeechSegmenter::trackerSettings() const
     return { m_sampleRate, m_silenceMs.load(), m_config.audio.maxSegmentMs, m_config.audio.minRecordMs };
 }
 
-void SpeechSegmenter::reloadDetector()
+bool SpeechSegmenter::reloadDetector()
 {
     const QString vadPath = SpeechScan::modelPath(m_config);
     if (!QFile::exists(vadPath)) {
         LOG_ERROR(QString("VAD model not found: %1").arg(vadPath));
         emit errorOccurred(tr("录音启动失败"), tr("VAD 模型缺失，正在自动下载，请稍候重试"));
-        return;
+        return false;
     }
 
     sherpa_onnx::cxx::VadModelConfig vadConfig;
@@ -58,7 +58,7 @@ void SpeechSegmenter::reloadDetector()
     catch (const std::exception& e) {
         LOG_ERROR(QString("VAD | create failed: %1").arg(e.what()));
         emit errorOccurred(tr("录音启动失败"), tr("VAD 模型加载失败，详见日志"));
-        return;
+        return false;
     }
 
     m_vad = std::move(newVad);
@@ -71,6 +71,7 @@ void SpeechSegmenter::reloadDetector()
     updateSpeaking();
     LOG_DEBUG(QString("VAD Model update successful (threshold=%1, silence=%2ms, sampleRate=%3)")
                   .arg(vadConfig.silero_vad.threshold).arg(m_silenceMs.load()).arg(m_config.audio.sampleRate));
+    return true;
 }
 
 void SpeechSegmenter::processChunk(const QByteArray chunk, qint64 position)

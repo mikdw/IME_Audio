@@ -134,6 +134,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/auto_language_translation_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/auto_language_ui_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/engine_recognizer_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/engine_live_speech_test.cpp
 )
 
 # Production translation units needed by the hermetic tests (logic decoupling:
@@ -232,6 +233,11 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineProtocol.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineRecognizer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineRecognizer.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineProcess.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineProcess.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineLiveSpeech.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineLiveSpeech.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/interfaces/live_speech.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/interfaces/local_recognizer.h
     # 模型基准：准确度分数换算与"可用"判定（纯逻辑）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sherpa/ModelBenchmarks.cpp

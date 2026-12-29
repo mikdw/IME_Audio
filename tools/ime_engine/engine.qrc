@@ -2,5 +2,7 @@
     <qresource prefix="/">
         <!-- 模型表按它筛掉不可用的模型，缺了两边查到的模型就不一样 -->
         <file alias="model_benchmarks.json">../../resources/model_benchmarks.json</file>
+        <!-- 实时字幕按读音把切点附近的字分给前后两句，缺了会多出或漏掉一个字 -->
+        <file alias="pinyin_table.txt">../../resources/data/pinyin_table.txt</file>
     </qresource>
 </RCC>

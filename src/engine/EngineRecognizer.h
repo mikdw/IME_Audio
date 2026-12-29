@@ -1,7 +1,6 @@
 #pragma once
 #include <QHash>
 #include <QList>
-#include <QPointer>
 #include <QQueue>
 #include <functional>
 #include <optional>
@@ -11,7 +10,7 @@
 #include "services/interfaces/local_recognizer.h"
 #include "sherpa/ModelLoadCheck.h"
 
-class QProcess;
+class EngineProcess;
 class QTimer;
 
 // @brief 主程序这边的本地识别：引擎在单独的进程里跑，崩了、卡死了都不影响主程序。
@@ -94,10 +93,8 @@ private:
     void stopEngine();
     void armIdleTimer();
 
-    QString m_enginePath;
     Models m_models;
-    QPointer<QProcess> m_process;
-    EngineProtocol::Reader m_reader;
+    EngineProcess* m_engine = nullptr;
 
     QQueue<Task> m_tasks;             // 队首可能已经交给引擎
     quint64 m_nextId = 0;

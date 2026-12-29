@@ -2,14 +2,14 @@
 #include <QMediaDevices>
 #include <QAudioDevice>
 #include <QAudioSource>
-#include <QCoreApplication>
 #include <QThread>
 #include <QtMath>
 #include <cmath>
 
 #include "audio/AudioFormatConverter.h"
 #include "audio/spectrum/SpectrumWorker.h"
-#include "audio/SpeechSegmenter.h"
+#include "services/LiveSpeechFactory.h"
+#include "services/interfaces/live_speech.h"
 #include "utils/Logger.h"
 #include "utils/PlatformPermissions.h"
 
@@ -43,38 +43,33 @@ AudioRecorderService::AudioRecorderService(const AppConfig& config, QObject* par
     connect(m_spectrumWorker, &SpectrumWorker::levelUpdated, this, &AudioRecorderService::levelUpdated);
     m_spectrumThread->start();
 
-    m_segmenterThread = new QThread(this);
-    m_segmenter = new SpeechSegmenter(config, m_config.audio.sampleRate);
-    m_segmenter->moveToThread(m_segmenterThread);
-    connect(m_segmenterThread, &QThread::finished, m_segmenter, &QObject::deleteLater);
-    connect(m_segmenter, &SpeechSegmenter::speechStarted, this, &AudioRecorderService::onSpeechStarted);
-    connect(m_segmenter, &SpeechSegmenter::speechEnded, this, &AudioRecorderService::onSpeechEnded);
-    connect(m_segmenter, &SpeechSegmenter::sentenceEnd, this, &AudioRecorderService::onSentenceEnd);
-    connect(m_segmenter, &SpeechSegmenter::sentenceReady, this, &AudioRecorderService::onSentenceReady);
-    connect(m_segmenter, &SpeechSegmenter::errorOccurred, this, &AudioRecorderService::errorOccurred);
-    m_segmenterThread->start();
+    m_live = createLiveSpeech(m_config, this);
+    connect(m_live, &LiveSpeech::speechStarted, this, &AudioRecorderService::onSpeechStarted);
+    connect(m_live, &LiveSpeech::speechEnded, this, &AudioRecorderService::onSpeechEnded);
+    connect(m_live, &LiveSpeech::sentenceReady, this, &AudioRecorderService::onSentenceReady);
+    connect(m_live, &LiveSpeech::errorOccurred, this, &AudioRecorderService::errorOccurred);
 }
 
 AudioRecorderService::~AudioRecorderService()
 {
     m_spectrumThread->quit();
     m_spectrumThread->wait();
-    m_segmenterThread->quit();
-    m_segmenterThread->wait();
 }
 
 void AudioRecorderService::updateConfig()
 {
-    m_segmenter->setSilenceMs(m_config.effectiveSilenceTimeoutMs());
-    QMetaObject::invokeMethod(m_segmenter, "reloadDetector", Qt::QueuedConnection);
+    m_live->reloadDetector(m_config.effectiveSilenceTimeoutMs());
 }
 
 bool AudioRecorderService::startListening()
 {
     if (m_audioSource) return true;
     if (!ensureMicrophonePermission()) return false;
-    if (!ensureSegmenterReady()) return false;
-    if (!openMicrophone()) return false;
+    if (!ensureDetectorReady()) return false;
+    if (!openMicrophone()) {
+        m_live->endSession();
+        return false;
+    }
 
     connect(m_audioDevice, &QIODevice::readyRead, this, &AudioRecorderService::onAudioDataReady);
     m_isPaused = false;
@@ -97,6 +92,7 @@ void AudioRecorderService::stopListening()
         emitUnfinishedSentences();
     } else {
         emitSingleUtterance();
+        m_live->endSession();
     }
 
     m_audioSource->disconnect(this);
@@ -156,13 +152,10 @@ bool AudioRecorderService::ensureMicrophonePermission()
     return false;
 }
 
-bool AudioRecorderService::ensureSegmenterReady()
+bool AudioRecorderService::ensureDetectorReady()
 {
-    if (!m_config.effectiveContinuousMode() || m_segmenter->isReady()) return true;
-
-    m_segmenter->setSilenceMs(m_config.effectiveSilenceTimeoutMs());
-    QMetaObject::invokeMethod(m_segmenter, "reloadDetector", Qt::BlockingQueuedConnection);
-    if (m_segmenter->isReady()) return true;
+    if (!m_config.effectiveContinuousMode()) return true;
+    if (m_live->ensureDetector(m_config.effectiveSilenceTimeoutMs())) return true;
     LOG_ERROR("Recorder | VAD not ready, continuous mode cannot start");
     return false;
 }
@@ -251,13 +244,9 @@ void AudioRecorderService::readAndDispatch()
     const qint64 position = m_position;
     m_position += chunk.size() / 2;
 
-    if (m_audioTap.load()) {
-        emit audioChunk(chunk, position);
-    }
-
-    if (m_config.effectiveContinuousMode()) {
-        QMetaObject::invokeMethod(m_segmenter, "processChunk", Qt::QueuedConnection,
-            Q_ARG(QByteArray, chunk), Q_ARG(qint64, position));
+    const bool segment = m_config.effectiveContinuousMode();
+    m_live->acceptAudio(chunk, position, segment);
+    if (segment) {
         m_hold.append(chunk);
     } else {
         m_singleUtterance.append(chunk);
@@ -276,10 +265,10 @@ void AudioRecorderService::onSpeechEnded()
     emit voiceStopped();
 }
 
-void AudioRecorderService::onSentenceReady(const QByteArray& pcmData, int sampleRate)
+void AudioRecorderService::onSentenceReady(const QByteArray& pcmData, qint64 end)
 {
     if (m_config.effectiveContinuousMode() && !pcmData.isEmpty()) {
-        emitSentence(pcmData, sampleRate, m_pendingEnd);
+        emitSentence(pcmData, m_config.audio.sampleRate, end);
     }
 }
 
@@ -308,20 +297,8 @@ void AudioRecorderService::emitSingleUtterance()
 
 void AudioRecorderService::emitUnfinishedSentences()
 {
-    QList<QByteArray> unfinished;
-    QList<qint64> ends;
-    QMetaObject::invokeMethod(m_segmenter, [this, &unfinished, &ends]() { unfinished = m_segmenter->finishSession(&ends); },
-                              Qt::BlockingQueuedConnection);
-
-    // 断句器之前已经发出、还排在主线程队列里的句子先送出，否则句子顺序会颠倒
-    QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
-
-    const auto hearsSpeech = [this](const QByteArray& pcm) {
-        bool heard = false;
-        QMetaObject::invokeMethod(m_segmenter, [this, &pcm, &heard]() { heard = m_segmenter->hearsSpeech(pcm); },
-                                  Qt::BlockingQueuedConnection);
-        return heard;
-    };
+    const QList<LiveSpeech::Sentence> unfinished = m_live->finishSession();
+    const auto hearsSpeech = [this](const QByteArray& pcm) { return m_live->hearsSpeech(pcm); };
     const HoldRecording::Release release = m_hold.release(!unfinished.isEmpty(), hearsSpeech);
     if (release != HoldRecording::Release::Pieces) {
         const QByteArray whole = m_hold.audio();
@@ -332,10 +309,8 @@ void AudioRecorderService::emitUnfinishedSentences()
         return;
     }
 
-    for (int i = 0; i < unfinished.size(); ++i) {
-        const QByteArray& pcm = unfinished[i];
-        if (!pcm.isEmpty()) emitSentence(pcm, m_config.audio.sampleRate, ends.value(i));
-    }
+    for (const LiveSpeech::Sentence& sentence : unfinished)
+        if (!sentence.pcm.isEmpty()) emitSentence(sentence.pcm, m_config.audio.sampleRate, sentence.end);
 }
 
 QStringList AudioRecorderService::availableMicrophones()

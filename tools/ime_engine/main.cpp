@@ -1,15 +1,18 @@
 // @brief 引擎进程：替主程序跑 sherpa。它崩溃、被结束都不影响主程序，由主程序重新启动。
-// 标准输入收任务，标准输出回结果，格式见 src/engine/EngineProtocol.h；一次只会收到一个任务。
+// 标准输入收任务，标准输出回结果，格式见 src/engine/EngineProtocol.h。
+// 不带参数时做正式识别，一次只会收到一个任务；带 --live 时边录边断句、识别实时字幕。
 #include <QCoreApplication>
 #include <QMutex>
 #include <QThread>
 
 #include <cerrno>
 #include <csignal>
+#include <functional>
 #include <unistd.h>
 
 #include "config/AppConfig.h"
 #include "engine/EngineProtocol.h"
+#include "services/InProcessLiveSpeech.h"
 #include "sherpa/SherpaManager.h"
 #include "utils/Logger.h"
 
@@ -40,10 +43,17 @@ public:
     // 任何线程都可以调用。写完才返回：紧接着就崩的话，主程序也已经收到了
     void send(const Message& message)
     {
-        const QByteArray frame = EngineProtocol::encodeHead(message);
+        const QByteArray head = EngineProtocol::encodeHead(message);
         QMutexLocker lock(&m_mutex);
-        const char* data = frame.constData();
-        qsizetype left = frame.size();
+        write(head);
+        write(message.audio);
+    }
+
+private:
+    void write(const QByteArray& bytes)
+    {
+        const char* data = bytes.constData();
+        qsizetype left = bytes.size();
         while (left > 0) {
             const ssize_t n = ::write(m_fd, data, size_t(left));
             if (n < 0 && errno == EINTR) continue;
@@ -53,7 +63,6 @@ public:
         }
     }
 
-private:
     int m_fd;
     QMutex m_mutex;
 };
@@ -65,24 +74,117 @@ Message make(Type type)
     return m;
 }
 
+// 读标准输入单独一个线程：主程序一退出这边马上就知道，哪怕正识别到一半
+[[noreturn]] void serve(QCoreApplication& app, Output& out, const std::function<void(const Message&)>& handle)
+{
+    out.send(make(Type::Ready));
+    QThread* reader = QThread::create([&app, handle]() {
+        char header[EngineProtocol::kHeaderBytes];
+        while (readExactly(STDIN_FILENO, header, sizeof header)) {
+            quint32 bodySize = 0, audioSize = 0;
+            if (!EngineProtocol::parseLengths(header, &bodySize, &audioSize)) break;
+            QByteArray body(qsizetype(bodySize), Qt::Uninitialized);
+            Message m;
+            if (!readExactly(STDIN_FILENO, body.data(), bodySize) || !EngineProtocol::decodeBody(body, &m)) break;
+            m.audio = QByteArray(qsizetype(audioSize), Qt::Uninitialized);
+            if (audioSize > 0 && !readExactly(STDIN_FILENO, m.audio.data(), audioSize)) break;
+            QMetaObject::invokeMethod(&app, [handle, m = std::move(m)]() { handle(m); }, Qt::QueuedConnection);
+        }
+        leave();
+    });
+    reader->start();
+    app.exec();
+    leave();
 }
 
-int main(int argc, char* argv[])
+// 边录边识别：断句和实时字幕
+[[noreturn]] void runLive(QCoreApplication& app, Output& out)
 {
-    std::signal(SIGPIPE, SIG_IGN);
-    // 标准输出只能走协议：第三方库往里打印一行就会让主程序读不懂，所以换成标准错误
-    const int outFd = ::dup(STDOUT_FILENO);
-    ::dup2(STDERR_FILENO, STDOUT_FILENO);
+    AppConfig config;
+    InProcessLiveSpeech live(config);
 
-    QCoreApplication app(argc, argv);
-    Output out(outFd);
-    Logger::instance().setSink([&out](const QString& level, const QString& text) {
-        Message m = make(Type::Log);
-        m.level = level;
+    // 接收者都是 live：结果和“处理到哪里”按产生的先后回到主线程，主程序据此判断哪些录音不用再留
+    QObject::connect(&live, &InProcessLiveSpeech::detectorReloaded, &live, [&out](bool ok) {
+        Message m = make(Type::DetectorDone);
+        m.ok = ok;
+        out.send(m);
+    });
+    const auto speaking = [&out](bool on) {
+        Message m = make(Type::Speaking);
+        m.ok = on;
+        out.send(m);
+    };
+    QObject::connect(&live, &LiveSpeech::speechStarted, &live, [speaking]() { speaking(true); });
+    QObject::connect(&live, &LiveSpeech::speechEnded, &live, [speaking]() { speaking(false); });
+    const auto sentence = [&out](quint64 id, const QByteArray& pcm, qint64 end) {
+        Message m = make(Type::Sentence);
+        m.id = id;
+        m.position = end;
+        m.audio = pcm;
+        out.send(m);
+    };
+    QObject::connect(&live, &LiveSpeech::sentenceReady, &live,
+                     [sentence](const QByteArray& pcm, qint64 end) { sentence(0, pcm, end); });
+    const auto progress = [&out](Type type, qint64 end) {
+        Message m = make(type);
+        m.position = end;
+        out.send(m);
+    };
+    QObject::connect(&live, &InProcessLiveSpeech::segmented, &live, [progress](qint64 end) { progress(Type::Segmented, end); });
+    QObject::connect(&live, &InProcessLiveSpeech::captioned, &live, [progress](qint64 end) { progress(Type::Captioned, end); });
+    QObject::connect(&live, &LiveSpeech::partialText, &live, [&out](quint64 epoch, const QString& text) {
+        Message m = make(Type::Partial);
+        m.epoch = epoch;
         m.text = text;
         out.send(m);
     });
+    QObject::connect(&live, &LiveSpeech::captionsReady, &live, [&out](const QString& repoId, bool ok) {
+        Message m = make(Type::CaptionDone);
+        m.repoId = repoId;
+        m.ok = ok;
+        out.send(m);
+    });
 
+    serve(app, out, [&](const Message& m) {
+        switch (m.type) {
+        case Type::Detector:
+            live.updateSettings([&config, m]() {
+                config.sherpa.vadPath = m.vadPath;
+                config.audio.voiceThreshold = m.voiceThreshold;
+                config.audio.minRecordMs = m.minRecordMs;
+                config.audio.maxSegmentMs = m.maxSegmentMs;
+            }, m.silenceMs);
+            break;
+        case Type::Audio:
+            live.acceptAudio(m.audio, m.position, m.segment);
+            break;
+        case Type::Finish: {
+            const QList<LiveSpeech::Sentence> rest = live.finishSession();
+            for (const LiveSpeech::Sentence& s : rest) sentence(m.id, s.pcm, s.end);
+            Message done = make(Type::FinishDone);
+            done.id = m.id;
+            out.send(done);
+            break;
+        }
+        case Type::HearsSpeech: {
+            Message heard = make(Type::Heard);
+            heard.id = m.id;
+            heard.ok = live.hearsSpeech(m.audio);
+            out.send(heard);
+            break;
+        }
+        case Type::CaptionLoad: live.loadCaptions(m.repoId, m.threads); break;
+        case Type::CaptionUnload: live.unloadCaptions(false); break;
+        case Type::CaptionRestart: live.restartCaptions(m.epoch); break;
+        case Type::CaptionCut: live.cutCaptions(m.epoch, m.position, m.begin); break;
+        case Type::CaptionFinal: live.setFinalText(m.epoch, m.text); break;
+        default: break;
+        }
+    });
+}
+
+[[noreturn]] void runRecognizer(QCoreApplication& app, Output& out)
+{
     SherpaManager manager;
     manager.pauseIdleTimer();   // 空闲多久该释放由主程序决定，到时候直接结束这个进程
 
@@ -157,25 +259,27 @@ int main(int argc, char* argv[])
         }
     };
 
-    out.send(make(Type::Ready));
+    serve(app, out, handle);
+}
 
-    // 读标准输入单独一个线程：主程序一退出这边马上就知道，哪怕正识别到一半
-    QThread* reader = QThread::create([&app, handle]() {
-        char header[EngineProtocol::kHeaderBytes];
-        while (readExactly(STDIN_FILENO, header, sizeof header)) {
-            quint32 bodySize = 0, audioSize = 0;
-            if (!EngineProtocol::parseLengths(header, &bodySize, &audioSize)) break;
-            QByteArray body(qsizetype(bodySize), Qt::Uninitialized);
-            Message m;
-            if (!readExactly(STDIN_FILENO, body.data(), bodySize) || !EngineProtocol::decodeBody(body, &m)) break;
-            m.audio = QByteArray(qsizetype(audioSize), Qt::Uninitialized);
-            if (audioSize > 0 && !readExactly(STDIN_FILENO, m.audio.data(), audioSize)) break;
-            QMetaObject::invokeMethod(&app, [handle, m = std::move(m)]() { handle(m); }, Qt::QueuedConnection);
-        }
-        leave();
+}
+
+int main(int argc, char* argv[])
+{
+    std::signal(SIGPIPE, SIG_IGN);
+    // 标准输出只能走协议：第三方库往里打印一行就会让主程序读不懂，所以换成标准错误
+    const int outFd = ::dup(STDOUT_FILENO);
+    ::dup2(STDERR_FILENO, STDOUT_FILENO);
+
+    QCoreApplication app(argc, argv);
+    Output out(outFd);
+    Logger::instance().setSink([&out](const QString& level, const QString& text) {
+        Message m = make(Type::Log);
+        m.level = level;
+        m.text = text;
+        out.send(m);
     });
-    reader->start();
 
-    app.exec();
-    leave();
+    if (app.arguments().contains(QStringLiteral("--live"))) runLive(app, out);
+    runRecognizer(app, out);
 }

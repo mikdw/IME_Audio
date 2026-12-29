@@ -14,7 +14,7 @@ struct AppConfig;
 // 一帧 = 两个 32 位小端长度（消息长度、音频长度）+ 消息 + 音频。音频单独放在后面，不必为它多复制一遍。
 namespace EngineProtocol {
 
-constexpr int kVersion = 1;
+constexpr int kVersion = 2;
 constexpr int kHeaderBytes = 8;
 constexpr quint32 kMaxBody = 16u * 1024 * 1024;
 constexpr quint32 kMaxAudio = 0x7fffffffu;
@@ -24,6 +24,15 @@ enum class Type : quint8 {
     Load = 1,
     Transcribe,
     Ping,
+    Detector,          // 断句设置，收到就（重新）建检测器
+    Audio,
+    Finish,
+    HearsSpeech,
+    CaptionLoad,
+    CaptionUnload,
+    CaptionRestart,
+    CaptionCut,
+    CaptionFinal,
     // 引擎 → 主程序
     Ready = 64,
     Pong,
@@ -35,6 +44,15 @@ enum class Type : quint8 {
     LoadDone,
     Progress,
     Result,
+    DetectorDone,
+    Speaking,
+    Sentence,          // id 非 0：回应同号的 Finish，录音停止时手里剩下的
+    FinishDone,
+    Heard,
+    Segmented,         // 到 position 为止的音频断句处理完了
+    Captioned,
+    CaptionDone,
+    Partial,
 };
 
 struct Message {
@@ -55,6 +73,13 @@ struct Message {
     int sampleRate = 0;
     std::optional<QString> utteranceHotwords;
     QByteArray audio;
+
+    // 边录边识别（引擎以 --live 启动时）
+    qint64 position = 0;               // Audio 第一个采样；Sentence、CaptionCut、Segmented、Captioned 的结束处
+    qint64 begin = 0;                  // CaptionCut：那一句音频的开头
+    quint64 epoch = 0;
+    bool segment = false;              // Audio：要不要断句
+    int silenceMs = 0, minRecordMs = 0, maxSegmentMs = 0;
 
     // 结果。ok：Result 是否识别成功；LoadDone 是否有模型可用；PunctChecked 标点模型能不能用
     bool ok = false;

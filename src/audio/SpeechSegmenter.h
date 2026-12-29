@@ -36,7 +36,7 @@ public:
 public slots:
     // position：这一块第一个采样在整个录音过程中的绝对位置（单调递增，跨会话不归零）
     void processChunk(const QByteArray chunk, qint64 position);
-    void reloadDetector();
+    bool reloadDetector();
     // 流式识别的进度：新出的词，以及文字已确定到的位置
     void onStreamProgress(const QList<StreamWord>& words, qint64 front);
 
