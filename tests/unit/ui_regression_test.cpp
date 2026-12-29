@@ -1547,6 +1547,24 @@ TEST(TranscriptLineDelegateTest, RememberedRowHeightFollowsWidthFontAndText) {
     EXPECT_LT(height(view, kept), narrow);
 }
 
+TEST(TranscriptLineDelegateTest, TagSpaceFollowsTheFont) {
+    TranscriptLineModel model;
+    model.add("tagged", QTime::currentTime(), {}, {}, "en");
+    QListView view;
+    view.setModel(&model);
+    view.resize(700, 400);
+    TranscriptLineDelegate kept(&view);
+    const auto left = [&](const TranscriptLineDelegate& d) { return d.sideRect(QRect(0, 0, 700, 60), false, model.index(0, 0)).left(); };
+    const int small = left(kept);
+    EXPECT_EQ(left(kept), small);
+    QFont font = view.font();
+    font.setPixelSize(40);
+    view.setFont(font);
+    EXPECT_GT(left(kept), small);
+    TranscriptLineDelegate fresh(&view);
+    EXPECT_EQ(left(kept), left(fresh));
+}
+
 TEST(OverlayHistory, LineSeparatorsAndTabsDoNotReachTheRows) {
     TranscriptLineModel model;
     for (const ushort c : { 0x2028, 0x2029, 0x0085, 0x000B, 0x000C, 0x0009 }) {

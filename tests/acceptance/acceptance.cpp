@@ -141,7 +141,20 @@ private:
     QByteArray audio;
     qsizetype audioPos = 0;
 
-    void quit() { w->onQuitApplication(); }
+    void quit()
+    {
+        say(QString("quit-at %1").arg(QDateTime::currentMSecsSinceEpoch()));   // 脚本据此量退出用了多久
+        w->onQuitApplication();
+    }
+
+    static qint64 bytesUnder(const QString& path)
+    {
+        if (QFileInfo(path).isFile()) return QFileInfo(path).size();
+        qint64 sum = 0;
+        QDirIterator it(path, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        while (it.hasNext()) sum += it.nextFileInfo().size();
+        return sum;
+    }
 
     QMessageBox* crashNotice() const
     {
@@ -182,14 +195,19 @@ private:
     void quitDuring(const QString& what)
     {
         const int delay = env("DELAY").toInt();
+        std::function<bool()> underway = [] { return true; };   // 要打断的事真的在进行
         if (what == "extract") {
             auto* queue = new TaskQueueManager(w);
             queue->addTask(new ExtractTask(env("ARCHIVE"), AppPaths::sherpaRoot() + "/quit_test"));
+            underway = [] { return bytesUnder(AppPaths::sherpaRoot() + "/quit_test") > 0; };
         } else if (what == "download") {
             (new Downloader(w->m_networkManager, w))->start(QUrl(env("URL")), AppPaths::toolsDir() + "/quit_test.bin");
+            underway = [] { return bytesUnder(AppPaths::toolsDir() + "/quit_test.bin.part") > 0; };
         } else if (what == "file") {
-            w->m_fileWidget->addFiles({ env("AUDIO") });
+            until([&] { return w->m_sherpaManager->isModelLoaded(); }, 60000);
+            w->m_fileWidget->addFiles(env("FILES").split(QLatin1Char(':')));
             w->m_fileWidget->transcribeClicked();
+            underway = [this] { return w->m_fileWidget->isBusy() && static_cast<EngineFileAudio*>(w->m_fileWidget->m_pipeline->m_audio)->enginePid() > 0; };
         } else if (what == "record") {
             if (!startRecording()) return;
         } else if (what == "crash" || what == "hang") {
@@ -199,6 +217,7 @@ private:
                 QThread::sleep(60);
             });
         }
+        if (!until(underway, 20000)) say("NOTHING TO INTERRUPT");
         QElapsedTimer timer;
         timer.start();
         while (timer.elapsed() < delay) {
@@ -244,16 +263,19 @@ private:
         QObject::connect(w->m_recorderService, &AudioRecorderService::errorOccurred, w,
                          [](const QString& title, const QString& cause) { say("notice " + title + ": " + cause); });
         if (!startRecording()) return quit();
-        const int steps = int(audio.size() / 3200);
+        const int steps = 2 * int(audio.size() / 3200);
+        // 卡住要等超时才发现，按原速放才来得及在录音途中恢复
+        const int pace = fault == "hang-live" ? 100 : 33;
         for (int i = 0; i < steps; ++i) {
             feed();
-            if (i == steps / 3) {
+            if (i == steps / 6) {
                 if (fault == "kill-live") kill(liveEngine()->enginePid(), SIGKILL);
                 if (fault == "hang-live") kill(liveEngine()->enginePid(), SIGSTOP);
                 if (fault == "kill-recognizer") kill(recognizer()->enginePid(), SIGKILL);
             }
-            spin(33);
+            spin(pace);
         }
+        say("stopping");
         w->m_workflow->stop();
         if (!until([&] { return w->m_workflow->state() == WorkflowState::Idle; }, 60000)) say("NEVER FINISHED");
         spin(500);
@@ -300,7 +322,7 @@ private:
         TranscriptLineModel lines;
         for (int i = 0; i < count; ++i)
             lines.add(QString("This is sentence number %1 of a long meeting with a usual length").arg(i), QTime::currentTime(),
-                      QStringLiteral("这是一场很长的会议里的第几句话，长度和平常差不多"));
+                      QStringLiteral("这是一场很长的会议里的第 %1 句话，长度和平常差不多").arg(i), {}, QStringLiteral("en"));
         page->m_model->restore(lines.serialize());
     }
 
@@ -346,7 +368,7 @@ private:
         beat.start();
         for (qint64 i = 1; i <= steps; ++i) {
             feed();
-            if (i % killEvery == 0) {
+            if (i % killEvery == killEvery / 2) {   // 和记录错开，刚重启的引擎内存还没涨起来
                 const bool speech = ++kills % 2;
                 kill(speech ? liveEngine()->enginePid() : recognizer()->enginePid(), SIGKILL);
             }

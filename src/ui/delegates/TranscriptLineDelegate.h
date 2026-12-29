@@ -39,6 +39,8 @@ public:
     QSize sizeHint(const QStyleOptionViewItem& opt, const QModelIndex& index) const override;
     void paint(QPainter* p, const QStyleOptionViewItem& opt, const QModelIndex& index) const override;
 
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     // 文字区先扣掉左侧选行栏，再平分成原文、译文两栏
     QRect gutterRect(const QRect& row) const;
@@ -68,4 +70,6 @@ private:
     mutable QFont m_measureFont;
     mutable QHash<QPair<QString, int>, int> m_heights;   // 普通样式：文字和宽度 → 高度
     mutable QFont m_heightFont;
+    mutable int m_tagWidth = -1;
+    mutable QFont m_tagWidthFont;
 };

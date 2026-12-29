@@ -65,6 +65,14 @@ TranscriptLineDelegate::TranscriptLineDelegate(QListView* view)
     : QStyledItemDelegate(view)
     , m_view(view)
 {
+    view->installEventFilter(this);
+}
+
+bool TranscriptLineDelegate::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched != m_view) return QStyledItemDelegate::eventFilter(watched, event);
+    if (event->type() == QEvent::LanguageChange) m_tagWidth = -1;   // 标签的文字随界面语言变
+    return false;
 }
 
 int TranscriptLineDelegate::padY() const
@@ -94,12 +102,16 @@ QRect TranscriptLineDelegate::textRect(const QRect& row) const
 int TranscriptLineDelegate::tagWidth(const QModelIndex& index) const
 {
     if (index.data(TranscriptLineModel::LanguageRole).toString().isEmpty()) return 0;
+    // 量行高时每行都要问，记下来
+    if (m_tagWidth >= 0 && m_view->font() == m_tagWidthFont) return m_tagWidth;
+    m_tagWidthFont = m_view->font();
     // 四种语言按最宽的那个留位，各行的原文才能对齐
     const QFontMetrics fm(tagFont(m_view->font()));
     int widest = 0;
     for (const char* code : { "zh", "en", "tl", "hi" })
         widest = qMax(widest, fm.horizontalAdvance(languageTag(QLatin1String(code))));
-    return widest + 2 * kTagPadX + kTagGap;
+    m_tagWidth = widest + 2 * kTagPadX + kTagGap;
+    return m_tagWidth;
 }
 
 void TranscriptLineDelegate::drawTag(QPainter* p, const QRect& original, const QModelIndex& index, const QPalette& pal) const
@@ -157,7 +169,9 @@ int TranscriptLineDelegate::textHeight(int width, const QString& text) const
 {
     if (!m_compactPalette) {
         // 每加一句列表都要重问所有行的高度，不记下来的话几千行的稿子每句都会卡住界面
-        if (m_view->font() != m_heightFont || m_heights.size() > kMaxCachedTexts) {
+        // 上限跟着稿子走（每行原文、译文各一条，留一倍余量），否则超长的稿子每次都整个清空
+        const int rows = m_view->model() ? m_view->model()->rowCount() : 0;
+        if (m_view->font() != m_heightFont || m_heights.size() > qMax(kMaxCachedTexts, rows * 4)) {
             m_heightFont = m_view->font();
             m_heights.clear();
         }
