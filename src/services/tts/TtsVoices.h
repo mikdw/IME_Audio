@@ -17,4 +17,6 @@ const QList<TtsVoice>& all();
 QString languageName(const QString& code); 
 QString downloadUrl(const TtsVoice& voice);
 QString sampleText(const QString& code);  
+// 音色文件坏了时告诉用户怎么重新下载。音色列表只列当前朗读语言的，不在列表里时给出 switchToLanguage
+QString damagedCause(const TtsVoice& voice, const QString& switchToLanguage = {});
 }

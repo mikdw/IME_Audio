@@ -59,6 +59,8 @@ private:
     void refreshDevices();
     void updateVoiceState();
     int currentVoiceIndex() const;
+    // 文件在，而且没有发现坏了
+    bool isVoiceUsable(const QString& id) const;
     QString voiceLabel(const TtsVoice& voice) const;
 
     void speak(const QString& text, qint64 tag = -1, QString id = {});
@@ -68,6 +70,8 @@ private:
     void playNext();
     void releaseSink();
     void fail(const QString& cause, qint64 tag = -1);
+    void onVoiceDamaged(qint64 tag, const QString& modelDir);
+    void markVoice(const QString& id, bool damaged);
 
     SherpaTtsEngine* m_engine = nullptr;
     TtsVoiceInstaller* m_installer = nullptr;
