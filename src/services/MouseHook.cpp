@@ -22,10 +22,13 @@ void dispatch(uiohook_event* const event)
 
     MouseHook* hook = g_hook.load();
     if (!hook) return;
-    QMetaObject::invokeMethod(hook, [hook, pressed, button]() {
-        if (pressed) emit hook->buttonPressed(button);
-        else emit hook->buttonReleased(button);
-    }, Qt::QueuedConnection);
+    // 异常不能穿过 libuiohook 的 C 代码
+    Background::guarded("mouse button", [&]() {
+        QMetaObject::invokeMethod(hook, [hook, pressed, button]() {
+            if (pressed) emit hook->buttonPressed(button);
+            else emit hook->buttonReleased(button);
+        }, Qt::QueuedConnection);
+    });
 }
 }
 

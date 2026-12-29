@@ -146,6 +146,11 @@ void InProcessLiveSpeech::loadScorer(const QString& modelDir)
             m_scorer = scorer;
             emit scorerLoaded(scorer != nullptr);
         }, Qt::QueuedConnection);
+    }, [this]() {
+        QMetaObject::invokeMethod(this, [this]() {
+            m_scorerLoading = false;
+            emit scorerLoaded(false);
+        }, Qt::QueuedConnection);
     });
 }
 

@@ -45,6 +45,10 @@ void reportCurrentException(const char* name)
         } catch (...) {
         }
         LOG_ERROR(QString("Background task failed: %1: %2").arg(QLatin1String(name), what));
+    } catch (...) {
+    }
+    // 单独一段：日志没写成也要通知到，引擎靠它结束自己
+    try {
         FailureHandler handler;
         {
             QMutexLocker lock(&s_mutex);

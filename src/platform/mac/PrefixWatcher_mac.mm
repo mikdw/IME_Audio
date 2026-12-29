@@ -228,7 +228,10 @@ struct PrefixWatcher::Impl {
             }
             return event;
         }
-        if (self->onKey(key, CGEventGetFlags(event))) {
+        // 异常不能穿过系统的事件循环：线程提前结束的话，tap 和 runLoop 都没人收拾
+        bool swallow = false;
+        Background::guarded("prefix key", [&]() { swallow = self->onKey(key, CGEventGetFlags(event)); });
+        if (swallow) {
             self->swallowedKey = key;
             return nullptr;
         }

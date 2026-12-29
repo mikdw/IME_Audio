@@ -10,6 +10,7 @@
 #include <vector>
 #include <windows.h>
 
+#include "utils/Background.h"
 #include "utils/Logger.h"
 
 namespace {
@@ -67,7 +68,7 @@ struct PrefixWatcher::Impl {
     void start() {
         if (thread.joinable()) return;
         std::atomic<bool> ready{false};
-        thread = std::thread([this, &ready]() {
+        thread = Background::createNativeThread("prefix watcher", [this, &ready]() {
             threadId = GetCurrentThreadId();
             g_active = this;
             hook = SetWindowsHookExW(WH_KEYBOARD_LL, &Impl::hookProc, GetModuleHandleW(nullptr), 0);

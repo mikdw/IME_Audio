@@ -5,7 +5,7 @@
 #include <vector>
 
 // @brief
-// 用 MDX-Net 模型（UVR-MDX-NET-Voc_FT）从混音里分离人声。同步阻塞，调用方放进 QtConcurrent::run。
+// 用 MDX-Net 模型（UVR-MDX-NET-Voc_FT）从混音里分离人声。同步阻塞，调用方放进 Background::run。
 // useCuda 时优先用 CUDA，GPU 会话建不起来就退回 CPU。模型要求 44.1 kHz 双声道输入。
 namespace MdxSeparator {
 

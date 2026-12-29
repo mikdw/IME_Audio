@@ -6,7 +6,7 @@
 #include <vector>
 
 // @brief 用 FFmpeg（avformat + avcodec + swresample）把音视频文件解成内部统一的 Int16 / 单声道 PCM。
-// QAudioDecoder 逐帧经事件循环交付，1 小时 m4a 要解约 5 分钟；这里在调用线程同步解完（不到 5 秒），调用方放进 QtConcurrent::run。
+// QAudioDecoder 逐帧经事件循环交付，1 小时 m4a 要解约 5 分钟；这里在调用线程同步解完（不到 5 秒），调用方放进 Background::run。
 // 复用 Qt 自带的 FFmpeg（见 cmake/FFmpeg.cmake），找不到时 isAvailable() 为 false，调用方回退 QAudioDecoder。
 namespace AudioFileDecoder {
 

@@ -677,7 +677,8 @@ void SherpaManager::workerLoop()
 
         switch (task.type) {
         case TaskType::Load:
-            loadModel(task.config, task.isReload);
+            // 逐个任务兜底：出错也要给出结果、线程继续干活，否则等结果的和 unloadModel 会一直等下去
+            if (!Background::guarded("load model", [&]() { loadModel(task.config, task.isReload); })) m_isLoaded = false;
             {
                 QMutexLocker locker(&m_queueMutex);
                 --m_loadsInFlight;
@@ -687,7 +688,10 @@ void SherpaManager::workerLoop()
             break;
         case TaskType::Transcribe: {
             QString text, error, language;
-            bool success = transcribeSync(std::move(task.pcmData), task.sampleRate, task.hotwords, &text, &error, &language);
+            bool success = false;
+            if (!Background::guarded("transcribe", [&]() {
+                    success = transcribeSync(std::move(task.pcmData), task.sampleRate, task.hotwords, &text, &error, &language);
+                })) error = QStringLiteral("识别时程序内部出错");
 
             emit utteranceTranscribed(success, text, error, success ? language : QString());
             break;

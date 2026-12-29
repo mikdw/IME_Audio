@@ -88,7 +88,7 @@ Message make(Type type)
 [[noreturn]] void serve(QCoreApplication& app, Output& out, const std::function<void(const Message&)>& handle)
 {
     out.send(make(Type::Ready));
-    QThread* reader = QThread::create([&app, handle]() {
+    QThread* reader = Background::createThread("reader", [&app, handle]() {
         char header[EngineProtocol::kHeaderBytes];
         while (readExactly(STDIN_FILENO, header, sizeof header)) {
             quint32 bodySize = 0, audioSize = 0;

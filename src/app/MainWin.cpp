@@ -36,7 +36,6 @@
 #include "services/interfaces/live_speech.h"
 #include "services/eou/EouModelManager.h"
 #include <QFutureWatcher>
-#include <QtConcurrent/QtConcurrentRun>
 #include "services/TranscriptionService.h"
 #include "services/TextPolishService.h"
 #include "services/TranslationService.h"

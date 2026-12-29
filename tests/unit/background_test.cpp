@@ -15,6 +15,7 @@
 
 #include "pump_until.h"
 #include "utils/Background.h"
+#include "utils/Logger.h"
 #include "utils/ProcessManager.h"
 
 namespace {
@@ -57,6 +58,25 @@ TEST_F(BackgroundTest, NonStandardExceptionsAreCaughtToo)
     thread->start();
     EXPECT_TRUE(thread->wait(5000));
     EXPECT_EQ(failures, 4);
+}
+
+// 日志写不成（比如内存不够）时也要通知到：引擎靠这个结束自己
+TEST_F(BackgroundTest, FailureIsReportedEvenIfLoggingThrows)
+{
+    Logger::instance().setSink([](const QString&, const QString&) { throw std::bad_alloc(); });
+    EXPECT_FALSE(Background::guarded("test", [] { throw std::bad_alloc(); }));
+    Logger::instance().setSink({});
+    EXPECT_EQ(failures, 1);
+}
+
+TEST_F(BackgroundTest, WhoeverWaitsForAPostedTaskIsTold)
+{
+    QThreadPool pool;
+    std::atomic_int told{ 0 };
+    Background::post("test", pool, [] {}, [&] { ++told; });
+    Background::post("test", pool, [] { throw 1; }, [&] { ++told; });
+    pool.waitForDone();
+    EXPECT_EQ(told, 1);
 }
 
 class ThrowingTask : public BaseTask {
@@ -115,26 +135,43 @@ TEST_F(BackgroundTest, StopThreadsInterruptsAndGivesUpOnTime)
 // 新功能绕过统一入口起后台任务时，在这里拦下来
 TEST(BackgroundEntryTest, NobodyStartsThreadsDirectly)
 {
-    static const QRegularExpression direct(QStringLiteral(
-        R"(QtConcurrent::|std::thread\s*\(|std::jthread|std::async|QThread::create|new\s+QThread\b|pthread_create|dispatch_async|[pP]ool(\(\)|\w*)?(\.|->)start\s*\(|globalInstance\(\)->start)"));
-    // 只在 Windows / Linux 上用到的平台代码不在这次的范围里
+    const auto bypasses = [](const QString& raw) {
+        static const QRegularExpression direct(QStringLiteral(
+            R"(\bQtConcurrent\b|\bstd::(jthread|async)\b|\bstd::thread\b(?!\s+(\w*[tT]hread)?\s*;|::)|QThread::create|\bnew\s*(\([^)]*\)\s*)?QThread\b)"
+            R"(|<\s*QThread\s*>\s*\(|\bQThread\s+\w+\s*[;({]|:\s*public\s+(QThread|QRunnable)\b|\btryStart\s*\(|QtFuture::Launch|NSThread|NSOperationQueue)"
+            R"(|pthread_create|dispatch_\w*(async|after)|[pP]ool(\(\)|\w*)?(\.|->)start\s*\(|globalInstance\(\)->start)"));
+        QString line = raw;
+        line.remove(QRegularExpression(QStringLiteral(R"("(\\.|[^"\\])*")")));   // 字符串里的 // 不是注释
+        if (const auto comment = line.indexOf("//"); comment >= 0) line.truncate(comment);
+        return line.contains(direct);
+    };
+    for (const char* bad : { "std::thread t([]{});", "std::thread{work}.detach();", "std::vector<std::thread> all;", "class W : public QThread {",
+                             "QThread m_thread;", "auto t = std::make_unique<QThread>();", "new (std::nothrow) QThread", "QThread::create(f)",
+                             "pool.tryStart(f);", "m_pool.start(f);", "dispatch_after(t, q, b);", "QtConcurrent::run(f);",
+                             "open(\"https://x\"); std::async(f);" })
+        EXPECT_TRUE(bypasses(bad)) << bad;
+    for (const char* good : { "std::thread m_thread;", "std::thread thread;", "QThread* t = nullptr;", "std::this_thread::yield();",
+                              "QThread::msleep(5);", "#include <QThread>", "m_timer->start();", "// std::thread t(f);" })
+        EXPECT_FALSE(bypasses(good)) << good;
     static const QStringList allowed{ "src/utils/Background.h", "src/utils/Background.cpp" };
     QStringList found;
     const QDir root(IME_AUDIO_SOURCE_DIR);
-    QDirIterator it(root.filePath("src"), { "*.cpp", "*.h", "*.mm" }, QDir::Files, QDirIterator::Subdirectories);
+    QStringList paths;
+    for (const char* top : { "src", "tools/ime_engine" }) {
+        QDirIterator it(root.filePath(top), { "*.cpp", "*.h", "*.mm" }, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) paths << root.relativeFilePath(it.next());
+    }
     int scanned = 0;
-    while (it.hasNext()) {
-        const QString path = root.relativeFilePath(it.next());
-        if (allowed.contains(path) || path.startsWith("src/platform/win/") || path.startsWith("src/platform/linux/")) continue;
+    for (const QString& path : std::as_const(paths)) {
+        if (allowed.contains(path)) continue;
         QFile file(root.filePath(path));
         ASSERT_TRUE(file.open(QIODevice::ReadOnly));
         ++scanned;
         int number = 0;
         for (const QByteArray& raw : file.readAll().split('\n')) {
             ++number;
-            QString line = QString::fromUtf8(raw);
-            if (const auto comment = line.indexOf("//"); comment >= 0) line.truncate(comment);
-            if (line.contains(direct)) found << QString("%1:%2 %3").arg(path).arg(number).arg(line.trimmed());
+            const QString line = QString::fromUtf8(raw);
+            if (bypasses(line)) found << QString("%1:%2 %3").arg(path).arg(number).arg(line.trimmed());
         }
     }
     EXPECT_GT(scanned, 200);

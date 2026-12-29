@@ -70,12 +70,12 @@ auto run(const char* name, F work)
     return run(name, QThreadPool::globalInstance(), std::move(work), [] { return std::invoke_result_t<F>{}; });
 }
 
-// 没有返回值，也不用等它
+// 没有返回值。有人在等它的结果时要给 onFailure，出错时告诉对方
 template <typename F>
-void post(const char* name, QThreadPool& pool, F work)
+void post(const char* name, QThreadPool& pool, F work, std::function<void()> onFailure = {})
 {
-    pool.start([name, work = std::move(work)]() mutable {
-        guarded(name, work);
+    pool.start([name, work = std::move(work), onFailure = std::move(onFailure)]() mutable {
+        if (!guarded(name, work) && onFailure) guarded(name, onFailure);
     });
 }
 

@@ -39,7 +39,8 @@ SherpaTtsEngine::~SherpaTtsEngine()
 void SherpaTtsEngine::synthesize(const Request& request)
 {
     const quint64 generation = m_generation.load();
-    Background::post("speak", m_pool, [this, request, generation]() { run(request, generation); });
+    Background::post("speak", m_pool, [this, request, generation]() { run(request, generation); },
+                     [this, tag = request.tag]() { emit failed(tag, QStringLiteral("合成时程序内部出错")); });
 }
 
 void SherpaTtsEngine::cancel()
