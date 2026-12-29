@@ -59,6 +59,10 @@ class Box:
             if name == SENSE or "streaming-zipformer-en" in name:
                 subprocess.run(["cp", "-cR", os.path.join(models, name), os.path.join(self.data, "sherpa/models/")], check=True)
         built = os.path.join(ROOT, "app/ImeAudio.app/Contents")
+        # 「这句说完没有」的模型：有就带上，验收不联网，不会自己下载
+        eou = os.path.join(models, "../../eou")
+        if os.path.isdir(eou):
+            subprocess.run(["cp", "-cR", os.path.realpath(eou), self.data + "/"], check=True)
         shutil.copy(os.path.join(build, "tests/acceptance", APP), self.exe)
         for helper in ("ime_engine", "translate_worker"):
             source = os.path.join(built, "MacOS", helper)
@@ -460,6 +464,10 @@ def main():
     try:
         if not args.no_build and not step("build", lambda: build(args.build)):
             sys.exit(1)
+        # 平时编译不会更新验收程序；跑着旧的会得出错误结论
+        ours, theirs = (os.path.join(*p) for p in ((args.build, "tests/acceptance", APP), (ROOT, "app/ImeAudio.app/Contents/MacOS/ImeAudio")))
+        if not os.path.exists(ours) or os.path.getmtime(ours) < os.path.getmtime(theirs):
+            sys.exit("the acceptance program is older than the app, run without --no-build")
         if not os.path.isdir(os.path.join(args.models, SENSE)):
             sys.exit(f"SenseVoice is not installed in {args.models}")
         box = Box(folder, args.build, args.models)

@@ -399,8 +399,19 @@ void start()
     _exit(9);
 }
 
+// 软件会自己查更新、下载断句模型；验收不联网，只放行本机的假服务器
+class OnlyLocalhost : public QNetworkProxyFactory {
+public:
+    QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery& query) override
+    {
+        if (query.peerHostName() == QLatin1String("127.0.0.1")) return { QNetworkProxy(QNetworkProxy::NoProxy) };
+        return { QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), 9) };   // 没有人听的端口
+    }
+};
+
 void scheduleStart()
 {
+    QNetworkProxyFactory::setApplicationProxyFactory(new OnlyLocalhost);
     if (env("ACCEPT") != "prepare") QTimer::singleShot(300, qApp, start);
 }
 Q_COREAPP_STARTUP_FUNCTION(scheduleStart)
