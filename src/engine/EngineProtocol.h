@@ -14,7 +14,7 @@ struct AppConfig;
 // 一帧 = 两个 32 位小端长度（消息长度、音频长度）+ 消息 + 音频。音频单独放在后面，不必为它多复制一遍。
 namespace EngineProtocol {
 
-constexpr int kVersion = 2;
+constexpr int kVersion = 3;
 constexpr int kHeaderBytes = 8;
 constexpr quint32 kMaxBody = 16u * 1024 * 1024;
 constexpr quint32 kMaxAudio = 0x7fffffffu;
@@ -33,6 +33,9 @@ enum class Type : quint8 {
     CaptionRestart,
     CaptionCut,
     CaptionFinal,
+    ScorerLoad,
+    Score,
+    FileJob,
     // 引擎 → 主程序
     Ready = 64,
     Pong,
@@ -53,6 +56,12 @@ enum class Type : quint8 {
     Captioned,
     CaptionDone,
     Partial,
+    ScorerDone,
+    Scored,
+    FileProgress,
+    FileVocals,
+    FileSegment,       // 说话的部分从 begin 到 position
+    FileDone,
 };
 
 struct Message {
@@ -80,6 +89,13 @@ struct Message {
     quint64 epoch = 0;
     bool segment = false;              // Audio：要不要断句
     int silenceMs = 0, minRecordMs = 0, maxSegmentMs = 0;
+
+    float score = -1;                  // Scored：这句说完了的概率
+
+    // 文件转录（引擎以 --file 启动时）。ScorerLoad 的模型目录也用 modelPath
+    QString path, modelPath, vocalsPath;
+    bool separate = false;
+    int stage = 0, done = 0, total = 0;
 
     // 结果。ok：Result 是否识别成功；LoadDone 是否有模型可用；PunctChecked 标点模型能不能用
     bool ok = false;

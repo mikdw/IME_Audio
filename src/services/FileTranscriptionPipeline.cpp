@@ -8,37 +8,35 @@
 #include <QDir>
 #include <QUrl>
 #include <QUuid>
-#include <QtConcurrent/QtConcurrentRun>
 #include <utility>
-#include <vector>
 
 #include "services/TranscriptionService.h"
-#include "audio/separation/MdxSeparator.h"
+#include "audio/VadModelPath.h"
 #include "installers/CudaPlatform.h"
 #include "services/media/SeparationModelManager.h"
 #include "services/media/YtDlpManager.h"
 #include "services/interfaces/local_recognizer.h"
-#include "sherpa/SherpaConfig.h"
 #include "utils/AppPaths.h"
 #include "utils/Logger.h"
 #include "translation/LanguageRouting.h"
-#include "cxx-api.h"
 
 namespace {
-constexpr int kSampleRate = 16000;
-constexpr float kMaxSegmentSec = 30.0f;
+constexpr int kSampleRate = FileAudio::kSampleRate;
 }
 
 FileTranscriptionPipeline::FileTranscriptionPipeline(QNetworkAccessManager* networkManager,
                                                      TranscriptionService* transcription,
                                                      LocalRecognizer* sherpa,
+                                                     FileAudio* audio,
                                                      QObject* parent)
     : QObject(parent)
     , m_transcription(transcription)
     , m_sherpa(sherpa)
+    , m_audio(audio)
     , m_downloader(new YtDlpManager(networkManager, this))
     , m_separationModel(new SeparationModelManager(networkManager, this))
 {
+    m_audio->setParent(this);
     // 上次异常退出残留的人声文件已没有任务引用
     QDir(AppPaths::separatedDir()).removeRecursively();
 
@@ -54,24 +52,22 @@ FileTranscriptionPipeline::FileTranscriptionPipeline(QNetworkAccessManager* netw
         if (m_active && !m_cancelled) setState(State::DownloadingModel, percent, 100);
     });
     connect(m_separationModel, &SeparationModelManager::ready, this, [this]() {
-        if (m_active && !m_cancelled) startSeparateDecode();
+        if (m_active && !m_cancelled) prepareAudio();
     });
     connect(m_separationModel, &SeparationModelManager::failed, this, [this](const QString& error) {
         if (m_active && !m_cancelled) finish(Outcome::Failed, error);
     });
 
-    connect(&m_decodeWatcher, &QFutureWatcher<AudioFileDecoder::Result>::finished,
-            this, &FileTranscriptionPipeline::onFileDecoded);
-    connect(&m_segmentationWatcher, &QFutureWatcher<SegmentationResult>::finished,
-            this, &FileTranscriptionPipeline::onSegmentsReady);
+    connect(m_audio, &FileAudio::progressed, this, &FileTranscriptionPipeline::onAudioProgress);
+    connect(m_audio, &FileAudio::vocalsReady, this, [this]() { m_vocalsReady = true; });
+    connect(m_audio, &FileAudio::finished, this, &FileTranscriptionPipeline::onAudioReady);
     connect(m_transcription, &TranscriptionService::fileSegmentFinished,
             this, &FileTranscriptionPipeline::onSegmentFinished);
 }
 
 FileTranscriptionPipeline::~FileTranscriptionPipeline()
 {
-    if (m_decodeCancel) *m_decodeCancel = true;
-    m_decodeWatcher.waitForFinished();
+    delete m_audio;   // 先停下来，它可能正往下面的目录里写文件
     QDir(AppPaths::separatedDir()).removeRecursively();
 }
 
@@ -114,10 +110,12 @@ bool FileTranscriptionPipeline::start(const Job& job)
     m_segments.clear();
     m_nextSegment = 0;
     m_cueCount = 0;
+    m_skippedCount = 0;
     m_vocalsPath.clear();
+    m_vocalsReady = false;
 
     if (job.separateVocals) {
-        if (!AudioFileDecoder::isAvailable()) {
+        if (!canSeparate()) {
             m_active = false;
             return false;
         }
@@ -126,73 +124,38 @@ bool FileTranscriptionPipeline::start(const Job& job)
         return true;
     }
     setState(State::Decoding);
-    startDecode();
+    if (m_audio->canDecode()) prepareAudio();
+    else startQtDecode();
     return true;
 }
 
-void FileTranscriptionPipeline::startDecode()
+bool FileTranscriptionPipeline::canSeparate() const
 {
-    if (!AudioFileDecoder::isAvailable()) {
-        startQtDecode();
-        return;
-    }
-
-    m_decodeCancel = std::make_shared<std::atomic_bool>(false);
-    const QString path = m_job.path;
-    const auto cancelFlag = m_decodeCancel;
-    m_decodeWatcher.setFuture(QtConcurrent::run([path, cancelFlag]() {
-        return AudioFileDecoder::decode(path, kSampleRate, cancelFlag.get());
-    }));
+    return m_audio->canDecode();
 }
 
-void FileTranscriptionPipeline::startSeparateDecode()
+// 解码、分离人声、切段一次做完，见 FileAudio
+void FileTranscriptionPipeline::prepareAudio(const QByteArray& pcm)
 {
-    setState(State::Separating, 0, 0);
-    QDir().mkpath(AppPaths::separatedDir());
-    m_vocalsPath = QDir(AppPaths::separatedDir())
-                       .absoluteFilePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + QStringLiteral(".wav"));
-
-    m_decodeCancel = std::make_shared<std::atomic_bool>(false);
-    const QString path = m_job.path;
-    const QString vocalsPath = m_vocalsPath;
-    const QString modelPath = SeparationModelManager::modelPath();
-    const int threads = m_job.config.sherpa.threads;
-    // useGpu 已由 GpuRuntime 校正过：CUDA 环境没装好时不会为真
-    const bool useCuda = m_job.config.sherpa.useGpu && cudaPlatformSpec().detectable;
-    const auto cancelFlag = m_decodeCancel;
-    QPointer<FileTranscriptionPipeline> self(this);
-
-    // 解码 → 分离 → 写 WAV → 把人声降采样成转录用的 16 kHz 单声道。
-    // 全程在一个后台任务里完成，之后与普通文件走同一条路径
-    m_decodeWatcher.setFuture(QtConcurrent::run([=]() -> AudioFileDecoder::Result {
-        constexpr double kMaxSeparateSec = 90 * 60;   // 双声道浮点 + 人声两份，限制内存占用
-        AudioFileDecoder::StereoResult decoded =
-            AudioFileDecoder::decodeStereo(path, MdxSeparator::kSampleRate, cancelFlag.get());
-        if (!decoded.error.isEmpty()) return {{}, decoded.error};
-        if (double(decoded.left.size()) / MdxSeparator::kSampleRate > kMaxSeparateSec) {
-            LOG_WARN("Vocal separation skipped: audio longer than 90 minutes");
-            return {{}, QStringLiteral("音频超过 90 分钟，无法分离人声")};
-        }
-
-        MdxSeparator::Stereo mix{std::move(decoded.left), std::move(decoded.right)};
-        MdxSeparator::Result separated = MdxSeparator::separateVocals(
-            modelPath, mix, threads, useCuda, cancelFlag.get(), [self](int done, int total) {
-                QMetaObject::invokeMethod(self.data(), [self, done, total]() {
-                    if (self && self->m_active && !self->m_cancelled)
-                        self->setState(State::Separating, done, total);
-                }, Qt::QueuedConnection);
-            });
-        mix = {};
-        if (!separated.error.isEmpty()) return {{}, separated.error};
-
-        if (!MdxSeparator::writeStereoWav(vocalsPath, separated.vocals, MdxSeparator::kSampleRate)) {
-            QFile::remove(vocalsPath);
-            LOG_WARN(QString("Cannot write separated vocals: %1").arg(vocalsPath));
-            return {{}, QStringLiteral("无法写入分离出的人声文件")};
-        }
-        separated = {};
-        return AudioFileDecoder::decode(vocalsPath, kSampleRate, cancelFlag.get());
-    }));
+    FileAudio::Job job;
+    job.path = m_job.path;
+    job.pcm = pcm;
+    job.vadPath = vadModelPath(m_job.config);
+    job.voiceThreshold = m_job.config.audio.voiceThreshold;
+    if (m_job.separateVocals) {
+        setState(State::Separating, 0, 0);
+        QDir().mkpath(AppPaths::separatedDir());
+        m_vocalsPath = QDir(AppPaths::separatedDir())
+                           .absoluteFilePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + QStringLiteral(".wav"));
+        job.separate = true;
+        job.vocalsPath = m_vocalsPath;
+        job.modelPath = SeparationModelManager::modelPath();
+        job.threads = m_job.config.sherpa.threads;
+        // useGpu 已由 GpuRuntime 校正过：CUDA 环境没装好时不会为真
+        job.useCuda = m_job.config.sherpa.useGpu && cudaPlatformSpec().detectable;
+    }
+    m_preparing = true;
+    m_audio->start(job);
 }
 
 void FileTranscriptionPipeline::startQtDecode()
@@ -244,130 +207,35 @@ void FileTranscriptionPipeline::finishQtDecode()
                      .arg(m_decoder->duration()).arg(m_decoder->source().toString()));
         finish(Outcome::Failed, tr("No audio data decoded"));
     } else {
-        startSegmenting();
+        prepareAudio(std::exchange(m_pcm, {}));
     }
 }
 
-void FileTranscriptionPipeline::onFileDecoded()
+void FileTranscriptionPipeline::onAudioProgress(FileAudio::Stage stage, int done, int total)
 {
-    if (!m_active) return;
-    const AudioFileDecoder::Result result = m_decodeWatcher.result();
-    if (m_cancelled || !result.error.isEmpty()) {
-        // 没成功就不会交给界面，分离出的临时文件在这里清掉
-        if (!m_vocalsPath.isEmpty()) QFile::remove(m_vocalsPath);
-        if (m_cancelled) finish(Outcome::Cancelled);
-        else finish(Outcome::Failed, result.error);
-    } else {
-        m_pcm = result.pcm;
-        if (!m_vocalsPath.isEmpty()) emit vocalsReady(m_job.row, m_vocalsPath);
-        startSegmenting();
-    }
+    if (!m_active || m_cancelled) return;
+    if (stage == FileAudio::Stage::Separating) setState(State::Separating, done, total);
+    else if (stage == FileAudio::Stage::Segmenting && done == 0) setState(State::Segmenting);
 }
 
-void FileTranscriptionPipeline::startSegmenting()
+void FileTranscriptionPipeline::onAudioReady(const QList<FileAudio::Segment>& segments, const QString& error)
 {
-    setState(State::Segmenting);
-    const QByteArray pcm = m_pcm;
-    const AppConfig config = m_job.config;
-    m_segmentationWatcher.setFuture(QtConcurrent::run([pcm, config]() {
-        return segmentByVad(pcm, config);
-    }));
-}
-
-FileTranscriptionPipeline::SegmentationResult
-FileTranscriptionPipeline::segmentByVad(const QByteArray& pcm, const AppConfig& config)
-{
-    SegmentationResult result;
-    QString vadPath = config.sherpa.vadPath;
-    if (!QFile::exists(vadPath)) vadPath = AppPaths::vadModelFile();
-    if (!QFile::exists(vadPath)) {
-        LOG_WARN(QString("VAD model not found: %1").arg(vadPath));
-        result.error = QStringLiteral("VAD 模型缺失，请先下载模型");
-        return result;
+    if (!m_preparing) return;
+    m_preparing = false;
+    if (!m_vocalsPath.isEmpty()) {
+        // 分离成功就交给界面，哪怕后面的步骤失败；没写完的在这里清掉
+        if (m_vocalsReady && !m_cancelled) emit vocalsReady(m_job.row, m_vocalsPath);
+        else QFile::remove(m_vocalsPath);
     }
-
-    try {
-        sherpa_onnx::cxx::VadModelConfig vadConfig;
-        vadConfig.silero_vad.model = vadPath.toStdString();
-        vadConfig.silero_vad.threshold = static_cast<float>(config.audio.voiceThreshold) / 1000;
-        vadConfig.silero_vad.min_silence_duration = 0.5f;
-        vadConfig.silero_vad.min_speech_duration = 0.25f;
-        vadConfig.silero_vad.max_speech_duration = kMaxSegmentSec;
-        vadConfig.sample_rate = kSampleRate;
-
-        auto vad = sherpa_onnx::cxx::VoiceActivityDetector::Create(vadConfig, 60.0f);
-        std::vector<std::pair<int, int>> spans;
-        auto drain = [&]() {
-            while (!vad.IsEmpty()) {
-                const auto segment = vad.Front();
-                spans.emplace_back(segment.start, segment.start + static_cast<int>(segment.samples.size()));
-                vad.Pop();
-            }
-        };
-
-        const auto* samples = reinterpret_cast<const qint16*>(pcm.constData());
-        const int sampleCount = pcm.size() / static_cast<int>(sizeof(qint16));
-        constexpr int kVadBatchSamples = 512 * 8;
-        std::vector<float> buffer(kVadBatchSamples);
-        for (int position = 0; position < sampleCount; position += kVadBatchSamples) {
-            const int count = qMin(kVadBatchSamples, sampleCount - position);
-            for (int i = 0; i < count; ++i)
-                buffer[i] = static_cast<float>(samples[position + i]) / 32768.0f;
-            vad.AcceptWaveform(buffer.data(), count);
-            drain();
-        }
-        vad.Flush();
-        drain();
-
-        constexpr int kMergeGapSamples = kSampleRate;
-        constexpr int kMergeMaxSamples = kSampleRate * 10;
-        std::vector<std::pair<int, int>> merged;
-        for (const auto& span : spans) {
-            if (!merged.empty()
-                && span.first - merged.back().second < kMergeGapSamples
-                && span.second - merged.back().first <= kMergeMaxSamples) {
-                merged.back().second = span.second;
-            } else {
-                merged.push_back(span);
-            }
-        }
-
-        constexpr int kEdgePaddingSamples = kSampleRate * 3 / 10;
-        for (size_t i = 0; i < merged.size(); ++i) {
-            const int lowerBound = i > 0 ? merged[i - 1].second : 0;
-            const int upperBound = i + 1 < merged.size() ? merged[i + 1].first : sampleCount;
-            const int begin = qMax(lowerBound, merged[i].first - kEdgePaddingSamples);
-            const int end = qMin(upperBound, merged[i].second + kEdgePaddingSamples);
-            result.segments.append({
-                pcm.mid(begin * 2, (end - begin) * 2),
-                static_cast<double>(merged[i].first) / kSampleRate,
-                static_cast<double>(merged[i].second) / kSampleRate
-            });
-        }
-    } catch (const std::exception& e) {
-        LOG_WARN(QString("VAD segmentation failed: %1").arg(QString::fromLocal8Bit(e.what())));
-        result.error = QString::fromLocal8Bit(e.what());
-    }
-
-    return result;
-}
-
-void FileTranscriptionPipeline::onSegmentsReady()
-{
-    if (!m_active) return;
     if (m_cancelled) {
         finish(Outcome::Cancelled);
         return;
     }
-
-    const SegmentationResult result = m_segmentationWatcher.result();
-    if (!result.error.isEmpty()) {
-        finish(Outcome::Failed, result.error);
+    if (!error.isEmpty()) {
+        finish(Outcome::Failed, error);
         return;
     }
-
-    m_segments = result.segments;
-    m_pcm.clear();
+    m_segments = segments;
     if (m_segments.isEmpty()) {
         finish(Outcome::NoSpeech);
         return;
@@ -394,7 +262,9 @@ void FileTranscriptionPipeline::transcribeNext()
         return;
     }
     if (m_nextSegment >= m_segments.size()) {
-        finish(m_cueCount == 0 ? Outcome::NoSpeech : Outcome::Done);
+        if (m_cueCount == 0) finish(Outcome::NoSpeech);
+        else if (m_cueCount == m_skippedCount) finish(Outcome::Failed, LocalRecognizer::skippedError());
+        else finish(Outcome::Done);
         return;
     }
 
@@ -411,24 +281,30 @@ void FileTranscriptionPipeline::onSegmentFinished(bool ok, const QString&,
         finish(Outcome::Cancelled);
         return;
     }
-    if (!ok) {
+    if (!ok && error == LocalRecognizer::skippedError()) {
+        // 只有这一段识别不了：在文字里标出来，后面的照常
+        LOG_WARN(QString("File segment %1 skipped: %2").arg(m_nextSegment).arg(m_job.path));
+        ++m_skippedCount;
+        addCue(tr("[Not recognized]"), false);
+    } else if (!ok) {
         finish(Outcome::Failed, error);
         return;
-    }
-
-    const QString text = finalText.trimmed();
-    if (!text.isEmpty()) {
-        const Segment& segment = m_segments.at(m_nextSegment);
-        const SubtitleCue cue{qRound64(segment.startSec * 1000),
-                              qRound64(segment.endSec * 1000), text};
-        emit segmentReady(m_job.row, cue, text);
-        requestTranslation(m_cueCount, text);
-        ++m_cueCount;
+    } else if (const QString text = finalText.trimmed(); !text.isEmpty()) {
+        addCue(text, true);
     }
 
     ++m_nextSegment;
     setState(State::Transcribing, m_nextSegment, m_segments.size());
     transcribeNext();
+}
+
+void FileTranscriptionPipeline::addCue(const QString& text, bool translate)
+{
+    const FileAudio::Segment& segment = m_segments.at(m_nextSegment);
+    const auto ms = [](qint64 samples) { return qRound64(double(samples) * 1000 / kSampleRate); };
+    emit segmentReady(m_job.row, { ms(segment.begin), ms(segment.end), text }, text);
+    if (translate) requestTranslation(m_cueCount, text);
+    ++m_cueCount;
 }
 
 void FileTranscriptionPipeline::requestTranslation(int cue, const QString& text)
@@ -453,7 +329,6 @@ void FileTranscriptionPipeline::cancel()
 {
     if (!m_active || m_cancelled) return;
     m_cancelled = true;
-    if (m_decodeCancel) *m_decodeCancel = true;
 
     if (m_separationModel->isDownloading()) {
         m_separationModel->cancel();
@@ -461,7 +336,9 @@ void FileTranscriptionPipeline::cancel()
     } else if (m_decoder && m_decoder->isDecoding()) {
         m_decoder->stop();
         finish(Outcome::Cancelled);
-    } else if (!m_decodeWatcher.isRunning() && !m_segmentationWatcher.isRunning() && !m_waitingSegment) {
+    } else if (m_preparing) {
+        m_audio->cancel();   // 停下来后在 onAudioReady 里收尾
+    } else if (!m_waitingSegment) {
         finish(Outcome::Cancelled);
     }
 }
@@ -479,7 +356,6 @@ void FileTranscriptionPipeline::finish(Outcome outcome, const QString& error)
     setState(finalState, m_nextSegment, m_segments.size());
     m_active = false;
     if (m_decoder && m_decoder->isDecoding()) m_decoder->stop();
-    if (m_decodeCancel) *m_decodeCancel = true;
     m_waitingSegment = false;
     m_pcm.clear();
     m_segments.clear();

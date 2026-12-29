@@ -2,6 +2,7 @@
 #include <QByteArray>
 #include <QString>
 #include <atomic>
+#include <functional>
 #include <vector>
 
 // @brief 用 FFmpeg（avformat + avcodec + swresample）把音视频文件解成内部统一的 Int16 / 单声道 PCM。
@@ -23,9 +24,12 @@ struct StereoResult {
 
 bool isAvailable();
 
-Result decode(const QString& path, int targetSampleRate, const std::atomic_bool* cancel = nullptr);
+// tick：每读一个包调用一次，表示还在前进
+Result decode(const QString& path, int targetSampleRate, const std::atomic_bool* cancel = nullptr,
+              const std::function<void()>& tick = {});
 
 // 解成指定采样率的双声道 float。单声道源两个声道相同
-StereoResult decodeStereo(const QString& path, int sampleRate, const std::atomic_bool* cancel = nullptr);
+StereoResult decodeStereo(const QString& path, int sampleRate, const std::atomic_bool* cancel = nullptr,
+                          const std::function<void()>& tick = {});
 
 }

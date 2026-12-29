@@ -80,7 +80,7 @@ bool AudioFileDecoder::isAvailable()
 }
 
 AudioFileDecoder::Result AudioFileDecoder::decode(const QString& path, int targetSampleRate,
-                                                  const std::atomic_bool* cancel)
+                                                  const std::atomic_bool* cancel, const std::function<void()>& tick)
 {
     OpenedAudio in = openAudio(path);
     if (!in.error.isEmpty()) return {{}, in.error};
@@ -122,6 +122,7 @@ AudioFileDecoder::Result AudioFileDecoder::decode(const QString& path, int targe
     };
 
     while (av_read_frame(fmt.get(), pkt.get()) >= 0) {
+        if (tick) tick();
         if (cancel && cancel->load()) return {{}, QStringLiteral("已取消")};
         // 个别损坏的包解不出来就跳过，不让整个文件失败
         if (pkt->stream_index == streamIndex && avcodec_send_packet(dec.get(), pkt.get()) == 0)
@@ -137,7 +138,8 @@ AudioFileDecoder::Result AudioFileDecoder::decode(const QString& path, int targe
 }
 
 AudioFileDecoder::StereoResult AudioFileDecoder::decodeStereo(const QString& path, int sampleRate,
-                                                              const std::atomic_bool* cancel)
+                                                              const std::atomic_bool* cancel,
+                                                              const std::function<void()>& tick)
 {
     StereoResult r;
     OpenedAudio in = openAudio(path);
@@ -182,6 +184,7 @@ AudioFileDecoder::StereoResult AudioFileDecoder::decodeStereo(const QString& pat
     };
 
     while (av_read_frame(in.fmt.get(), pkt.get()) >= 0) {
+        if (tick) tick();
         if (cancel && cancel->load()) { r.left.clear(); r.right.clear(); r.error = QStringLiteral("已取消"); return r; }
         if (pkt->stream_index == in.streamIndex && avcodec_send_packet(in.dec.get(), pkt.get()) == 0)
             drainFrames();
@@ -202,12 +205,12 @@ bool AudioFileDecoder::isAvailable()
     return false;
 }
 
-AudioFileDecoder::Result AudioFileDecoder::decode(const QString&, int, const std::atomic_bool*)
+AudioFileDecoder::Result AudioFileDecoder::decode(const QString&, int, const std::atomic_bool*, const std::function<void()>&)
 {
     return {{}, QStringLiteral("当前平台未启用 FFmpeg 解码")};
 }
 
-AudioFileDecoder::StereoResult AudioFileDecoder::decodeStereo(const QString&, int, const std::atomic_bool*)
+AudioFileDecoder::StereoResult AudioFileDecoder::decodeStereo(const QString&, int, const std::atomic_bool*, const std::function<void()>&)
 {
     StereoResult r;
     r.error = QStringLiteral("当前平台未启用 FFmpeg 解码");

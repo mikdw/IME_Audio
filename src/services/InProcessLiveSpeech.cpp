@@ -4,6 +4,7 @@
 #include <QThread>
 
 #include "audio/SpeechSegmenter.h"
+#include "services/eou/EouClassifier.h"
 #include "sherpa/StreamingEngine.h"
 
 InProcessLiveSpeech::InProcessLiveSpeech(const AppConfig& config, QObject* parent) : LiveSpeech(parent)
@@ -32,6 +33,7 @@ InProcessLiveSpeech::InProcessLiveSpeech(const AppConfig& config, QObject* paren
 
 InProcessLiveSpeech::~InProcessLiveSpeech()
 {
+    m_scorerPool.waitForDone();
     delete m_streaming;
     m_segmenterThread->quit();
     m_segmenterThread->wait();
@@ -129,4 +131,24 @@ void InProcessLiveSpeech::setFinalText(quint64 epoch, const QString& text)
 {
     QMetaObject::invokeMethod(m_streaming, [this, epoch, text]() { m_streaming->setFinalText(epoch, text); },
                               Qt::QueuedConnection);
+}
+
+void InProcessLiveSpeech::loadScorer(const QString& modelDir)
+{
+    if (m_scorer || m_scorerLoading) return;
+    m_scorerLoading = true;
+    m_scorerPool.start([this, modelDir]() {
+        auto scorer = std::make_shared<EouClassifier>();
+        if (!scorer->load(modelDir)) scorer.reset();
+        QMetaObject::invokeMethod(this, [this, scorer]() {
+            m_scorerLoading = false;
+            m_scorer = scorer;
+            emit scorerLoaded(scorer != nullptr);
+        }, Qt::QueuedConnection);
+    });
+}
+
+float InProcessLiveSpeech::completeProbability(const QString& text)
+{
+    return m_scorer ? m_scorer->completeProbability(text) : -1.f;
 }

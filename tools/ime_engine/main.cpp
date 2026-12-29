@@ -1,6 +1,7 @@
 // @brief 引擎进程：替主程序跑 sherpa。它崩溃、被结束都不影响主程序，由主程序重新启动。
 // 标准输入收任务，标准输出回结果，格式见 src/engine/EngineProtocol.h。
-// 不带参数时做正式识别，一次只会收到一个任务；带 --live 时边录边断句、识别实时字幕。
+// 不带参数时做正式识别，一次只会收到一个任务；带 --live 时边录边断句、识别实时字幕；
+// 带 --file 时替文件转录解码、分离人声、切段。
 #include <QCoreApplication>
 #include <QMutex>
 #include <QThread>
@@ -10,6 +11,7 @@
 #include <functional>
 #include <unistd.h>
 
+#include "audio/FileAudioWork.h"
 #include "config/AppConfig.h"
 #include "engine/EngineProtocol.h"
 #include "services/InProcessLiveSpeech.h"
@@ -146,8 +148,22 @@ Message make(Type type)
         out.send(m);
     });
 
+    QObject::connect(&live, &InProcessLiveSpeech::scorerLoaded, &live, [&out](bool ok) {
+        Message m = make(Type::ScorerDone);
+        m.ok = ok;
+        out.send(m);
+    });
+
     serve(app, out, [&](const Message& m) {
         switch (m.type) {
+        case Type::ScorerLoad: live.loadScorer(m.modelPath); break;
+        case Type::Score: {
+            Message scored = make(Type::Scored);
+            scored.id = m.id;
+            scored.score = live.completeProbability(m.text);
+            out.send(scored);
+            break;
+        }
         case Type::Detector:
             live.updateSettings([&config, m]() {
                 config.sherpa.vadPath = m.vadPath;
@@ -181,6 +197,44 @@ Message make(Type type)
         case Type::CaptionFinal: live.setFinalText(m.epoch, m.text); break;
         default: break;
         }
+    });
+}
+
+[[noreturn]] void runFile(QCoreApplication& app, Output& out)
+{
+    serve(app, out, [&out](const Message& m) {
+        if (m.type != Type::FileJob) return;
+        FileAudio::Job job;
+        job.path = m.path;
+        job.pcm = m.audio;
+        job.separate = m.separate;
+        job.modelPath = m.modelPath;
+        job.vocalsPath = m.vocalsPath;
+        job.threads = m.threads;
+        job.useCuda = m.useGpu;
+        job.vadPath = m.vadPath;
+        job.voiceThreshold = m.voiceThreshold;
+
+        FileAudioWork::Events events;
+        events.progress = [&out](FileAudio::Stage stage, int done, int total) {
+            Message p = make(Type::FileProgress);
+            p.stage = int(stage);
+            p.done = done;
+            p.total = total;
+            out.send(p);
+        };
+        events.vocalsWritten = [&out]() { out.send(make(Type::FileVocals)); };
+        events.segment = [&out](const FileAudio::Segment& segment) {
+            Message s = make(Type::FileSegment);
+            s.begin = segment.begin;
+            s.position = segment.end;
+            s.audio = segment.pcm;
+            out.send(s);
+        };
+        const std::atomic_bool cancel{ false };   // 取消时主程序直接结束这个进程
+        Message done = make(Type::FileDone);
+        done.error = FileAudioWork::run(job, cancel, events);
+        out.send(done);
     });
 }
 
@@ -282,5 +336,6 @@ int main(int argc, char* argv[])
     });
 
     if (app.arguments().contains(QStringLiteral("--live"))) runLive(app, out);
+    if (app.arguments().contains(QStringLiteral("--file"))) runFile(app, out);
     runRecognizer(app, out);
 }

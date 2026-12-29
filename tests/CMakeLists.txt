@@ -135,6 +135,8 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/auto_language_ui_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/engine_recognizer_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/engine_live_speech_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/engine_file_audio_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/file_transcription_pipeline_test.cpp
 )
 
 # Production translation units needed by the hermetic tests (logic decoupling:
@@ -237,6 +239,9 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineProcess.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineLiveSpeech.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineLiveSpeech.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineFileAudio.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineFileAudio.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/interfaces/file_audio.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/interfaces/live_speech.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/interfaces/local_recognizer.h
     # 模型基准：准确度分数换算与"可用"判定（纯逻辑）
@@ -327,6 +332,13 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/UpdateManager.h
     # 链接转录：链接白名单、yt-dlp 输出解析与失败归类（纯逻辑）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/media/MediaLink.cpp
+    # 文件转录的流程：解码切段和识别由测试注入假实现（Q_OBJECT，.h 交给 AUTOMOC）
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/FileTranscriptionPipeline.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/FileTranscriptionPipeline.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/media/SeparationModelManager.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/media/SeparationModelManager.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/media/YtDlpManager.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/media/YtDlpManager.h
     # 横条开关与设置页复选框的双向联动
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/ui/controls/ToggleLink.cpp
     # 横条本体是 Q_OBJECT，头文件交给 AUTOMOC
@@ -505,7 +517,7 @@ target_link_libraries(imeaudio_tests Qt6::GuiPrivate)
 
 # 测试不链接 sherpa-onnx 运行库，但编进来的 GpuRuntime.cpp 要读 sherpa 版本宏（见 cmake/SherpaOnnx.cmake），
 # 所以只取目标上的编译定义，不取库
-target_compile_definitions(imeaudio_tests PRIVATE $<TARGET_PROPERTY:sherpa_onnx,INTERFACE_COMPILE_DEFINITIONS>)
+target_compile_definitions(imeaudio_tests PRIVATE $<TARGET_PROPERTY:sherpa_onnx_headers,INTERFACE_COMPILE_DEFINITIONS>)
 target_compile_definitions(imeaudio_tests PRIVATE IME_AUDIO_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 target_compile_definitions(imeaudio_tests PRIVATE IME_AUDIO_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../resources")
 

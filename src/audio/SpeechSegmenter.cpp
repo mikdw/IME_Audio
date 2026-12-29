@@ -6,6 +6,7 @@
 
 #include "PauseCut.h"
 #include "SpeechScan.h"
+#include "VadModelPath.h"
 #include "utils/Diagnostics.h"
 #include "utils/Logger.h"
 
@@ -22,7 +23,7 @@ SpeechSpanTracker::Settings SpeechSegmenter::trackerSettings() const
 
 bool SpeechSegmenter::reloadDetector()
 {
-    const QString vadPath = SpeechScan::modelPath(m_config);
+    const QString vadPath = vadModelPath(m_config);
     if (!QFile::exists(vadPath)) {
         LOG_ERROR(QString("VAD model not found: %1").arg(vadPath));
         emit errorOccurred(tr("录音启动失败"), tr("VAD 模型缺失，正在自动下载，请稍候重试"));

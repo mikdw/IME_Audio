@@ -13,6 +13,14 @@ file(GLOB_RECURSE HEADERS CONFIGURE_DEPENDS "*.h" "*.hpp")
 list(FILTER SOURCES EXCLUDE REGEX "/platform/")
 list(FILTER HEADERS EXCLUDE REGEX "/platform/")
 
+# macOS 的主程序不含任何直接调用第三方引擎的代码，也不链接引擎：它们只编进 ime_engine（cmake/ImeEngine.cmake）。
+# 新代码直接用了引擎，会在这里链接失败，应改为经引擎进程调用
+if(APPLE)
+    set(_engine_only "/(sherpa/(RecognizerLoader|SherpaManager|SherpaPunctuator|StreamingEngine)|audio/(SpeechScan|SpeechSegmenter|FileAudioWork|AudioFileDecoder)|audio/separation/.*|services/(InProcessLiveSpeech|InProcessFileAudio)|services/eou/Eou(Classifier|Tokenizer))\\.(cpp|h)$")
+    list(FILTER SOURCES EXCLUDE REGEX "${_engine_only}")
+    list(FILTER HEADERS EXCLUDE REGEX "${_engine_only}")
+endif()
+
 # IMEAUDIO_PLATFORM_DIR / _EXT 来自 cmake/Platform.cmake，tests/ 用同一组
 file(GLOB PLATFORM_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/platform/${IMEAUDIO_PLATFORM_DIR}/*.${IMEAUDIO_PLATFORM_EXT}")
@@ -68,7 +76,17 @@ include(OnnxRuntime)
 include(TranslateWorker)
 include(ImeEngine)
 
-imeaudio_link_ffmpeg(${TARGET_NAME})
+if(APPLE)
+    # 解码在引擎进程里做，主程序只需要知道它会不会
+    get_target_property(_engine_definitions ime_engine COMPILE_DEFINITIONS)
+    if("IMEAUDIO_HAS_FFMPEG" IN_LIST _engine_definitions)
+        target_compile_definitions(${TARGET_NAME} PRIVATE IMEAUDIO_ENGINE_HAS_FFMPEG)
+    endif()
+    set(_sherpa_target sherpa_onnx_headers)
+else()
+    imeaudio_link_ffmpeg(${TARGET_NAME})
+    set(_sherpa_target sherpa_onnx)
+endif()
 
 
 # ============================================================
@@ -86,7 +104,7 @@ qt_add_translations(${TARGET_NAME}
 # ============================================================
 target_link_libraries(${TARGET_NAME} PRIVATE
     ${QtModules}
-    sherpa_onnx
+    ${_sherpa_target}
     onnxruntime_headers
     qhotkey
     kissfft

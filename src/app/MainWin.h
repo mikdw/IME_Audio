@@ -268,7 +268,6 @@ private:
     // 断句模型按识别语言按需下载，好了后台加载再交给工作流；缺模型时听写照常
     void loadEouClassifier();
     EouModelManager* m_eouModels = nullptr;
-    bool m_eouLoading = false;
     void switchCallScene(CallScene scene);
     void applyCallScene(CallScene scene);
     TranscriptionService *m_transcriptionService = nullptr;

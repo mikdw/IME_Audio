@@ -12,6 +12,9 @@ class LocalRecognizer : public ISherpaRecognizer {
 public:
     explicit LocalRecognizer(QObject* parent = nullptr) : ISherpaRecognizer(parent) {}
 
+    // 同一句两次弄崩引擎时 utteranceTranscribed 带的错误：只有这一句不行，后面的可以接着识别
+    static QString skippedError() { return QStringLiteral("这一句两次让识别引擎出错，已跳过"); }
+
     virtual void unloadModel() = 0;
     virtual QStringList loadedRepoIds() const = 0;   // 自动识别语言模式下还有外语专用模型
     virtual bool isBusy() const = 0;

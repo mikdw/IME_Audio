@@ -1,14 +1,11 @@
 #pragma once
 
 #include <QByteArray>
-#include <QFutureWatcher>
 #include <QObject>
 #include <QString>
-#include <atomic>
-#include <memory>
 
-#include "audio/AudioFileDecoder.h"
 #include "config/AppConfig.h"
+#include "services/interfaces/file_audio.h"
 #include "ui/format/SubtitleFormat.h"
 
 class QAudioDecoder;
@@ -54,6 +51,7 @@ public:
     explicit FileTranscriptionPipeline(QNetworkAccessManager* networkManager,
                                        TranscriptionService* transcription,
                                        LocalRecognizer* sherpa,
+                                       FileAudio* audio,
                                        QObject* parent = nullptr);
     ~FileTranscriptionPipeline() override;
 
@@ -63,6 +61,8 @@ public:
     void cancelDownloads();
     void releaseDownload(quint64 id);
 
+    // 能不能分离人声，取决于有没有带 FFmpeg
+    bool canSeparate() const;
     bool start(const Job& job);
     void cancel();
 
@@ -82,48 +82,36 @@ signals:
     void fileFinished(int row, FileTranscriptionPipeline::Outcome outcome, const QString& error);
 
 private:
-    struct Segment {
-        QByteArray pcm;
-        double startSec = 0;
-        double endSec = 0;
-    };
-
-    struct SegmentationResult {
-        QList<Segment> segments;
-        QString error;
-    };
-
-    void startDecode();
-    void startSeparateDecode();
+    // pcm 不为空：已经用 Qt 解好码
+    void prepareAudio(const QByteArray& pcm = {});
     void startQtDecode();
     void readQtDecodeBuffer();
     void finishQtDecode();
-    void onFileDecoded();
-    void startSegmenting();
-    void onSegmentsReady();
+    void onAudioProgress(FileAudio::Stage stage, int done, int total);
+    void onAudioReady(const QList<FileAudio::Segment>& segments, const QString& error);
     void transcribeNext();
     void onSegmentFinished(bool ok, const QString& rawText,
                            const QString& finalText, const QString& error);
+    void addCue(const QString& text, bool translate);
     void requestTranslation(int cue, const QString& text);
     void finish(Outcome outcome, const QString& error = {});
     void setState(State state, int done = 0, int total = 0);
 
-    static SegmentationResult segmentByVad(const QByteArray& pcm, const AppConfig& config);
-
     TranscriptionService* m_transcription = nullptr;
     LocalRecognizer* m_sherpa = nullptr;
+    FileAudio* m_audio = nullptr;
     YtDlpManager* m_downloader = nullptr;
     SeparationModelManager* m_separationModel = nullptr;
-    QString m_vocalsPath;   // 本次分离输出；非空表示解码结果来自人声
+    QString m_vocalsPath;       // 本次分离输出
+    bool m_vocalsReady = false;
+    bool m_preparing = false;   // m_audio 正在做这个文件
     QAudioDecoder* m_decoder = nullptr;
-    QFutureWatcher<AudioFileDecoder::Result> m_decodeWatcher;
-    QFutureWatcher<SegmentationResult> m_segmentationWatcher;
-    std::shared_ptr<std::atomic_bool> m_decodeCancel;
     Job m_job;
     QByteArray m_pcm;
-    QList<Segment> m_segments;
+    QList<FileAudio::Segment> m_segments;
     int m_nextSegment = 0;
     int m_cueCount = 0;
+    int m_skippedCount = 0;     // 两次弄崩识别引擎、跳过的段
     bool m_active = false;
     bool m_cancelled = false;
     bool m_waitingSegment = false;

@@ -1,5 +1,6 @@
 #pragma once
 #include <functional>
+#include <optional>
 
 #include "EngineProtocol.h"
 #include "services/interfaces/live_speech.h"
@@ -21,6 +22,7 @@ public:
     static constexpr int kStartWaitMs = 3000;
     static constexpr int kFinishWaitMs = 3000;
     static constexpr int kHearWaitMs = 2000;
+    static constexpr int kScoreWaitMs = 300;           // 平时几毫秒；来不及就当作说完了
     static constexpr int kDetectorLimitSec = 20;       // 断句模型加载，或送去的录音没有进展
     static constexpr int kSegmentLimitSec = 10;
     static constexpr int kCaptionLoadLimitSec = 120;
@@ -46,6 +48,8 @@ public:
     void restartCaptions(quint64 epoch) override;
     void cutCaptions(quint64 epoch, qint64 position, qint64 audioBegin) override;
     void setFinalText(quint64 epoch, const QString& text) override;
+    void loadScorer(const QString& modelDir) override;
+    float completeProbability(const QString& text) override;
 
     qint64 enginePid() const;
 
@@ -66,6 +70,7 @@ protected:
 private:
     enum class Detector { None, Pending, Ready, Failed };
 
+    void handle(const EngineProtocol::Message& message);
     void start();
     void stop();
     void sendDetector();
@@ -74,6 +79,9 @@ private:
     void sendSimple(EngineProtocol::Type type, quint64 epoch = 0);
     bool waitUntil(int ms, const std::function<bool()>& done);
     void dropCaptions();
+    void loadScorerWhenReady();
+    void dropScorer();
+    void flushDeferred();
     void enterFallback(const QString& title, const QString& cause);
     void cutByLength();
     void leaveSession();
@@ -121,6 +129,16 @@ private:
     quint64 m_epoch = 0;
     QString m_badCaptionRepo;      // 多次弄崩引擎的字幕模型，过一阵才再试
     qint64 m_badCaptionAt = 0;
+
+    enum class Scorer { None, Loading, Ready };
+    QString m_scorerDir;           // 空：没有，或者它弄崩过引擎，不再用
+    Scorer m_scorer = Scorer::None;
+    quint64 m_scoring = 0;         // 正在等 Scored
+    float m_score = -1.f;
+    bool m_diedScoring = false;
+    // 等打分时收到的消息先放着，回到事件循环再处理：调用方正处理着一句的结果，这时冒出下一句会乱序
+    QList<EngineProtocol::Message> m_deferred;
+    std::optional<QString> m_deferredGone;
 
     quint64 m_nextId = 0;
     quint64 m_waiting = 0;         // 正在等 Finish / HearsSpeech 的回应；引擎中途没了就清零

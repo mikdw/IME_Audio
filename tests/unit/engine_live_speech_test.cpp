@@ -5,25 +5,17 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTimer>
-#include <cmath>
 #include <csignal>
-#include <vector>
 
 #include "config/AppConfig.h"
 #include "engine/EngineLiveSpeech.h"
 #include "engine/EngineProcess.h"
+#include "synthetic_voice.h"
 
 using EngineProtocol::Message;
 using EngineProtocol::Type;
 
 namespace {
-
-constexpr int kRate = 16000;
-
-QByteArray audio(double seconds, char fill = 1)
-{
-    return QByteArray(qsizetype(seconds * kRate) * 2, fill);
-}
 
 // 不启动真实进程：记录交给引擎的消息，回应由测试喂进来
 class FakeLive : public EngineLiveSpeech {
@@ -831,41 +823,159 @@ TEST_F(EngineLiveSpeechTest, GivingUpCountsAsSpeakingAtOnce)
     EXPECT_EQ(speaking, QList<bool>{ true });
 }
 
+// ---- 这句说完没有的判断模型 ----
+
+class ScorerTest : public EngineLiveSpeechTest {
+protected:
+    void ready()
+    {
+        begin();
+        live.loadScorer(QStringLiteral("eou"));
+        live.reply(Type::ScorerDone);
+    }
+    // 打分时引擎依次做这些事，最后给出分数
+    void answer(float score, const std::function<void()>& before = {})
+    {
+        live.whileWaiting = [this, score, before] {
+            if (before) before();
+            Message m;
+            m.type = Type::Scored;
+            m.id = live.last(Type::Score).id;
+            m.score = score;
+            live.onMessage(m);
+        };
+    }
+    float score() { return live.completeProbability(QStringLiteral("我想")); }
+};
+
+TEST_F(ScorerTest, NotAvailableUntilLoaded)
+{
+    live.loadScorer(QStringLiteral("eou"));
+    EXPECT_EQ(live.starts, 0);                      // 不为它单独启动引擎
+    EXPECT_FLOAT_EQ(score(), -1.f);
+    begin();
+    ASSERT_EQ(live.count(Type::ScorerLoad), 1);     // 断句装好后才装它
+    EXPECT_EQ(live.last(Type::ScorerLoad).modelPath, QStringLiteral("eou"));
+    EXPECT_FLOAT_EQ(score(), -1.f);
+    EXPECT_EQ(live.count(Type::Score), 0);
+    live.reply(Type::ScorerDone);
+    answer(0.25f);
+    EXPECT_FLOAT_EQ(score(), 0.25f);
+    EXPECT_EQ(live.last(Type::Score).text, QStringLiteral("我想"));
+}
+
+TEST_F(ScorerTest, WaitsForTheCaptionModelToLoadFirst)
+{
+    begin();
+    live.loadCaptions(QStringLiteral("cap"), 1);
+    live.loadScorer(QStringLiteral("eou"));
+    EXPECT_EQ(live.count(Type::ScorerLoad), 0);
+    live.captionDone(QStringLiteral("cap"));
+    EXPECT_EQ(live.count(Type::ScorerLoad), 1);
+}
+
+TEST_F(ScorerTest, LateAnswersAreNotWaitedForAndNotMixedUp)
+{
+    ready();
+    const qint64 before = live.clock;
+    EXPECT_FLOAT_EQ(score(), -1.f);
+    EXPECT_LE(live.clock - before, EngineLiveSpeech::kScoreWaitMs);
+    const quint64 old = live.last(Type::Score).id;
+    answer(0.9f, [this, old] {
+        Message late;
+        late.type = Type::Scored;
+        late.id = old;
+        late.score = 0.1f;
+        live.onMessage(late);
+    });
+    EXPECT_FLOAT_EQ(score(), 0.9f);
+}
+
+TEST_F(ScorerTest, NothingElseHappensWhileScoring)
+{
+    ready();
+    record(2);
+    answer(0.5f, [this] { live.reply(Type::Sentence, kRate, true, audio(1)); });
+    EXPECT_FLOAT_EQ(score(), 0.5f);
+    EXPECT_TRUE(sentences.isEmpty());               // 调用方还没处理完上一句
+    QCoreApplication::processEvents();
+    ASSERT_EQ(sentences.size(), 1);
+    EXPECT_EQ(sentences[0].end, kRate);
+}
+
+TEST_F(ScorerTest, DeferredMessagesStayAheadOfNewOnes)
+{
+    ready();
+    record(3);
+    answer(0.5f, [this] { live.reply(Type::Sentence, kRate, true, audio(1)); });
+    score();
+    live.reply(Type::Sentence, 2 * kRate, true, audio(1));
+    QCoreApplication::processEvents();
+    ASSERT_EQ(sentences.size(), 2);
+    EXPECT_LT(sentences[0].end, sentences[1].end);
+}
+
+TEST_F(ScorerTest, CrashWhileScoringDropsOnlyTheScorer)
+{
+    ready();
+    record(1);
+    live.whileWaiting = [this] { live.crash(); };
+    EXPECT_FLOAT_EQ(score(), -1.f);
+    EXPECT_EQ(live.starts, 1);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(live.starts, 2);
+    live.reply(Type::DetectorDone);
+    EXPECT_EQ(live.count(Type::ScorerLoad), 1);     // 不再装
+    EXPECT_FLOAT_EQ(score(), -1.f);
+    // 不算在断句头上：之后还能再崩两次
+    live.crash();
+    live.crash();
+    EXPECT_TRUE(errors.isEmpty());
+    EXPECT_EQ(live.starts, 4);
+}
+
+TEST_F(ScorerTest, StoppingRightAfterACrashWhileScoringLosesNothing)
+{
+    ready();
+    record(2, 7);
+    live.whileWaiting = [this] { live.crash(); };
+    score();
+    const qint64 before = live.clock;
+    const auto rest = live.finishSession();         // 还没回到事件循环就停止录音
+    EXPECT_LE(live.clock - before, EngineLiveSpeech::kFinishWaitMs);
+    ASSERT_EQ(rest.size(), 1);
+    EXPECT_EQ(rest[0].pcm, audio(2, 7));
+}
+
+TEST_F(ScorerTest, CrashWhileLoadingItIsBlamedOnIt)
+{
+    begin();
+    live.loadScorer(QStringLiteral("eou"));
+    live.crash();
+    live.reply(Type::DetectorDone);
+    EXPECT_EQ(live.count(Type::ScorerLoad), 1);
+}
+
+TEST_F(ScorerTest, LoadedAgainAfterAnUnrelatedCrash)
+{
+    ready();
+    live.crash();
+    live.reply(Type::DetectorDone);
+    EXPECT_EQ(live.count(Type::ScorerLoad), 2);
+}
+
+TEST_F(ScorerTest, UnreadableModelIsNotTriedAgain)
+{
+    begin();
+    live.loadScorer(QStringLiteral("eou"));
+    live.reply(Type::ScorerDone, 0, false);
+    live.crash();
+    live.reply(Type::DetectorDone);
+    EXPECT_EQ(live.count(Type::ScorerLoad), 1);
+}
+
 #ifdef Q_OS_MACOS
 // ---- 真的引擎程序和 VAD 模型 ----
-
-// 合成元音：周期脉冲过三个共振峰，每隔一阵换一个元音
-QByteArray voice(double seconds)
-{
-    const int n = int(seconds * kRate);
-    std::vector<double> x(size_t(n), 0.0);
-    double phase = 0;
-    for (int i = 0; i < n; ++i) {
-        const double t = double(i) / kRate;
-        phase += (130 + 25 * std::sin(2 * M_PI * 1.7 * t)) / kRate;
-        if (phase >= 1) { phase -= 1; x[size_t(i)] = 1; }
-    }
-    const double vowels[][3] = { { 730, 1090, 2440 }, { 270, 2290, 3010 }, { 570, 840, 2410 }, { 530, 1840, 2480 } };
-    for (int k = 0; k < 3; ++k) {
-        const double r = std::exp(-M_PI * (80 + 30 * k) / kRate);
-        double y1 = 0, y2 = 0, f = vowels[0][k];
-        for (int i = 0; i < n; ++i) {
-            f += (vowels[(i / (kRate / 5)) % 4][k] - f) * 0.002;
-            const double y = x[size_t(i)] + 2 * r * std::cos(2 * M_PI * f / kRate) * y1 - r * r * y2;
-            y2 = y1;
-            y1 = x[size_t(i)] = y;
-        }
-    }
-    double peak = 1e-9;
-    for (double v : x) peak = std::max(peak, std::abs(v));
-    QByteArray pcm(n * 2, 0);
-    auto* out = reinterpret_cast<int16_t*>(pcm.data());
-    for (int i = 0; i < n; ++i) {
-        const double syllable = 0.55 + 0.45 * std::sin(2 * M_PI * 4 * i / kRate);
-        out[i] = int16_t(x[size_t(i)] / peak * syllable * 12000);
-    }
-    return pcm;
-}
 
 class RealLiveSpeechTest : public ::testing::Test {
 protected:

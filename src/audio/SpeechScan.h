@@ -32,7 +32,6 @@ public:
         : m_modelPath(std::move(modelPath)), m_threshold(threshold), m_cancelled(std::move(cancelled)) {}
 
     // vadPath 是构造配置时解析的，VAD 模型可能是之后才下载好的，这里重新解析一次
-    static QString modelPath(const AppConfig& config);
 
     // VAD 模型缺失或出错时返回空，调用方按「不知道哪里有人声」处理
     std::vector<SampleRange> speech(const std::vector<float>& samples, int sampleRate) const;

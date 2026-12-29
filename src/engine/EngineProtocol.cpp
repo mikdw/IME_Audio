@@ -21,7 +21,8 @@ void fields(Stream& s, M& m)
          m.useGpu, m.threads, m.hotscores, m.voiceThreshold, m.isReload, m.usePunctuation, m.sampleRate);
     pass(m.ok, m.changed, m.streamHotwords, m.repoIds, m.repoId, m.cudaFailed,
          m.text, m.error, m.language, m.level);
-    pass(m.position, m.begin, m.epoch, m.segment, m.silenceMs, m.minRecordMs, m.maxSegmentMs);
+    pass(m.position, m.begin, m.epoch, m.segment, m.silenceMs, m.minRecordMs, m.maxSegmentMs, m.score);
+    pass(m.path, m.modelPath, m.vocalsPath, m.separate, m.stage, m.done, m.total);
 }
 }
 

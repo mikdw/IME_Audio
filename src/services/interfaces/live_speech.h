@@ -41,6 +41,11 @@ public:
     virtual void cutCaptions(quint64 epoch, qint64 position, qint64 audioBegin) = 0;
     virtual void setFinalText(quint64 epoch, const QString& text) = 0;
 
+    // “这句说完了没有”的文字判断模型。之后随用随加载，不用管进程重启
+    virtual void loadScorer(const QString& modelDir) = 0;
+    // 说完的概率 0..1；没加载好、出错或来不及回答时返回 -1。等待期间不会发出任何信号
+    virtual float completeProbability(const QString& text) = 0;
+
 signals:
     void speechStarted();
     void speechEnded();

@@ -942,6 +942,11 @@
 <context>
     <name>FileTranscriptionPipeline</name>
     <message>
+        <location filename="../../src/services/FileTranscriptionPipeline.cpp" line="288"/>
+        <source>[Not recognized]</source>
+        <translation>[Not recognized]</translation>
+    </message>
+    <message>
         <location filename="../../src/services/FileTranscriptionPipeline.cpp" line="242"/>
         <source>No audio data decoded</source>
         <translation type="unfinished">No audio data decoded</translation>

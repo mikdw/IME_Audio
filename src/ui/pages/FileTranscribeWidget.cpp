@@ -37,6 +37,7 @@
 #include "sherpa/LanguageCatalog.h"
 #include "sherpa/ModelLoadCheck.h"
 #include "services/interfaces/local_recognizer.h"
+#include "services/FileAudioFactory.h"
 #include "sherpa/SherpaConfig.h"
 #include "utils/AppPaths.h"
 #include "utils/Logger.h"
@@ -98,7 +99,9 @@ void FileTranscribeWidget::setServices(QNetworkAccessManager* networkManager,
     m_transcription = transcription;
     m_sherpa = sherpa;
     m_config = config;
-    m_pipeline = new FileTranscriptionPipeline(networkManager, transcription, sherpa, this);
+    m_pipeline = new FileTranscriptionPipeline(networkManager, transcription, sherpa, createFileAudio(this), this);
+    if (!m_pipeline->canSeparate()) m_separateCheck->setEnabled(false);
+    retranslateUi();   // 能不能分离人声现在才知道，提示文字跟着变
     connect(sherpa, &LocalRecognizer::loadProviderResolved, this,
             [this](const GpuLoadResult& result) { m_run.loadFinished(result.success); });
     connect(m_pipeline, &FileTranscriptionPipeline::downloadToolStatus, this, [this](const QString& text) {
@@ -147,7 +150,6 @@ void FileTranscribeWidget::setupUi()
     m_exportTxtCheck->setChecked(true);
     m_exportSrtCheck = new AnimatedCheckBox(this);
     m_separateCheck = new AnimatedCheckBox(this);
-    if (!AudioFileDecoder::isAvailable()) m_separateCheck->setEnabled(false);
     m_exportTranslationCheck = new AnimatedCheckBox(this);
     m_exportTranslationCheck->setChecked(true);
     m_timestampCheck = new AnimatedCheckBox(this);
@@ -375,7 +377,7 @@ void FileTranscribeWidget::retranslateUi()
     m_exportSrtCheck->setLabelText(tr("SRT subtitles"));
     m_exportSrtCheck->setToolTip(tr("Timestamps follow speech pauses, one subtitle per detected sentence"));
     m_separateCheck->setLabelText(tr("Separate vocals"));
-    m_separateCheck->setToolTip(AudioFileDecoder::isAvailable()
+    m_separateCheck->setToolTip(!m_pipeline || m_pipeline->canSeparate()
         ? tr("Remove music and background sound before transcribing. Downloads a 67 MB model on first use; slower on long files")
         : tr("Vocal separation is not available on this platform"));
     m_hintLabel->setText(tr("Drop audio files here, or click \"Add Files\" / \"Add Links\""));

@@ -314,7 +314,7 @@ void EngineRecognizer::onEngineGone(const QString& reason)
     } else if (sent && ++m_tasks.head().failures >= kMaxTaskFailures) {
         LOG_ERROR(QString("Utterance skipped: it stopped the engine %1 times (%2 bytes)")
                       .arg(kMaxTaskFailures).arg(m_tasks.head().pcm.size()));
-        failTranscription(QStringLiteral("这一句两次让识别引擎出错，已跳过"));
+        failTranscription(skippedError());
     }
     pump();
 }

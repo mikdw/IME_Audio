@@ -150,18 +150,21 @@ endif()
 
 
 # ---- 接口目标：头文件、库目录、链接顺序都收在这里 ----
+# sherpa_onnx_headers 只有头文件和版本宏，不带库：macOS 的主程序用它，引擎只链进 ime_engine
+add_library(sherpa_onnx_headers INTERFACE)
+target_include_directories(sherpa_onnx_headers INTERFACE "${SHERPA_ONNX_ROOT}/include")
 add_library(sherpa_onnx INTERFACE)
-target_include_directories(sherpa_onnx INTERFACE "${SHERPA_ONNX_ROOT}/include")
+target_link_libraries(sherpa_onnx INTERFACE sherpa_onnx_headers)
 target_link_directories(sherpa_onnx INTERFACE "${SHERPA_ONNX_ROOT}/lib/${_sherpa_platform_dir}")
 
 # 把版本信息交给 C++，避免 CudaPlatform.h 里再写死一份
-target_compile_definitions(sherpa_onnx INTERFACE IMEAUDIO_SHERPA_VERSION="${SHERPA_ONNX_VERSION}")
+target_compile_definitions(sherpa_onnx_headers INTERFACE IMEAUDIO_SHERPA_VERSION="${SHERPA_ONNX_VERSION}")
 if(WIN32)
-    target_compile_definitions(sherpa_onnx INTERFACE IMEAUDIO_SHERPA_WIN_CUDA_ARCHIVE="${_sherpa_archive_name}")
+    target_compile_definitions(sherpa_onnx_headers INTERFACE IMEAUDIO_SHERPA_WIN_CUDA_ARCHIVE="${_sherpa_archive_name}")
 endif()
 # macOS / Linux 用的包不含语音合成，朗读时要如实说明，不能怪到音色头上
 if(NOT _sherpa_archive_name MATCHES "no-tts")
-    target_compile_definitions(sherpa_onnx INTERFACE IMEAUDIO_SHERPA_HAS_TTS)
+    target_compile_definitions(sherpa_onnx_headers INTERFACE IMEAUDIO_SHERPA_HAS_TTS)
 endif()
 
 if(WIN32)

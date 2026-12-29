@@ -58,6 +58,10 @@ void EngineLiveSpeech::start()
 {
     m_running = true;
     m_captionReady = false;
+    m_scorer = Scorer::None;
+    m_diedScoring = false;
+    m_deferred.clear();
+    m_deferredGone.reset();
     m_speaking = false;
     m_segmentedTo = m_captionedTo = m_bufferBegin;
     m_replayEnd = bufferEnd();
@@ -80,6 +84,9 @@ void EngineLiveSpeech::stop()
     m_detector = Detector::None;
     m_captionReady = false;
     m_waiting = 0;
+    m_scorer = Scorer::None;
+    m_deferred.clear();
+    m_deferredGone.reset();
     if (std::exchange(m_running, false)) killEngine();
 }
 
@@ -185,6 +192,7 @@ bool EngineLiveSpeech::ensureDetector(int silenceMs)
 
 bool EngineLiveSpeech::waitUntil(int ms, const std::function<bool()>& done)
 {
+    flushDeferred();   // 引擎可能在打分时已经没了，不先处理就会白等
     const qint64 deadline = nowMs() + ms;
     while (!done()) {
         const qint64 left = deadline - nowMs();
@@ -365,16 +373,95 @@ void EngineLiveSpeech::setFinalText(quint64 epoch, const QString& text)
     send(m);
 }
 
+// ---- 这句说完没有 ----
+
+void EngineLiveSpeech::loadScorer(const QString& modelDir)
+{
+    m_scorerDir = modelDir;
+    loadScorerWhenReady();
+}
+
+// 等断句和字幕模型都装好再装它：同时加载时出了事，分不清是谁的
+void EngineLiveSpeech::loadScorerWhenReady()
+{
+    if (!m_running || m_scorerDir.isEmpty() || m_scorer != Scorer::None || m_detector != Detector::Ready
+        || (!m_captionRepo.isEmpty() && !m_captionReady))
+        return;
+    m_scorer = Scorer::Loading;
+    Message m;
+    m.type = Type::ScorerLoad;
+    m.modelPath = m_scorerDir;
+    send(m);
+}
+
+float EngineLiveSpeech::completeProbability(const QString& text)
+{
+    if (!m_running || m_scorer != Scorer::Ready || m_scoring || m_waiting || m_deferredGone) return -1.f;
+    const quint64 id = m_scoring = ++m_nextId;
+    m_score = -1.f;
+    Message m;
+    m.type = Type::Score;
+    m.id = id;
+    m.text = text;
+    send(m);
+    const qint64 deadline = nowMs() + kScoreWaitMs;
+    while (m_scoring == id && !m_deferredGone) {
+        const qint64 left = deadline - nowMs();
+        if (left <= 0) {
+            LOG_WARN("Live engine did not score the sentence in time");
+            break;
+        }
+        waitEngine(int(left));
+    }
+    m_diedScoring = m_scoring == id && m_deferredGone.has_value();
+    m_scoring = 0;
+    if (!m_deferred.isEmpty() || m_deferredGone)
+        QMetaObject::invokeMethod(this, [this]() { flushDeferred(); }, Qt::QueuedConnection);
+    return m_score;
+}
+
+void EngineLiveSpeech::flushDeferred()
+{
+    if (m_scoring) return;
+    // 处理途中可能停掉引擎，那之后剩下的都不算数（stop / start 会清空）
+    while (!m_deferred.isEmpty()) handle(m_deferred.takeFirst());
+    if (const std::optional<QString> reason = std::exchange(m_deferredGone, std::nullopt)) onEngineGone(*reason);
+}
+
+void EngineLiveSpeech::dropScorer()
+{
+    LOG_ERROR(QString("Sentence completion model stopped the engine, not used any more: %1").arg(m_scorerDir));
+    m_scorerDir.clear();
+}
+
 // ---- 引擎的消息 ----
 
 void EngineLiveSpeech::onMessage(const Message& m)
+{
+    if (m_scoring) {
+        if (m.type != Type::Scored) {
+            m_deferred.append(m);
+        } else if (m.id == m_scoring) {
+            m_score = m.score;
+            m_scoring = 0;
+        }
+        return;
+    }
+    flushDeferred();
+    if (m_running) handle(m);
+}
+
+void EngineLiveSpeech::handle(const Message& m)
 {
     switch (m.type) {
     case Type::DetectorDone:
         m_detector = m.ok ? Detector::Ready : Detector::Failed;
         m_segmentStallSec = 0;
         m_detectorProven = m.ok;
-        if (m.ok) return;
+        if (m.ok) {
+            loadScorerWhenReady();
+            return;
+        }
         LOG_ERROR(QString("Live engine could not load the VAD model: %1").arg(m_vadPath()));
         if (m_admitted) {
             enterFallback(QStringLiteral("自动断句不可用"),
@@ -433,7 +520,12 @@ void EngineLiveSpeech::onMessage(const Message& m)
             m_captionRepo.clear();
             if (!m_inUse) m_idleTimer->start();
         }
+        loadScorerWhenReady();
         emit captionsReady(m.repoId, m.ok);
+        return;
+    case Type::ScorerDone:
+        m_scorer = m.ok ? Scorer::Ready : Scorer::None;
+        if (!m.ok) m_scorerDir.clear();   // 原因引擎已写进日志
         return;
     case Type::Partial:
         emit partialText(m.epoch, m.text);
@@ -448,16 +540,26 @@ void EngineLiveSpeech::onMessage(const Message& m)
 void EngineLiveSpeech::onEngineGone(const QString& reason)
 {
     if (!m_running) return;
+    if (m_scoring) {
+        m_deferredGone = reason;
+        return;
+    }
+    flushDeferred();   // 没之前发出的消息先处理
+    if (!m_running) return;
     m_running = false;
     m_watchdog->stop();
     m_detector = Detector::None;
     m_captionReady = false;
+    const bool blameScorer = m_scorer == Scorer::Loading || std::exchange(m_diedScoring, false);
+    m_scorer = Scorer::None;
     const bool answering = std::exchange(m_waiting, 0) != 0;
     LOG_ERROR(QString("Live engine stopped (%1), %2 s of recording pending").arg(reason)
                   .arg(double(m_buffer.size() / 2) / m_config.audio.sampleRate, 0, 'f', 1));
 
     const qint64 now = nowMs();
-    m_crashTimes.append(now);
+    // 出事的是这个模型，它不是必需的：不再用它，也不算在断句和字幕头上
+    if (blameScorer) dropScorer();
+    else m_crashTimes.append(now);
     m_crashTimes.removeIf([now](qint64 t) { return now - t >= kCrashWindowMs; });
 
     // 正在停止录音：不重启，由等着的那一方把手里的录音整段交出
@@ -469,7 +571,7 @@ void EngineLiveSpeech::onEngineGone(const QString& reason)
                       QStringLiteral("断句引擎（VAD 模型）连续出错，这次录音改为按固定长度切句，文字不会丢。重新开始录音会再试一次"));
         return;
     }
-    if (m_crashTimes.size() == kMaxCrashes - 1) {
+    if (!blameScorer && m_crashTimes.size() == kMaxCrashes - 1) {
         // 字幕模型最大、也不是必需的，先怀疑它
         if (!m_captionRepo.isEmpty()) {
             dropCaptions();

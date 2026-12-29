@@ -1,4 +1,6 @@
 #include "SherpaTtsEngine.h"
+
+#ifdef IMEAUDIO_SHERPA_HAS_TTS   // 由 cmake/SherpaOnnx.cmake 按所用的包定义
 #include "TtsVoiceFiles.h"
 #include "c-api.h"
 #include "sherpa/ModelLoadCheck.h"
@@ -19,14 +21,7 @@ int32_t onChunk(const float* samples, int32_t n, float, void* arg)
 }
 }
 
-bool SherpaTtsEngine::isSupported()
-{
-#ifdef IMEAUDIO_SHERPA_HAS_TTS   // 由 cmake/SherpaOnnx.cmake 按所用的包定义
-    return true;
-#else
-    return false;
-#endif
-}
+bool SherpaTtsEngine::isSupported() { return true; }
 
 SherpaTtsEngine::SherpaTtsEngine(QObject* parent) : QObject(parent)
 {
@@ -170,3 +165,18 @@ void SherpaTtsEngine::run(const Request& request, quint64 generation)
     emit synthesized(request.tag, {}, sampleRate, speakers);
     emit voiceWorks(request.modelDir);
 }
+
+#else   // 不含语音合成：不碰 sherpa 的接口，macOS 的主程序根本不链接它
+
+bool SherpaTtsEngine::isSupported() { return false; }
+SherpaTtsEngine::SherpaTtsEngine(QObject* parent) : QObject(parent) {}
+SherpaTtsEngine::~SherpaTtsEngine() = default;
+void SherpaTtsEngine::cancel() {}
+void SherpaTtsEngine::releaseModel() {}
+
+void SherpaTtsEngine::synthesize(const Request& request)
+{
+    emit failed(request.tag, QStringLiteral("这个平台的软件版本不含语音合成，无法朗读"));
+}
+
+#endif

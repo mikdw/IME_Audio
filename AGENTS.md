@@ -44,9 +44,10 @@ Qt6 桌面语音输入法（Windows / macOS / Linux）。领域术语见 [CONTEX
 - **听写结果会被注入前台窗口**。任何非听写来源（如文件转录）必须走独立通道
   （`TranscriptionService::setFileMode` + `fileSegmentFinished`），否则结果会被打进别的软件。
 - **macOS 上本地识别在单独的进程里跑**（`ime_engine`，入口 [tools/ime_engine/main.cpp](tools/ime_engine/main.cpp)）：第三方引擎崩了、卡死了只影响那个进程，
-  主程序会重启它并重做没完成的句子。主程序一侧，正式识别是 `EngineRecognizer`，断句和实时字幕是 `EngineLiveSpeech`，各用一个进程；消息格式见 [src/engine/EngineProtocol.h](src/engine/EngineProtocol.h)。
-  界面和工作流只认 `LocalRecognizer` 接口、用 `createLocalRecognizer()` 创建，不要直接用 `SherpaManager`；断句和实时字幕同理，只认 `LiveSpeech`、用 `createLiveSpeech()` 创建，不要直接用 `SpeechSegmenter` / `StreamingEngine`。在 Windows / Linux 上它们仍跑在主程序里。
+  主程序会重启它并重做没完成的句子。主程序一侧，正式识别是 `EngineRecognizer`，断句、实时字幕和“这句说完没有”的判断是 `EngineLiveSpeech`，文件转录的解码、分离人声和切段是 `EngineFileAudio`（每个文件起一个，做完就退出），各用一个进程；消息格式见 [src/engine/EngineProtocol.h](src/engine/EngineProtocol.h)。
+  界面和工作流只认 `LocalRecognizer` 接口、用 `createLocalRecognizer()` 创建，不要直接用 `SherpaManager`；断句和实时字幕同理，只认 `LiveSpeech`、用 `createLiveSpeech()` 创建，不要直接用 `SpeechSegmenter` / `StreamingEngine`；文件转录只认 `FileAudio`、用 `createFileAudio()` 创建。在 Windows / Linux 上它们仍跑在主程序里。
   引擎进程只链 Qt Core，用到的源文件逐个列在 [cmake/ImeEngine.cmake](cmake/ImeEngine.cmake)，不要让它们依赖界面、网络或多媒体库。
+  macOS 的主程序不链接 sherpa-onnx 和 FFmpeg，直接调用它们的源文件由 [src/CMakeLists.txt](src/CMakeLists.txt) 排除在外；新代码在主程序里直接用了，会链接失败。
 - 模型加载/转录任务在 `SherpaManager` 的 worker 线程队列里**串行**执行；不要在界面线程直接调识别器。
 
 ## 跨平台

@@ -14,6 +14,7 @@
 #include "ModelLoadCheck.h"
 #include "ModelLoadNotice.h"
 #include "audio/SpeechScan.h"
+#include "audio/VadModelPath.h"
 
 
 SherpaManager::SherpaManager(QObject* parent)
@@ -544,7 +545,7 @@ bool SherpaManager::transcribeLong(const Decoder& decoder, const std::vector<flo
 {
     // 识别要好几分钟，卸载模型或退出时不能让界面干等
     const auto cancelled = [this]() { return m_unloading || m_stopWorker; };
-    const SpeechScan scan(SpeechScan::modelPath(m_configCopy), m_voiceThreshold / 1000.0f, cancelled);
+    const SpeechScan scan(vadModelPath(m_configCopy), m_voiceThreshold / 1000.0f, cancelled);
     const auto pieces = LongRecording::split(samples, sampleRate, scan.speech(samples, sampleRate), decoder.limit);
     LOG_INFO(QString("Recording of %1 s exceeds the %2 s limit of %3, decoding in %4 pieces")
                  .arg(double(samples.size()) / sampleRate, 0, 'f', 1).arg(decoder.limit.maxSec)

@@ -32,7 +32,7 @@
 #include "services/AutoModeRules.h"
 #include "services/RecorderService.h"
 #include "services/call/CallSceneController.h"
-#include "services/eou/EouClassifier.h"
+#include "services/interfaces/live_speech.h"
 #include "services/eou/EouModelManager.h"
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
@@ -2909,27 +2909,14 @@ void MainWin::onQuitApplication()
 
 void MainWin::loadEouClassifier()
 {
-    if (m_eouLoading || !EouModelManager::isReady()) return;
-    m_eouLoading = true;
-    const QString dir = AppPaths::eouModelDir();
-    auto* watcher = new QFutureWatcher<std::shared_ptr<EouClassifier>>(this);
-    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher]() {
-        const std::shared_ptr<EouClassifier> classifier = watcher->result();
-        watcher->deleteLater();
-        if (!classifier) {
-            m_eouLoading = false;
-            return;
-        }
-        // 模型只训练过部分语言，其它语言不打分（-1 即不扣下）
-        m_workflow->setCompletionScorer([classifier](const QString& text) {
-            const QString code = LanguageCatalog::codeOf(ConfigManager::instance().config().sherpa.languageModel);
-            return EouModelManager::supports(code) ? classifier->completeProbability(text) : -1.f;
-        });
+    if (!EouModelManager::isReady()) return;
+    LiveSpeech* live = m_recorderService->liveSpeech();
+    live->loadScorer(AppPaths::eouModelDir());
+    // 模型只训练过部分语言，其它语言不打分（-1 即不扣下）
+    m_workflow->setCompletionScorer([live](const QString& text) {
+        const QString code = LanguageCatalog::codeOf(ConfigManager::instance().config().sherpa.languageModel);
+        return EouModelManager::supports(code) ? live->completeProbability(text) : -1.f;
     });
-    watcher->setFuture(QtConcurrent::run([dir]() -> std::shared_ptr<EouClassifier> {
-        auto classifier = std::make_shared<EouClassifier>();
-        return classifier->load(dir) ? classifier : nullptr;
-    }));
 }
 
 void MainWin::setupCallSceneUi()

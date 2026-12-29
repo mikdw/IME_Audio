@@ -44,11 +44,6 @@ std::vector<SampleRange> scanSpeech(const sherpa_onnx::cxx::VoiceActivityDetecto
     return speech;
 }
 
-QString SpeechScan::modelPath(const AppConfig& config)
-{
-    return QFile::exists(config.sherpa.vadPath) ? config.sherpa.vadPath : AppPaths::vadModelFile();
-}
-
 std::optional<std::vector<SampleRange>> SpeechScan::scan(float threshold, float minSpeechSeconds,
                                                          const float* samples, size_t count, int sampleRate) const
 {
