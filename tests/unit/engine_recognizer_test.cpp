@@ -158,6 +158,15 @@ TEST(EngineProtocolTest, RoundTripsInArbitraryChunks)
     Message plain;
     plain.type = Type::Pong;
 
+    m.score = 0.25f;
+    m.path = "p";
+    m.modelPath = "m";
+    m.vocalsPath = "v";
+    m.separate = true;
+    m.stage = 1;
+    m.done = 2;
+    m.total = 3;
+
     const QByteArray bytes = EngineProtocol::encodeHead(m) + m.audio + EngineProtocol::encodeHead(plain);
     EngineProtocol::Reader reader;
     QList<Message> got;
@@ -171,6 +180,10 @@ TEST(EngineProtocolTest, RoundTripsInArbitraryChunks)
     EXPECT_EQ(got[0].audio, m.audio);
     EXPECT_EQ(got[0].text, m.text);
     EXPECT_EQ(got[0].repoIds, m.repoIds);
+    EXPECT_FLOAT_EQ(got[0].score, 0.25f);
+    EXPECT_EQ((QStringList{ got[0].path, got[0].modelPath, got[0].vocalsPath }), (QStringList{ "p", "m", "v" }));
+    EXPECT_TRUE(got[0].separate);
+    EXPECT_EQ(got[0].stage * 100 + got[0].done * 10 + got[0].total, 123);
     ASSERT_TRUE(got[0].utteranceHotwords.has_value());
     EXPECT_EQ(got[0].provider.provider, GpuProvider::Cpu);
     EXPECT_TRUE(got[0].provider.success);
@@ -265,6 +278,27 @@ TEST_F(EngineRecognizerTest, SentenceThatCrashesTwiceIsSkipped)
     EXPECT_EQ(results.last(), "ok");
 }
 
+TEST_F(EngineRecognizerTest, SeveralBadSentencesAmongGoodOnesAreAllSkipped)
+{
+    loadModel();
+    const QByteArrayList order{ "bad", "bad", "ok", "bad", "ok", "bad", "bad", "ok" };
+    for (const QByteArray& s : order) say(s);
+    for (const QByteArray& s : order) {
+        ASSERT_EQ(engine.sent.last().audio, s);
+        if (s == "ok") {
+            engine.result("ok");
+            continue;
+        }
+        for (int i = 0; i < 2; ++i) {
+            engine.crash();
+            engine.loadDone();
+        }
+    }
+    ASSERT_EQ(results.size(), order.size());
+    for (qsizetype i = 0; i < order.size(); ++i) EXPECT_EQ(results[i] == "ok", order[i] == "ok");
+    EXPECT_TRUE(notices.isEmpty());
+}
+
 TEST_F(EngineRecognizerTest, IdleCrashReloadsRightAway)
 {
     loadModel();
@@ -337,24 +371,26 @@ TEST_F(EngineRecognizerTest, FrequentCrashesStopTheEngineAndEveryTaskGetsAnAnswe
 {
     loadModel();
     for (const char* s : { "1", "2", "3" }) say(s);
-    engine.crash();
-    engine.loadDone();
-    engine.crash();                        // 第 1 句跳过
-    engine.loadDone();
-    engine.crash();                        // 第三次：停下
+    for (int i = 0; i < 4; ++i) {          // 第 1、2 句各跳过
+        engine.crash();
+        engine.loadDone();
+    }
+    EXPECT_EQ(results, (QStringList{ results.value(0), results.value(0) }));
+    EXPECT_TRUE(notices.isEmpty());
+    engine.crash();                        // 接连第三句也弄崩：停下
     EXPECT_EQ(results.size(), 3);
     EXPECT_EQ(notices.size(), 1);
     EXPECT_FALSE(engine.isModelLoaded());
-    EXPECT_EQ(engine.starts, 3);
+    EXPECT_EQ(engine.starts, 5);
 
     say("4");                              // 冷却期内不再启动引擎，但照样有回音
     QCoreApplication::processEvents();
     EXPECT_EQ(results.size(), 4);
-    EXPECT_EQ(engine.starts, 3);
+    EXPECT_EQ(engine.starts, 5);
 
     engine.clock += EngineRecognizer::kCrashWindowMs;
     say("5");
-    EXPECT_EQ(engine.starts, 4);
+    EXPECT_EQ(engine.starts, 6);
     engine.loadDone();
     engine.result("five");
     EXPECT_EQ(results.last(), "five");
@@ -518,7 +554,7 @@ TEST_F(EngineRecognizerTest, RepeatedHangsAlsoStopTheEngine)
         engine.crash();
         if (engine.isModelLoaded()) engine.loadDone();
     }
-    EXPECT_EQ(engine.starts, 3);
+    EXPECT_EQ(engine.starts, 5);
     EXPECT_EQ(results.size(), 5);
     EXPECT_EQ(notices.size(), 1);
 }

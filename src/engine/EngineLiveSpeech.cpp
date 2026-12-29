@@ -59,7 +59,7 @@ void EngineLiveSpeech::start()
     m_running = true;
     m_captionReady = false;
     m_scorer = Scorer::None;
-    m_diedScoring = false;
+    m_scoreAsked = 0;
     m_deferred.clear();
     m_deferredGone.reset();
     m_speaking = false;
@@ -85,6 +85,7 @@ void EngineLiveSpeech::stop()
     m_captionReady = false;
     m_waiting = 0;
     m_scorer = Scorer::None;
+    m_scoreAsked = 0;
     m_deferred.clear();
     m_deferredGone.reset();
     if (std::exchange(m_running, false)) killEngine();
@@ -255,6 +256,7 @@ QList<LiveSpeech::Sentence> EngineLiveSpeech::finishSession()
             out = std::exchange(m_rest, {});
         } else if (m_running) {
             LOG_ERROR("Live engine did not finish the recording in time, restarting it");
+            if (m_scoreAsked) dropScorer();
             stop();
         }
     }
@@ -303,6 +305,7 @@ bool EngineLiveSpeech::hearsSpeech(const QByteArray& pcm)
     send(m);
     if (!waitUntil(kHearWaitMs, [this] { return m_waiting == 0; }) && m_running) {
         LOG_ERROR("Live engine did not answer in time, restarting it");
+        if (m_scoreAsked) dropScorer();
         stop();
         if (!m_captionRepo.isEmpty()) start();
     }
@@ -336,8 +339,12 @@ void EngineLiveSpeech::unloadCaptions(bool)
     m_captionReady = false;
     if (!m_running) return;
     // 没在录音就直接结束进程，内存全部还给系统。文件打开着也能删，不必等它放开
-    if (m_inUse) sendSimple(Type::CaptionUnload);
-    else stop();
+    if (m_inUse) {
+        sendSimple(Type::CaptionUnload);
+        loadScorerWhenReady();   // 它可能正等着字幕装好
+    } else {
+        stop();
+    }
 }
 
 void EngineLiveSpeech::forgetCaptionFailure()
@@ -396,16 +403,18 @@ void EngineLiveSpeech::loadScorerWhenReady()
 
 float EngineLiveSpeech::completeProbability(const QString& text)
 {
-    if (!m_running || m_scorer != Scorer::Ready || m_scoring || m_waiting || m_deferredGone) return -1.f;
-    const quint64 id = m_scoring = ++m_nextId;
+    if (!m_running || m_scorer != Scorer::Ready || m_scoring || m_scoreAsked || m_waiting || m_deferredGone)
+        return -1.f;
+    m_scoring = true;
+    m_scoreAsked = ++m_nextId;
     m_score = -1.f;
     Message m;
     m.type = Type::Score;
-    m.id = id;
+    m.id = m_scoreAsked;
     m.text = text;
     send(m);
     const qint64 deadline = nowMs() + kScoreWaitMs;
-    while (m_scoring == id && !m_deferredGone) {
+    while (m_scoreAsked && !m_deferredGone) {
         const qint64 left = deadline - nowMs();
         if (left <= 0) {
             LOG_WARN("Live engine did not score the sentence in time");
@@ -413,8 +422,7 @@ float EngineLiveSpeech::completeProbability(const QString& text)
         }
         waitEngine(int(left));
     }
-    m_diedScoring = m_scoring == id && m_deferredGone.has_value();
-    m_scoring = 0;
+    m_scoring = false;
     if (!m_deferred.isEmpty() || m_deferredGone)
         QMetaObject::invokeMethod(this, [this]() { flushDeferred(); }, Qt::QueuedConnection);
     return m_score;
@@ -438,13 +446,14 @@ void EngineLiveSpeech::dropScorer()
 
 void EngineLiveSpeech::onMessage(const Message& m)
 {
+    if (m.type == Type::Scored) {
+        if (m.id != m_scoreAsked) return;
+        m_scoreAsked = 0;
+        m_score = m.score;
+        return;
+    }
     if (m_scoring) {
-        if (m.type != Type::Scored) {
-            m_deferred.append(m);
-        } else if (m.id == m_scoring) {
-            m_score = m.score;
-            m_scoring = 0;
-        }
+        m_deferred.append(m);
         return;
     }
     flushDeferred();
@@ -550,7 +559,7 @@ void EngineLiveSpeech::onEngineGone(const QString& reason)
     m_watchdog->stop();
     m_detector = Detector::None;
     m_captionReady = false;
-    const bool blameScorer = m_scorer == Scorer::Loading || std::exchange(m_diedScoring, false);
+    const bool blameScorer = m_scorer == Scorer::Loading || std::exchange(m_scoreAsked, 0) != 0;
     m_scorer = Scorer::None;
     const bool answering = std::exchange(m_waiting, 0) != 0;
     LOG_ERROR(QString("Live engine stopped (%1), %2 s of recording pending").arg(reason)

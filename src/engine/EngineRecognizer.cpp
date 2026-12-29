@@ -221,6 +221,8 @@ void EngineRecognizer::onMessage(const Message& m)
         if (m.id != m_sent || m_restoring || m_tasks.isEmpty()) return;
         m_sent = 0;
         m_lossesInARow = 0;
+        // 刚跳过一句、别的句子又能识别：是那一句录音的问题，它引起的几次不再算数
+        if (std::exchange(m_skipsInARow, 0)) m_crashTimes.clear();
         m_tasks.dequeue();
         emit utteranceTranscribed(m.ok, m.text, m.error, m.ok ? m.language : QString());
         pump();
@@ -314,6 +316,11 @@ void EngineRecognizer::onEngineGone(const QString& reason)
     } else if (sent && ++m_tasks.head().failures >= kMaxTaskFailures) {
         LOG_ERROR(QString("Utterance skipped: it stopped the engine %1 times (%2 bytes)")
                       .arg(kMaxTaskFailures).arg(m_tasks.head().pcm.size()));
+        // 可能只是这一句有问题，给后面的一次机会；一份文件里有几段坏录音，不该整份失败
+        if (++m_skipsInARow < kMaxSkipsInARow) {
+            m_crashTimes.clear();
+            m_lossesInARow = 0;
+        }
         failTranscription(skippedError());
     }
     pump();
@@ -384,6 +391,7 @@ void EngineRecognizer::halt(const QString& title, const QString& cause, const QS
     m_loadCrashes.clear();
     m_earlyDeaths = 0;
     m_lossesInARow = 0;
+    m_skipsInARow = 0;
     m_haltedConfig = config;
     m_haltedAt = nowMs();
     emit loadFailed(title, cause);

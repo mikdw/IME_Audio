@@ -73,7 +73,8 @@ struct Watch {
             error = e;
         });
         QObject::connect(&file, &FileAudio::vocalsReady, [this](const QString& path) { vocals << path; });
-        QObject::connect(&file, &FileAudio::progressed, [this](Stage stage, int, int) {
+        QObject::connect(&file, &FileAudio::progressed, [this](Stage stage, int done, int) {
+            if (done > 0) moved << stage;
             if (stages.isEmpty() || stages.last() != stage) stages << stage;
         });
     }
@@ -82,6 +83,7 @@ struct Watch {
     QString error;
     QStringList vocals;
     QList<Stage> stages;
+    QList<Stage> moved;   // 报过“前进了”的阶段：长任务靠它不被当成卡死
 };
 
 class EngineFileAudioTest : public ::testing::Test {
@@ -192,6 +194,15 @@ TEST_F(EngineFileAudioTest, OpeningAFileMayTakeLongerButNotForever)
     EXPECT_EQ(watch.finished, 1);
     EXPECT_EQ(file.starts, 1);
     EXPECT_TRUE(watch.error.contains(QStringLiteral("超时")));
+}
+
+TEST_F(EngineFileAudioTest, EngineThatNeverStartsWorkingIsNotBlamedOnTheFile)
+{
+    file.ticks(EngineFileAudio::kStartLimitSec);
+    EXPECT_EQ(file.starts, 2);
+    file.crash();
+    EXPECT_EQ(watch.finished, 1);
+    EXPECT_TRUE(watch.error.contains(QStringLiteral("引擎程序"))) << qPrintable(watch.error);
 }
 
 TEST_F(EngineFileAudioTest, CancelStopsAtOnceAndAnswersLater)
@@ -331,7 +342,9 @@ TEST_F(RealFileAudioTest, SeparatesVocalsFirst)
     EXPECT_GE(watch.segments.size(), 2);   // 转过一次采样率，合成的声音不一定句句都认得出
     EXPECT_EQ(watch.vocals, QStringList{ job.vocalsPath });
     EXPECT_GT(QFile(job.vocalsPath).size(), 44100 * 4 * 10);
-    EXPECT_TRUE(watch.stages.contains(Stage::Separating));
+    EXPECT_GE(watch.moved.count(Stage::Decoding), 2);       // 原文件和人声各解码一次
+    EXPECT_GE(watch.moved.count(Stage::Separating), 1);
+    EXPECT_GE(watch.moved.count(Stage::Segmenting), 1);
 }
 
 TEST_F(RealFileAudioTest, BadFilesFailAndTheNextOneStillWorks)

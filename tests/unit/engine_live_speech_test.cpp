@@ -879,15 +879,16 @@ TEST_F(ScorerTest, LateAnswersAreNotWaitedForAndNotMixedUp)
     ready();
     const qint64 before = live.clock;
     EXPECT_FLOAT_EQ(score(), -1.f);
-    EXPECT_LE(live.clock - before, EngineLiveSpeech::kScoreWaitMs);
-    const quint64 old = live.last(Type::Score).id;
-    answer(0.9f, [this, old] {
-        Message late;
-        late.type = Type::Scored;
-        late.id = old;
-        late.score = 0.1f;
-        live.onMessage(late);
-    });
+    EXPECT_EQ(live.clock - before, EngineLiveSpeech::kScoreWaitMs);
+    EXPECT_FLOAT_EQ(score(), -1.f);                 // 上次的还没回来，不再问，也不再等
+    EXPECT_EQ(live.count(Type::Score), 1);
+    EXPECT_EQ(live.clock - before, EngineLiveSpeech::kScoreWaitMs);
+    Message late;
+    late.type = Type::Scored;
+    late.id = live.last(Type::Score).id;
+    late.score = 0.1f;
+    live.onMessage(late);
+    answer(0.9f, [this, late] { live.onMessage(late); });
     EXPECT_FLOAT_EQ(score(), 0.9f);
 }
 
@@ -972,6 +973,112 @@ TEST_F(ScorerTest, UnreadableModelIsNotTriedAgain)
     live.crash();
     live.reply(Type::DetectorDone);
     EXPECT_EQ(live.count(Type::ScorerLoad), 1);
+}
+
+TEST_F(ScorerTest, MessagesRightAfterTheScoreAlsoWait)
+{
+    ready();
+    record(3);
+    live.whileWaiting = [this] {
+        live.reply(Type::Sentence, kRate, true, audio(1));
+        answer(0.2f);
+        std::exchange(live.whileWaiting, {})();
+        live.reply(Type::Sentence, 2 * kRate, true, audio(1));   // 同一次读到的下一条
+        live.crash();
+    };
+    EXPECT_FLOAT_EQ(score(), 0.2f);
+    EXPECT_TRUE(sentences.isEmpty());
+    EXPECT_EQ(live.starts, 1);
+    QCoreApplication::processEvents();
+    ASSERT_EQ(sentences.size(), 2);
+    EXPECT_LT(sentences[0].end, sentences[1].end);
+    EXPECT_EQ(live.starts, 2);
+    live.reply(Type::DetectorDone);
+    EXPECT_EQ(live.count(Type::ScorerLoad), 2);     // 分数已经给了才崩，不怪它
+}
+
+TEST_F(ScorerTest, StuckWhileScoringIsBlamedOnIt)
+{
+    live.loadCaptions(QStringLiteral("cap"), 1);
+    begin();
+    live.captionDone(QStringLiteral("cap"));
+    live.loadScorer(QStringLiteral("eou"));
+    live.reply(Type::ScorerDone);
+    captions.clear();
+    for (int round = 0; round < 2; ++round) {
+        record(1);
+        score();
+        record(1);
+        live.ticks(EngineLiveSpeech::kSegmentLimitSec);
+        live.reply(Type::DetectorDone);
+        live.captionDone(QStringLiteral("cap"));
+        captions.clear();
+        if (round == 0) EXPECT_EQ(live.starts, 2);
+    }
+    EXPECT_EQ(live.count(Type::ScorerLoad), 1);
+    EXPECT_EQ(live.captionRepoId(), QStringLiteral("cap"));   // 第二次卡住才算在别的头上，还没到停用
+    EXPECT_TRUE(errors.isEmpty());
+}
+
+TEST_F(ScorerTest, StoppingWhileItIsStuckDropsIt)
+{
+    ready();
+    record(2);
+    score();
+    EXPECT_EQ(live.finishSession().size(), 1);
+    begin();
+    EXPECT_EQ(live.count(Type::ScorerLoad), 1);
+}
+
+TEST_F(ScorerTest, CrashAfterTheWaitEndedIsStillBlamedOnIt)
+{
+    ready();
+    record(1);
+    score();
+    live.crash();
+    live.reply(Type::DetectorDone);
+    EXPECT_EQ(live.count(Type::ScorerLoad), 1);
+}
+
+TEST_F(ScorerTest, LoadsWhenTheCaptionsItWaitedForAreRemoved)
+{
+    begin();
+    live.loadCaptions(QStringLiteral("cap"), 1);
+    live.loadScorer(QStringLiteral("eou"));
+    live.unloadCaptions(false);
+    live.captionDone(QStringLiteral("cap"));
+    EXPECT_EQ(live.count(Type::ScorerLoad), 1);
+}
+
+TEST_F(ScorerTest, SentenceHeldBackThenCrashThenStopLosesAndRepeatsNothing)
+{
+    ready();
+    record(3, 4);
+    live.whileWaiting = [this] {
+        live.reply(Type::Sentence, kRate, true, audio(1, 4));
+        live.crash();
+    };
+    score();
+    record(1, 4);
+    const auto rest = live.finishSession();
+    ASSERT_EQ(sentences.size(), 1);
+    ASSERT_EQ(rest.size(), 1);
+    EXPECT_EQ(rest[0].pcm, audio(3, 4));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(sentences.size(), 1);
+}
+
+TEST_F(ScorerTest, MessagesHeldBackDoNotReachTheNextRecording)
+{
+    ready();
+    record(3);
+    answer(0.5f, [this] { live.reply(Type::Sentence, kRate, true, audio(1)); });
+    score();
+    live.finishSession();
+    const auto count = sentences.size();
+    begin();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(sentences.size(), count);
 }
 
 #ifdef Q_OS_MACOS
@@ -1106,6 +1213,36 @@ TEST_F(RealLiveSpeechTest, TellsSpeechFromSilence)
 {
     EXPECT_TRUE(live.hearsSpeech(voice(1)));
     EXPECT_FALSE(live.hearsSpeech(audio(1, 0)));
+}
+
+TEST(RealLiveEngine, AnswersAboutTheCompletionModel)
+{
+    EngineProcess engine(QCoreApplication::applicationDirPath() + "/ime_engine", { QStringLiteral("--live") });
+    QList<Message> got;
+    QObject::connect(&engine, &EngineProcess::received, [&got](const Message& m) { got << m; });
+    engine.start();
+    const auto ask = [&](Type type, Type answer) {
+        Message m;
+        m.type = type;
+        m.id = 42;
+        m.modelPath = QStringLiteral("/nonexistent");
+        got.clear();
+        engine.send(m);
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 5000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            for (const Message& r : got) if (r.type == answer) return r;
+        }
+        ADD_FAILURE() << "no answer";
+        return Message{};
+    };
+    const Message loaded = ask(Type::ScorerLoad, Type::ScorerDone);
+    EXPECT_EQ(loaded.type, Type::ScorerDone);
+    EXPECT_FALSE(loaded.ok);
+    const Message scored = ask(Type::Score, Type::Scored);
+    EXPECT_EQ(scored.id, 42u);
+    EXPECT_FLOAT_EQ(scored.score, -1.f);
 }
 
 // ---- 进程收发：用脚本冒充引擎 ----

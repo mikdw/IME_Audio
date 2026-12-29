@@ -14,6 +14,7 @@ public:
     ~EngineFileAudio() override;
 
     static constexpr int kMaxLosses = 2;
+    static constexpr int kStartLimitSec = 60;     // 引擎一收到任务就会报一次进度
     // 打开文件可能要等网盘下载或硬盘转起来；其余时候引擎每前进一点就报一次
     static constexpr int kOpenLimitSec = 600;
     static constexpr int kStallLimitSec = 180;
@@ -48,7 +49,8 @@ private:
     bool m_running = false;
     QList<Segment> m_segments;
     Stage m_stage = Stage::Decoding;
-    bool m_opening = true;      // 文件还没打开
+    bool m_started = false;     // 引擎开始干活了
+    bool m_opening = false;     // 正在打开文件
     int m_stallSec = 0;
     int m_losses = 0;
 };

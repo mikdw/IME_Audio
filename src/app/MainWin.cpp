@@ -5,6 +5,7 @@
 #include <QMediaDevices>
 #include <QAudioDevice>
 #include <QMenu>
+#include <QPointer>
 #include <QToolButton>
 #include <QClipboard>
 #include <algorithm>
@@ -2910,12 +2911,12 @@ void MainWin::onQuitApplication()
 void MainWin::loadEouClassifier()
 {
     if (!EouModelManager::isReady()) return;
-    LiveSpeech* live = m_recorderService->liveSpeech();
+    QPointer<LiveSpeech> live = m_recorderService->liveSpeech();
     live->loadScorer(AppPaths::eouModelDir());
     // 模型只训练过部分语言，其它语言不打分（-1 即不扣下）
     m_workflow->setCompletionScorer([live](const QString& text) {
         const QString code = LanguageCatalog::codeOf(ConfigManager::instance().config().sherpa.languageModel);
-        return EouModelManager::supports(code) ? live->completeProbability(text) : -1.f;
+        return live && EouModelManager::supports(code) ? live->completeProbability(text) : -1.f;
     });
 }
 

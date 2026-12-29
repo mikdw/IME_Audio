@@ -133,9 +133,9 @@ private:
     enum class Scorer { None, Loading, Ready };
     QString m_scorerDir;           // 空：没有，或者它弄崩过引擎，不再用
     Scorer m_scorer = Scorer::None;
-    quint64 m_scoring = 0;         // 正在等 Scored
+    bool m_scoring = false;        // 还在 completeProbability 里
+    quint64 m_scoreAsked = 0;      // 这次打分引擎还没回答，可能已经不等了；引擎这时出事就算它的
     float m_score = -1.f;
-    bool m_diedScoring = false;
     // 等打分时收到的消息先放着，回到事件循环再处理：调用方正处理着一句的结果，这时冒出下一句会乱序
     QList<EngineProtocol::Message> m_deferred;
     std::optional<QString> m_deferredGone;

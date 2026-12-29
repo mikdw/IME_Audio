@@ -41,7 +41,8 @@ void EngineFileAudio::launch()
     m_running = true;
     m_segments.clear();
     m_stage = Stage::Decoding;
-    m_opening = true;
+    m_started = false;
+    m_opening = false;
     m_stallSec = 0;
     m_watchdog->start();
     startEngine();
@@ -87,6 +88,7 @@ void EngineFileAudio::onMessage(const Message& m)
 {
     if (!m_running) return;
     m_stallSec = 0;
+    m_started = true;
     switch (m.type) {
     case Type::FileProgress:
         m_stage = static_cast<Stage>(m.stage);
@@ -116,6 +118,7 @@ void EngineFileAudio::onEngineGone(const QString& reason)
     if (!m_running) return;
     LOG_ERROR(QString("File engine stopped (%1) in stage %2: %3").arg(reason).arg(int(m_stage)).arg(m_job.path));
     if (++m_losses < kMaxLosses) launch();
+    else if (!m_started) onEngineUnusable(reason);   // 还没开始干活就没了：怪不到文件头上
     else finish(lossError());
 }
 
@@ -139,7 +142,7 @@ void EngineFileAudio::onEngineUnusable(const QString& reason)
 // 按秒表的跳数算，电脑睡眠的时间不计入
 void EngineFileAudio::tick()
 {
-    if (!m_running || ++m_stallSec < (m_opening ? kOpenLimitSec : kStallLimitSec)) return;
+    if (!m_running || ++m_stallSec < (!m_started ? kStartLimitSec : m_opening ? kOpenLimitSec : kStallLimitSec)) return;
     if (m_opening) {
         // 再试也是等，直接说明白
         LOG_ERROR(QString("File engine could not open the file in time: %1").arg(m_job.path));

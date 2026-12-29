@@ -51,6 +51,7 @@ public:
 
     static constexpr int kMaxTaskFailures = 2;      // 同一句、同一个模型弄崩几次就不再试
     static constexpr int kMaxCrashes = 3;           // 这么短的时间里崩这么多次就停下来
+    static constexpr int kMaxSkipsInARow = 2;       // 接连跳过这么多句，就不是录音的问题了
     static constexpr int kCrashWindowMs = 60 * 1000;
     static constexpr int kIdleUnloadMs = 30 * 60 * 1000;
     static constexpr int kPingEverySec = 5;
@@ -113,6 +114,7 @@ private:
     bool m_punctCrashed = false;
     QList<qint64> m_crashTimes;
     int m_lossesInARow = 0;           // 干活时没了、中间没有一次成功。卡死半分钟才发现，光看 1 分钟内的次数停不下来
+    int m_skipsInARow = 0;
     int m_earlyDeaths = 0;            // 还没开始读模型就没了
     std::optional<AppConfig> m_haltedConfig;   // 崩得太频繁停下来时用着的设置，过一阵再试
     qint64 m_haltedAt = 0;
