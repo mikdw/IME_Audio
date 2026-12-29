@@ -140,6 +140,7 @@ void EngineRecognizer::pump()
     if (!m_loaded) {
         const QString error = m_haltedConfig ? QStringLiteral("识别引擎多次出错，已暂停识别")
                                              : QStringLiteral("模型尚未加载初始化");
+        LOG_WARN("Local transcription failed: model not loaded");
         // 调用方可能还没记下这一句，下一轮事件再回结果
         m_sent = ++m_nextId;
         QMetaObject::invokeMethod(this, [this, id = m_sent, error]() {
@@ -201,6 +202,7 @@ void EngineRecognizer::onMessage(const Message& m)
         return;
     case Type::Stage:
         m_stage = m.repoId;
+        m_earlyDeaths = 0;
         m_taskSec = 0;
         return;
     case Type::Progress:
@@ -230,6 +232,7 @@ void EngineRecognizer::onMessage(const Message& m)
     case Type::Result: {
         if (m.id != m_sent || m_restoring || m_tasks.isEmpty()) return;
         m_sent = 0;
+        m_lossesInARow = 0;
         m_tasks.dequeue();
         emit utteranceTranscribed(m.ok, m.text, m.error, m.ok ? m.language : QString());
         pump();
@@ -247,6 +250,9 @@ void EngineRecognizer::onLoadDone(const Message& m)
     m_sent = 0;
     m_needRestore = false;
     m_stage.clear();
+    m_earlyDeaths = 0;
+    // 补装成功不算：同一句可能马上又把它弄崩
+    if (!restoring) m_lossesInARow = 0;
     if (!m.ok) {
         // 没有模型可用，引擎留着也只是占内存（读到一半的坏模型占上百 MB）
         m_loaded.reset();
@@ -296,6 +302,7 @@ void EngineRecognizer::onEngineGone(const QString& reason)
     m_needRestore = m_loaded.has_value();
 
     const bool loading = sent && (restoring || m_tasks.head().load);
+    if (sent) ++m_lossesInARow;
     LOG_ERROR(QString("Recognition engine stopped (%1) while %2").arg(reason,
         !sent ? QStringLiteral("idle") : loading ? QString("loading %1").arg(m_stage) : QStringLiteral("transcribing")));
 
@@ -303,28 +310,36 @@ void EngineRecognizer::onEngineGone(const QString& reason)
     m_crashTimes.append(now);
     m_crashTimes.removeIf([now](qint64 t) { return now - t >= kCrashWindowMs; });
 
+    // 还没开始读模型就没了：引擎程序本身有问题（文件缺失、签名不对），怪不到模型头上
+    if (loading && m_stage.isEmpty() && ++m_earlyDeaths >= kMaxTaskFailures) {
+        haltUnusable();
+        return;
+    }
+    // 先判断要不要停：停下时只提示一次，并且要记住原来的设置，过一阵才能再试
+    if (m_crashTimes.size() >= kMaxCrashes || m_lossesInARow >= kMaxCrashes) {
+        halt(QStringLiteral("本地识别已暂停"),
+             QStringLiteral("识别引擎连续出错。软件其它功能不受影响，重新开始录音会再试一次；仍然不行请换一个识别模型"),
+             QStringLiteral("识别引擎多次出错，已暂停识别"));
+        return;
+    }
     if (loading) {
-        onLoadCrashed(restoring ? *m_loaded : m_tasks.head().config);
+        onLoadCrashed(restoring);
     } else if (sent && ++m_tasks.head().failures >= kMaxTaskFailures) {
         LOG_ERROR(QString("Utterance skipped: it stopped the engine %1 times (%2 bytes)")
                       .arg(kMaxTaskFailures).arg(m_tasks.head().pcm.size()));
         failTranscription(QStringLiteral("这一句两次让识别引擎出错，已跳过"));
     }
-
-    if (m_crashTimes.size() >= kMaxCrashes) {
-        halt(QStringLiteral("本地识别已暂停"),
-             QStringLiteral("识别引擎 1 分钟内出错 3 次。软件其它功能不受影响，重新开始录音会再试一次；仍然不行请换一个识别模型"),
-             QStringLiteral("识别引擎多次出错，已暂停识别"));
-        return;
-    }
     pump();
 }
 
-void EngineRecognizer::onLoadCrashed(const AppConfig& config)
+void EngineRecognizer::onLoadCrashed(bool restoring)
 {
     const QString repo = std::exchange(m_stage, QString());
-    if (++m_loadCrashes[repo] < kMaxTaskFailures) return;
+    if (repo.isEmpty() || ++m_loadCrashes[repo] < kMaxTaskFailures) return;
     m_loadCrashes.remove(repo);
+    // 找到是谁弄崩的、也不会再用它了，前面几次不再算数
+    m_crashTimes.clear();
+    m_lossesInARow = 0;
 
     if (!repo.isEmpty() && repo == m_models.punctRepoId) {
         // 标点不是必需的：不带它再加载
@@ -335,15 +350,17 @@ void EngineRecognizer::onLoadCrashed(const AppConfig& config)
         }
         return;
     }
-    const AppConfig failed = config;   // config 可能指向 m_loaded，下面会清掉
-    const bool wasQueued = !m_tasks.isEmpty() && m_tasks.head().load;
+    // 先改好状态再通知：处理通知的人可能马上卸载或换模型。
+    // 补装时队首可能是用户刚选的另一个模型，那一件不能动
+    const AppConfig failed = restoring ? *m_loaded : m_tasks.dequeue().config;
     m_loaded.reset();
     m_needRestore = false;
     const auto notice = m_models.loadNotice(failed, repo, false);
     emit loadFailed(notice.title, notice.cause);
-    if (wasQueued) {
+    if (!restoring) {
         emit loadProviderResolved({ repo, GpuProvider::Unknown, false, false });
-        finishLoad();
+        pump();
+        emit modelLoadFinished(isModelLoaded());
     }
 }
 
@@ -355,6 +372,11 @@ void EngineRecognizer::onEngineUnusable(const QString& reason)
     m_sent = 0;
     m_restoring = false;
     killEngine();
+    haltUnusable();
+}
+
+void EngineRecognizer::haltUnusable()
+{
     halt(QStringLiteral("本地识别无法启动"), QStringLiteral("识别引擎程序打不开，请重启软件；仍然不行请重新安装"),
          QStringLiteral("识别引擎无法启动"));
 }
@@ -373,6 +395,8 @@ void EngineRecognizer::halt(const QString& title, const QString& cause, const QS
     }
     m_crashTimes.clear();
     m_loadCrashes.clear();
+    m_earlyDeaths = 0;
+    m_lossesInARow = 0;
     m_haltedConfig = config;
     m_haltedAt = nowMs();
     emit loadFailed(title, cause);

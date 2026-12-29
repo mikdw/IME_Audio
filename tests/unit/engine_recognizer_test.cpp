@@ -2,11 +2,15 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
+#include <QTemporaryDir>
+#include <QTimer>
 #include <csignal>
 
 #include "engine/EngineProtocol.h"
 #include "engine/EngineRecognizer.h"
+#include "utils/AppPaths.h"
 
 using EngineProtocol::Message;
 using EngineProtocol::Type;
@@ -179,6 +183,20 @@ TEST(EngineProtocolTest, RoundTripsInArbitraryChunks)
     EXPECT_FALSE(got[1].utteranceHotwords.has_value());
 }
 
+// 版本不同时后面的字段可能对不上，也要认得出版本
+TEST(EngineProtocolTest, OtherVersionIsRecognisedWhateverFollows)
+{
+    Message ready;
+    ready.type = Type::Ready;
+    QByteArray body = EngineProtocol::encodeHead(ready).mid(EngineProtocol::kHeaderBytes);
+    body[1] = char(EngineProtocol::kVersion + 1);
+    body.chop(5);
+    Message got;
+    ASSERT_TRUE(EngineProtocol::decodeBody(body, &got));
+    EXPECT_EQ(got.type, Type::Ready);
+    EXPECT_EQ(got.version, EngineProtocol::kVersion + 1);
+}
+
 TEST(EngineProtocolTest, GarbageIsReportedNotRead)
 {
     EngineProtocol::Reader reader;
@@ -199,7 +217,9 @@ TEST_F(EngineRecognizerTest, SendsOneTaskAtATimeInOrder)
     EXPECT_FALSE(engine.loadPending());
     ASSERT_EQ(engine.sent.size(), 2);
     EXPECT_EQ(engine.pendingCount(), 1);
+    EXPECT_EQ(engine.sent.last().audio, "1");
     engine.result("one");
+    EXPECT_EQ(engine.sent.last().audio, "2");
     engine.result("two");
     EXPECT_EQ(results, (QStringList{ "one", "two" }));
     EXPECT_FALSE(engine.isBusy());
@@ -356,13 +376,16 @@ TEST_F(EngineRecognizerTest, ReloadAfterStoppingTriesAtOnce)
 TEST_F(EngineRecognizerTest, SilentEngineIsKilledAndRestarted)
 {
     loadModel();
-    say("1");
-    for (int i = 0; i <= EngineRecognizer::kSilentLimitSec; ++i) engine.tick();
+    const QByteArray minute(60 * 16000 * 2, 'x');   // 任务时限远长于沉默时限，才分得清是谁起作用
+    engine.transcribeAsync(minute, 16000);
+    for (int i = 0; i < EngineRecognizer::kSilentLimitSec; ++i) engine.tick();
     EXPECT_GE(engine.pings(), 5);
+    EXPECT_EQ(engine.kills, 0);
+    engine.tick();
     EXPECT_EQ(engine.kills, 1);
     EXPECT_EQ(engine.starts, 2);
     engine.loadDone();
-    EXPECT_EQ(engine.sent.last().audio, "1");
+    EXPECT_EQ(engine.sent.last().audio, minute);
 }
 
 // 进程还会应答，但这一句一直没有结果
@@ -440,6 +463,285 @@ TEST_F(EngineRecognizerTest, LoadThatChangedNothingKeepsTheOldSettings)
     EXPECT_EQ(engine.sent.last().localModelRepoId, "A");
 }
 
+// 还没开始读任何模型就没了：是引擎程序本身有问题，不能让用户去卸载好好的模型
+TEST_F(EngineRecognizerTest, EngineThatDiesBeforeReadingAModelIsNotBlamedOnTheModel)
+{
+    engine.loadModelAsync(configFor("A"), false);
+    engine.crash();
+    EXPECT_TRUE(notices.isEmpty());
+    engine.crash();
+    EXPECT_EQ(loads, QList<bool>{ false });
+    ASSERT_EQ(notices.size(), 1);
+    EXPECT_FALSE(notices[0].startsWith("load failed"));
+    EXPECT_EQ(engine.starts, 2);
+}
+
+TEST_F(EngineRecognizerTest, EarlyDeathIsForgottenOnceTheEngineWorks)
+{
+    engine.loadModelAsync(configFor("A"), false);
+    engine.crash();
+    engine.loadDone();
+    engine.clock += 24 * 3600 * 1000;
+    engine.loadModelAsync(configFor("B"), false);
+    engine.crash();
+    EXPECT_TRUE(notices.isEmpty());
+    engine.loadDone();
+    EXPECT_EQ(loads, (QList<bool>{ true, true }));
+}
+
+// 补装 A 时用户换了 B：A 装不回去不能把 B 也丢掉
+TEST_F(EngineRecognizerTest, QueuedLoadSurvivesAFailedRestore)
+{
+    loadModel("A");
+    engine.crash();
+    engine.stage("a");
+    engine.clock += EngineRecognizer::kCrashWindowMs;
+    engine.crash();
+    engine.stage("a");
+    engine.loadModelAsync(configFor("B"), true);
+    engine.clock += EngineRecognizer::kCrashWindowMs;
+    engine.crash();
+    EXPECT_TRUE(loads.isEmpty());
+    EXPECT_EQ(engine.sent.last().localModelRepoId, "B");
+    engine.loadDone();
+    EXPECT_EQ(loads, QList<bool>{ true });
+    EXPECT_TRUE(engine.isModelLoaded());
+}
+
+// 每次卡死要等半分钟才发现，1 分钟内凑不满 3 次，也不能没完没了
+TEST_F(EngineRecognizerTest, RepeatedHangsAlsoStopTheEngine)
+{
+    loadModel();
+    for (int i = 0; i < 5; ++i) say("1");
+    for (int i = 0; i < 20 && engine.isModelLoaded(); ++i) {
+        engine.clock += 10 * 60 * 1000;
+        engine.crash();
+        if (engine.isModelLoaded()) engine.loadDone();
+    }
+    EXPECT_EQ(engine.starts, 3);
+    EXPECT_EQ(results.size(), 5);
+    EXPECT_EQ(notices.size(), 1);
+}
+
+TEST_F(EngineRecognizerTest, StoppingWhileRestoringGivesOneNoticeAndStillRetriesLater)
+{
+    loadModel();
+    say("1");
+    engine.crash();
+    engine.stage("a");
+    engine.crash();
+    engine.stage("a");
+    engine.crash();
+    EXPECT_EQ(notices.size(), 1);
+    EXPECT_EQ(results.size(), 1);
+    engine.clock += EngineRecognizer::kCrashWindowMs;
+    say("2");
+    EXPECT_EQ(engine.sent.last().type, Type::Load);
+    engine.loadDone();
+    engine.result("two");
+    EXPECT_EQ(results.last(), "two");
+}
+
+TEST_F(EngineRecognizerTest, UnloadingFromAFailureNoticeIsSafe)
+{
+    QObject::connect(&engine, &LocalRecognizer::loadFailed, [this] { engine.unloadModel(); });
+    engine.loadModelAsync(configFor("A"), false);
+    engine.stage("a");
+    engine.crash();
+    engine.stage("a");
+    engine.crash();
+    EXPECT_FALSE(engine.loadPending());
+    EXPECT_EQ(loads, QList<bool>{ false });
+}
+
+TEST_F(EngineRecognizerTest, LoadLimitRestartsWithEachModel)
+{
+    engine.loadModelAsync(configFor("A"), false);
+    Message pong;
+    pong.type = Type::Pong;
+    for (const char* repo : { "a", "b" }) {
+        engine.stage(repo);
+        for (int i = 0; i < EngineRecognizer::kLoadLimitSec; ++i) {
+            engine.tick();
+            engine.onMessage(pong);
+        }
+    }
+    EXPECT_EQ(engine.kills, 0);
+    engine.tick();
+    EXPECT_EQ(engine.kills, 1);
+}
+
+TEST_F(EngineRecognizerTest, SettingsReachTheEngineAndDetailsComeBack)
+{
+    AppConfig config = configFor("A");
+    config.sherpa.languageModel = "English";
+    config.sherpa.useGpu = true;
+    config.sherpa.hotwords = "global";
+    config.sherpa.threads = 3;
+    config.audio.voiceThreshold = 777;
+    engine.loadModelAsync(config, true);
+    const Message load = engine.sent.last();
+    EXPECT_EQ(load.languageModel, "English");
+    EXPECT_TRUE(load.useGpu);
+    EXPECT_EQ(load.hotwords, "global");
+    EXPECT_EQ(load.threads, 3);
+    EXPECT_EQ(load.voiceThreshold, 777);
+    EXPECT_TRUE(load.isReload);
+
+    Message done;
+    done.type = Type::LoadDone;
+    done.id = load.id;
+    done.ok = done.changed = done.streamHotwords = true;
+    engine.onMessage(done);
+    EXPECT_TRUE(engine.supportsUtteranceHotwords());
+
+    QString language;
+    QObject::connect(&engine, &ISherpaRecognizer::utteranceTranscribed,
+                     [&](bool, const QString&, const QString&, const QString& l) { language = l; });
+    engine.transcribeAsync("pcm", 8000, QStringLiteral("only this one"));
+    const Message sent = engine.sent.last();
+    EXPECT_EQ(sent.sampleRate, 8000);
+    EXPECT_EQ(sent.voiceThreshold, 777);
+    ASSERT_TRUE(sent.utteranceHotwords.has_value());
+    EXPECT_EQ(*sent.utteranceHotwords, "only this one");
+    Message result;
+    result.type = Type::Result;
+    result.id = sent.id;
+    result.ok = true;
+    result.language = "zh";
+    engine.onMessage(result);
+    EXPECT_EQ(language, "zh");
+}
+
+TEST_F(EngineRecognizerTest, EngineReportsReachTheUser)
+{
+    QList<bool> providers;
+    QObject::connect(&engine, &LocalRecognizer::loadProviderResolved, [&](const GpuLoadResult& r) { providers << r.success; });
+    engine.loadModelAsync(configFor("A"), false);
+    Message m;
+    m.type = Type::PunctChecked;
+    engine.onMessage(m);
+    engine.onMessage(m);
+    EXPECT_EQ(notices.size(), 1);          // 同一份坏文件只提示一次
+    m.type = Type::LoadProblem;
+    m.repoId = "repo-a";
+    engine.onMessage(m);
+    ASSERT_EQ(notices.size(), 2);
+    EXPECT_EQ(notices[1], "load failed|A/repo-a");
+    m.type = Type::Provider;
+    m.provider.success = true;
+    engine.onMessage(m);
+    engine.stage("a");
+    engine.crash();
+    engine.stage("a");
+    engine.crash();
+    EXPECT_EQ(providers, (QList<bool>{ true, false }));
+}
+
+TEST_F(EngineRecognizerTest, OldCrashesAreForgotten)
+{
+    loadModel();
+    for (int i = 0; i < 6; ++i) {
+        engine.crash();
+        engine.loadDone();
+        engine.clock += EngineRecognizer::kCrashWindowMs;
+    }
+    EXPECT_TRUE(notices.isEmpty());
+    EXPECT_TRUE(engine.isModelLoaded());
+}
+
+// 模型偶尔崩一次、后来装上了，不能和很久以后的下一次凑成两次
+TEST_F(EngineRecognizerTest, SuccessfulLoadClearsTheModelsRecord)
+{
+    engine.loadModelAsync(configFor("A"), false);
+    for (int i = 0; i < 3; ++i) {
+        engine.stage("repo");
+        engine.crash();
+        engine.stage("repo");
+        engine.loadDone();
+        engine.clock += EngineRecognizer::kCrashWindowMs;
+        engine.loadModelAsync(configFor("A"), false);
+    }
+    EXPECT_TRUE(notices.isEmpty());
+}
+
+// 长时间录音里零星出错，中间都有成功的，不能攒成“连续出错”
+TEST_F(EngineRecognizerTest, SuccessBetweenCrashesKeepsTheEngineRunning)
+{
+    loadModel();
+    for (int i = 0; i < 6; ++i) {
+        say("1");
+        engine.crash();
+        engine.loadDone();
+        engine.result("one");
+        engine.clock += EngineRecognizer::kCrashWindowMs;
+    }
+    EXPECT_EQ(results.size(), 6);
+    EXPECT_TRUE(notices.isEmpty());
+}
+
+// 标点模型弄崩的两次已经处理掉，不能算到后面的识别头上
+TEST_F(EngineRecognizerTest, CrashesExplainedByPunctuationDoNotCountTowardsStopping)
+{
+    engine.loadModelAsync(configFor("A"), false);
+    for (int i = 0; i < 2; ++i) {
+        engine.stage(kPunct);
+        engine.crash();
+    }
+    engine.stage("a");
+    engine.crash();
+    engine.loadDone();
+    EXPECT_TRUE(engine.isModelLoaded());
+    EXPECT_EQ(notices.size(), 1);
+}
+
+TEST_F(EngineRecognizerTest, UnloadCancelsTheLaterRetry)
+{
+    loadModel();
+    for (int i = 0; i < 3; ++i) {
+        engine.crash();
+        if (i < 2) engine.loadDone();
+    }
+    engine.unloadModel();
+    engine.clock += EngineRecognizer::kCrashWindowMs;
+    say("1");
+    QCoreApplication::processEvents();
+    EXPECT_EQ(engine.starts, 3);
+    EXPECT_EQ(results.size(), 1);
+}
+
+TEST_F(EngineRecognizerTest, IdleUnloadWaitsForPauseAndWork)
+{
+    int unloaded = 0;
+    QObject::connect(&engine, &EngineRecognizer::idleUnloaded, [&] { ++unloaded; });
+    QTimer* idle = nullptr;
+    for (QTimer* t : engine.findChildren<QTimer*>())
+        if (t->isSingleShot()) idle = t;
+    ASSERT_TRUE(idle);
+    EXPECT_EQ(idle->interval(), EngineRecognizer::kIdleUnloadMs);
+
+    engine.pauseIdleTimer();
+    loadModel();
+    EXPECT_FALSE(idle->isActive());        // 录音中加载好的不计时
+    engine.resumeIdleTimer();
+    EXPECT_TRUE(idle->isActive());
+    engine.loadModelAsync(configFor("B"), true);
+    idle->stop();
+    engine.loadDone();
+    EXPECT_TRUE(idle->isActive());         // 没在录音时，加载完开始计时
+
+    say("1");
+    idle->start(0);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(unloaded, 0);                // 还在识别
+    EXPECT_TRUE(idle->isActive());
+    engine.result("one");
+    QCoreApplication::processEvents();
+    EXPECT_EQ(unloaded, 1);
+    EXPECT_FALSE(engine.isModelLoaded());
+    EXPECT_EQ(engine.kills, 1);
+}
+
 #ifdef Q_OS_MACOS
 namespace {
 // 用真的引擎程序，不需要模型：要的模型没装好，引擎会答“没有模型可用”
@@ -483,6 +785,27 @@ TEST(EngineProcessTest, KilledWhileLoadingThenAnswersAfterRestart)
     engine.unloadModel();
     EXPECT_EQ(engine.enginePid(), 0);
     EXPECT_TRUE(waitFor([&] { return ::kill(pid_t(second), 0) != 0; }));   // 真的结束了，也收了尸
+}
+
+// 少了数据目录引擎找不到模型；少了省内存模式，识别时要多占约 250 MB
+TEST(EngineProcessTest, EngineGetsDataDirAndCompactAllocator)
+{
+    QTemporaryDir dir;
+    const QString script = dir.filePath("engine.sh"), out = dir.filePath("env.txt");
+    QFile f(script);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("#!/bin/sh\nenv > '" + out.toUtf8() + ".tmp'; mv '" + out.toUtf8() + ".tmp' '" + out.toUtf8() + "'\n");
+    f.close();
+    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    Punct punct;
+    EngineRecognizer engine(script, fakeModels(&punct));
+    engine.loadModelAsync(configFor("A"), false);
+    ASSERT_TRUE(waitFor([&] { return QFileInfo::exists(out); }));
+    QFile result(out);
+    ASSERT_TRUE(result.open(QIODevice::ReadOnly));
+    const QList<QByteArray> env = result.readAll().split('\n');
+    EXPECT_TRUE(env.contains("MallocSpaceEfficient=1"));
+    EXPECT_TRUE(env.contains(QByteArray(AppPaths::kDataDirEnv) + '=' + AppPaths::dataDir().toUtf8()));
 }
 
 TEST(EngineProcessTest, MissingProgramIsReported)

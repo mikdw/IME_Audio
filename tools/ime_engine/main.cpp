@@ -157,9 +157,7 @@ int main(int argc, char* argv[])
         }
     };
 
-    Message ready = make(Type::Ready);
-    ready.version = EngineProtocol::kVersion;
-    out.send(ready);
+    out.send(make(Type::Ready));
 
     // 读标准输入单独一个线程：主程序一退出这边马上就知道，哪怕正识别到一半
     QThread* reader = QThread::create([&app, handle]() {

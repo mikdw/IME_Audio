@@ -44,6 +44,8 @@ function(imeaudio_deploy_engine target)
         return()
     endif()
     add_dependencies(${target} ime_engine)
+    # 下面的复制只在重新链接主程序时才执行：只改了引擎时也要触发，否则软件里留着旧引擎
+    set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:ime_engine>")
     # 放进 Contents/MacOS 才会被 codesign 当作 bundle 内的可执行文件签名
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:ime_engine>" "$<TARGET_FILE_DIR:${target}>/ime_engine"

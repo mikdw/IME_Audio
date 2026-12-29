@@ -68,7 +68,7 @@ struct Message {
     QString error;
     QString language;
     QString level;
-    int version = 0;                   // Ready
+    int version = kVersion;            // 发的一方的版本，收到时才有意义
 };
 
 void setConfig(Message& message, const AppConfig& config);

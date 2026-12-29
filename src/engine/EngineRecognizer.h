@@ -86,9 +86,10 @@ private:
     void dispatch(EngineProtocol::Message message, int limitSec);
     void sendLoad(const AppConfig& config, bool isReload);
     void onLoadDone(const EngineProtocol::Message& message);
-    void onLoadCrashed(const AppConfig& config);
+    void onLoadCrashed(bool restoring);
     void finishLoad();
     void failTranscription(const QString& error);
+    void haltUnusable();
     void halt(const QString& title, const QString& cause, const QString& taskError);
     void stopEngine();
     void armIdleTimer();
@@ -114,6 +115,8 @@ private:
     QHash<QString, int> m_loadCrashes;
     bool m_punctCrashed = false;
     QList<qint64> m_crashTimes;
+    int m_lossesInARow = 0;           // 干活时没了、中间没有一次成功。卡死半分钟才发现，光看 1 分钟内的次数停不下来
+    int m_earlyDeaths = 0;            // 还没开始读模型就没了
     std::optional<AppConfig> m_haltedConfig;   // 崩得太频繁停下来时用着的设置，过一阵再试
     qint64 m_haltedAt = 0;
 
