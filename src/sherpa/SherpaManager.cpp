@@ -1,4 +1,5 @@
 #include "SherpaManager.h"
+#include <algorithm>
 #include <QFileInfo>
 #include <QFile>
 #include <QCoreApplication>
@@ -742,6 +743,14 @@ bool SherpaInstaller::isInstalling(const QString& repoId) const
     return m_activeManifests.contains(repoId) || !m_downloadManager->tasksInGroup(repoId).isEmpty();
 }
 
+bool SherpaInstaller::isWritingModels() const
+{
+    if (!m_activeManifests.isEmpty()) return true;
+    const QString root = ModelConfigFactory::getSherpaModel() + "/";
+    const auto tasks = m_downloadManager->allTasks();
+    return std::any_of(tasks.begin(), tasks.end(), [&root](const DownloadTask* t) { return t->savePath.startsWith(root); });
+}
+
 namespace {
 QString modelDirFor(const QString& repoId)
 {
@@ -977,14 +986,10 @@ void SherpaInstaller::onGroupFinished(const QString& groupId, bool success)
         return;
     }
 
-    const ModelInstallManifest& manifest = it.value();
     LOG_DEBUG(QString("Extracting model archive: %1").arg(groupId));
 
-    const QString archivePath = manifest.archiveLocalPath;
-    const QString targetDir = manifest.archiveTargetDir;
-    m_activeManifests.remove(groupId);
-
-    auto* task = new ExtractTask(archivePath, targetDir);
+    // 记录留到解压结束才删：isInstalling 要一直为真，否则这时再点一次会把正在解压的目录当残留删掉、重新下载
+    auto* task = new ExtractTask(it->archiveLocalPath, it->archiveTargetDir);
     QObject::connect(task, &ExtractTask::extractStarted, this,
         [this, groupId](int total) { emit extractStarted(groupId, total); });
     QObject::connect(task, &ExtractTask::extractProgress, this,
@@ -1001,6 +1006,7 @@ void SherpaInstaller::onGroupFinished(const QString& groupId, bool success)
 
 void SherpaInstaller::onSherpaExtractFinished(const QString& groupId, bool ok, const QString& error)
 {
+    m_activeManifests.remove(groupId);
     if (!ok) {
         LOG_ERROR(QString("Model extract failed: %1 (%2)").arg(groupId, error));
         // 先发原因再发"组失败"：界面在后者里用前者给出真实原因，而不是笼统的"请检查网络"

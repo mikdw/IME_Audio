@@ -159,6 +159,21 @@ class TaskQueueManager : public QObject {
 public:
     explicit TaskQueueManager(QObject* parent = nullptr) : QObject(parent) {}
 
+    // 线程还在跑时析构 QThread，Qt 会中止整个程序：先让正在跑的任务停下（解压会响应中断），等它收尾
+    ~TaskQueueManager() override {
+        const auto threads = findChildren<QThread*>(Qt::FindDirectChildrenOnly);
+        for (QThread* thread : threads) {
+            thread->requestInterruption();
+            thread->quit();
+        }
+        for (QThread* thread : threads) {
+            thread->wait();
+            // 提权任务在自己的线程上等安装程序，可能比队列晚结束，那时还会对这个线程调 quit()，所以不能随队列一起删
+            thread->setParent(nullptr);
+        }
+        qDeleteAll(m_queue);
+    }
+
     void addTask(BaseTask* task) {
         m_queue.enqueue(task);
         if (!m_running) {
@@ -189,7 +204,7 @@ private:
         connect(thread, &QThread::started, m_currentTask, &BaseTask::run);
         connect(m_currentTask, &BaseTask::taskFinished, this, &TaskQueueManager::onTaskDone);
         // 用直接连接在 worker 线程调用 thread->quit()：排队到主线程的话，主线程一旦阻塞就永远收不到，worker 的 exec() 死等、析构死锁。
-        connect(m_currentTask, &BaseTask::taskFinished, [thread]() { thread->quit(); });
+        connect(m_currentTask, &BaseTask::taskFinished, thread, &QThread::quit, Qt::DirectConnection);
         connect(thread, &QThread::finished, m_currentTask, &QObject::deleteLater);
         connect(thread, &QThread::finished, thread, &QObject::deleteLater);
 
