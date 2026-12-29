@@ -30,6 +30,9 @@ public:
     // 引擎进程用：先在断句线程里改好设置再重建检测器，两边不会同时读写同一份设置
     void updateSettings(std::function<void()> change, int silenceMs);
 
+    // 字幕模型还没装好时收到的录音要不要留着，装好后补上。平时不留；引擎重启后要补字幕，才打开
+    void setQueueWhileLoading(bool on) { m_queueWhileLoading = on; }
+
 signals:
     // 以下供引擎进程向主程序报进度
     void detectorReloaded(bool ok);
@@ -41,5 +44,7 @@ private:
     SpeechSegmenter* m_segmenter = nullptr;
     QThread* m_segmenterThread = nullptr;
     StreamingEngine* m_streaming = nullptr;
+    bool m_captionsReady = false;
+    bool m_queueWhileLoading = false;
     qint64 m_pendingEnd = 0;   // 断句器刚报的句末，紧接着的那一句用
 };

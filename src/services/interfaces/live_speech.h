@@ -32,6 +32,8 @@ public:
     virtual void loadCaptions(const QString& repoId, int numThreads) = 0;
     // wait：返回时模型文件已经可以删（删除模型前）
     virtual void unloadCaptions(bool wait) = 0;
+    // 字幕模型删了或重新下载好了：之前反复出错的记录作废
+    virtual void forgetCaptionFailure() {}
     virtual QString captionRepoId() const = 0;
     // 之前的文字全部作废，从 epoch 重新开始
     virtual void restartCaptions(quint64 epoch) = 0;

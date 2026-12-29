@@ -140,6 +140,7 @@ void EngineLiveSpeech::reloadDetector(int silenceMs)
 {
     m_silenceMs = silenceMs;
     m_detectorProven = false;
+    if (m_fallback) return;   // 这次录音已经不用引擎了，下次录音再带上新设置
     if (m_running) {
         sendDetector();
     } else if (m_config.effectiveContinuousMode() && QFile::exists(m_vadPath())) {
@@ -151,7 +152,7 @@ void EngineLiveSpeech::reloadDetector(int silenceMs)
 bool EngineLiveSpeech::ensureDetector(int silenceMs)
 {
     if (m_running && m_detector == Detector::Ready) {
-        m_inUse = true;
+        m_inUse = m_admitted = true;
         return true;
     }
     m_silenceMs = silenceMs;
@@ -166,12 +167,20 @@ bool EngineLiveSpeech::ensureDetector(int silenceMs)
     if (!m_running) start();
     else if (m_detector != Detector::Pending) sendDetector();
     // 同样的设置之前加载成功过，只是空闲时进程退出了：不等，录音会排队
-    if (m_detectorProven && !m_fallback) return true;
+    if (m_detectorProven && !m_fallback) {
+        m_admitted = true;
+        return true;
+    }
+    m_starting = true;
     waitUntil(kStartWaitMs, [this] { return m_detector != Detector::Pending; });
-    // 还没加载完就先录着，录音会排队；加载失败时已经提示过
-    if (!m_fallback && m_detector != Detector::Failed) return true;
-    leaveSession();
-    return false;
+    m_starting = false;
+    if (m_detector == Detector::Failed) {   // 已经提示过
+        leaveSession();
+        return false;
+    }
+    // 还没加载完就先录着，录音会排队；引擎打不开或连续崩溃时按固定长度切句，也照常录
+    m_admitted = true;
+    return true;
 }
 
 bool EngineLiveSpeech::waitUntil(int ms, const std::function<bool()>& done)
@@ -190,11 +199,12 @@ void EngineLiveSpeech::acceptAudio(const QByteArray& pcm, qint64 position, bool 
     if (pcm.isEmpty() || (!segment && m_captionRepo.isEmpty())) return;
     m_inUse = true;
     m_segment = segment;
+    if (segment) m_admitted = true;
     if (m_buffer.isEmpty() || position != bufferEnd()) {
         m_buffer.clear();
         m_bufferBegin = position;
         m_speechSeen = false;
-        m_segmentedTo = m_captionedTo = position;
+        m_segmentedTo = m_captionedTo = m_heardTo = position;
     }
     m_buffer.append(pcm);
 
@@ -249,7 +259,7 @@ QList<LiveSpeech::Sentence> EngineLiveSpeech::finishSession()
 QList<LiveSpeech::Sentence> EngineLiveSpeech::takeRest()
 {
     // 引擎已经听过、确定没人说话的不送，否则识别器会对着噪声编出字来
-    const bool unheard = m_fallback || bufferEnd() - m_segmentedTo > samples(500);
+    const bool unheard = m_fallback || bufferEnd() - m_heardTo > samples(500);
     if (m_buffer.isEmpty() || (!m_speechSeen && !unheard)) return {};
     LOG_WARN(QString("Unsegmented recording handed over as one piece, %1 s")
                  .arg(double(m_buffer.size() / 2) / m_config.audio.sampleRate, 0, 'f', 1));
@@ -264,6 +274,7 @@ void EngineLiveSpeech::endSession()
 void EngineLiveSpeech::leaveSession()
 {
     m_inUse = false;
+    m_admitted = false;
     m_fallback = false;
     m_buffer.clear();
     m_speechSeen = false;
@@ -310,9 +321,8 @@ void EngineLiveSpeech::loadCaptions(const QString& repoId, int numThreads)
     else if (!m_fallback) start();
 }
 
-void EngineLiveSpeech::unloadCaptions(bool wait)
+void EngineLiveSpeech::unloadCaptions(bool)
 {
-    if (wait) m_badCaptionRepo.clear();   // 要删模型了：重新下载后马上可以再试
     if (m_captionRepo.isEmpty()) return;
     m_captionRepo.clear();
     m_captionReady = false;
@@ -320,6 +330,11 @@ void EngineLiveSpeech::unloadCaptions(bool wait)
     // 没在录音就直接结束进程，内存全部还给系统。文件打开着也能删，不必等它放开
     if (m_inUse) sendSimple(Type::CaptionUnload);
     else stop();
+}
+
+void EngineLiveSpeech::forgetCaptionFailure()
+{
+    m_badCaptionRepo.clear();
 }
 
 void EngineLiveSpeech::restartCaptions(quint64 epoch)
@@ -361,23 +376,32 @@ void EngineLiveSpeech::onMessage(const Message& m)
         m_detectorProven = m.ok;
         if (m.ok) return;
         LOG_ERROR(QString("Live engine could not load the VAD model: %1").arg(m_vadPath()));
-        if (m_inUse && !m_buffer.isEmpty()) {
+        if (m_admitted) {
             enterFallback(QStringLiteral("自动断句不可用"),
                           QStringLiteral("VAD 模型加载失败，这次录音改为按固定长度切句，文字不会丢"));
-        } else if (m_inUse) {   // 只是提前准备时不打扰，开始录音时会再试
+        } else if (m_starting) {   // 提前准备、不断句的录音都不打扰，开始录音时会再试
             emit errorOccurred(QStringLiteral("录音启动失败"), QStringLiteral("VAD 模型加载失败，请重新安装软件；仍然不行请查看日志"));
         }
         return;
     case Type::Speaking:
         m_speaking = m.ok;
-        if (m.ok) m_speechSeen = true;
+        if (m.ok) {
+            m_speechSeen = true;
+            m_spokeTo = std::max(m_spokeTo, m_heardTo);
+        }
         if (m_segmentedTo >= m_replayEnd) reportSpeaking(m.ok);
         return;
     case Type::Segmented:
         m_segmentStallSec = 0;
         m_segmentedTo = std::max(m_segmentedTo, m.position);
+        m_heardTo = std::max(m_heardTo, m.position);
         if (m_segmentedTo >= m_replayEnd) reportSpeaking(m_speaking);
-        if (m_segment && !m_speaking) trimBuffer(m_segmentedTo - samples(kQuietKeepMs));
+        if (m_speaking) {
+            m_spokeTo = m_segmentedTo;
+        } else if (m_segment) {
+            trimBuffer(m_segmentedTo - samples(kQuietKeepMs));
+            if (m_bufferBegin >= m_spokeTo) m_speechSeen = false;   // 有过一声响、没成句，早就过去了
+        }
         return;
     case Type::Sentence:
         if (m.id != 0) {
@@ -405,7 +429,10 @@ void EngineLiveSpeech::onMessage(const Message& m)
         if (m.repoId != m_captionRepo) return;
         m_captionReady = m.ok;
         m_captionStallSec = 0;
-        if (!m.ok) m_captionRepo.clear();
+        if (!m.ok) {
+            m_captionRepo.clear();
+            if (!m_inUse) m_idleTimer->start();
+        }
         emit captionsReady(m.repoId, m.ok);
         return;
     case Type::Partial:
@@ -439,7 +466,7 @@ void EngineLiveSpeech::onEngineGone(const QString& reason)
     if (m_crashTimes.size() >= kMaxCrashes) {
         dropCaptions();
         enterFallback(QStringLiteral("自动断句已暂停"),
-                      QStringLiteral("断句引擎连续出错，这次录音改为按固定长度切句，文字不会丢。重新开始录音会再试一次"));
+                      QStringLiteral("断句引擎（VAD 模型）连续出错，这次录音改为按固定长度切句，文字不会丢。重新开始录音会再试一次"));
         return;
     }
     if (m_crashTimes.size() == kMaxCrashes - 1) {
@@ -448,11 +475,10 @@ void EngineLiveSpeech::onEngineGone(const QString& reason)
             dropCaptions();
         } else if (m_inUse && m_segment && !m_buffer.isEmpty()) {
             // 同一段录音两次弄崩：不再断它，整段交去识别
-            const QByteArray pcm = std::exchange(m_buffer, {});
-            const qint64 end = m_bufferBegin + pcm.size() / 2;
-            m_bufferBegin = end;
+            const QList<Sentence> rest = takeRest();
+            trimBuffer(rest.isEmpty() ? m_heardTo : bufferEnd());   // 听过、没人说话的部分不必再送
             m_speechSeen = false;
-            emit sentenceReady(pcm, end);
+            for (const Sentence& s : rest) emit sentenceReady(s.pcm, s.end);
         }
     }
     if (m_running) return;
@@ -466,7 +492,7 @@ void EngineLiveSpeech::onEngineUnusable(const QString& reason)
     stop();
     dropCaptions();
     enterFallback(QStringLiteral("自动断句无法启动"),
-                  QStringLiteral("引擎程序打不开，请重启软件；仍然不行请重新安装"));
+                  QStringLiteral("引擎程序打不开，录音改为按固定长度切句。请重启软件；仍然不行请重新安装"));
 }
 
 void EngineLiveSpeech::dropCaptions()
@@ -525,6 +551,8 @@ void EngineLiveSpeech::tick()
     if (m_segmentStallSec >= (loadingDetector ? kDetectorLimitSec : kSegmentLimitSec)) stuck = "segmentation";
     else if (m_captionStallSec >= (loadingCaptions ? kCaptionLoadLimitSec : kCaptionLimitSec)) stuck = "captions";
     if (!stuck) return;
+    // 模型加载卡住：再试也一样，而且隔得太久凑不够次数，直接停用
+    if (loadingCaptions && m_captionStallSec >= kCaptionLoadLimitSec) dropCaptions();
     killEngine();
     onEngineGone(QString("no progress in %1").arg(QLatin1String(stuck)));
 }

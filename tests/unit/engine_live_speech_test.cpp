@@ -1,7 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QTimer>
+#include <cmath>
+#include <csignal>
+#include <vector>
 
 #include "config/AppConfig.h"
 #include "engine/EngineLiveSpeech.h"
@@ -192,13 +198,72 @@ TEST_F(EngineLiveSpeechTest, BrokenVadModelRefusesToRecordOnce)
     EXPECT_EQ(errors.size(), 1);
 }
 
-TEST_F(EngineLiveSpeechTest, VadModelThatCrashesTheEngineRefusesToRecord)
+TEST_F(EngineLiveSpeechTest, CrashingAtTheStartStillRecordsInFixedLengths)
 {
     live.whileWaiting = [this] { live.crash(); live.crash(); live.crash(); };
-    EXPECT_FALSE(live.ensureDetector(800));
+    EXPECT_TRUE(live.ensureDetector(800));
+    EXPECT_EQ(errors, QStringList{ QStringLiteral("自动断句已暂停") });
+    record(3, 3);
+    const auto rest = live.finishSession();
+    ASSERT_EQ(rest.size(), 1);
+    EXPECT_EQ(rest[0].pcm, audio(3, 3));
+    begin();   // 下次录音会再试
     EXPECT_EQ(errors.size(), 1);
-    // 再按一次会再试
+}
+
+TEST_F(EngineLiveSpeechTest, DetectorFailingBeforeTheFirstAudioLosesNothing)
+{
+    EXPECT_TRUE(live.ensureDetector(800));   // 等满了，先录着
+    live.reply(Type::DetectorDone, 0, false);
+    EXPECT_EQ(errors, QStringList{ QStringLiteral("自动断句不可用") });
+    record(5, 3);
+    const auto rest = live.finishSession();
+    ASSERT_EQ(rest.size(), 1);
+    EXPECT_EQ(rest[0].pcm, audio(5, 3));
+}
+
+TEST_F(EngineLiveSpeechTest, BrokenVadModelDoesNotStopCaptionsOfAnUndividedRecording)
+{
+    live.loadCaptions(QStringLiteral("cap"), 1);
+    record(1, 1, false);
+    live.reply(Type::DetectorDone, 0, false);
+    record(1, 1, false);
+    EXPECT_EQ(live.kills, 0);
+    EXPECT_EQ(live.sentAudio(), audio(2));
+    EXPECT_TRUE(errors.isEmpty());
+}
+
+TEST_F(EngineLiveSpeechTest, SettingsChangedAfterGivingUpDoNotRestartTheEngine)
+{
+    config.continuousMode = true;
     begin();
+    record(1);
+    for (int i = 0; i < 3; ++i) live.crash();
+    const int starts = live.starts;
+    live.reloadDetector(300);
+    EXPECT_EQ(live.starts, starts);
+}
+
+TEST_F(EngineLiveSpeechTest, StuckCaptionModelIsGivenUpAfterOneTry)
+{
+    live.loadCaptions(QStringLiteral("cap"), 1);
+    live.reply(Type::DetectorDone);
+    live.ticks(EngineLiveSpeech::kCaptionLoadLimitSec);
+    EXPECT_EQ(captions, QStringList{ QStringLiteral("cap-") });
+    EXPECT_EQ(live.kills, 1);
+    EXPECT_EQ(live.starts, 1);
+}
+
+TEST_F(EngineLiveSpeechTest, SilenceIsNotHandedOverWhenItCrashesTwice)
+{
+    begin();
+    for (int i = 0; i < 20; ++i) {
+        record(1);
+        live.reply(Type::Segmented, position);
+    }
+    live.crash();
+    live.crash();
+    EXPECT_TRUE(sentences.isEmpty());
 }
 
 TEST_F(EngineLiveSpeechTest, SlowEngineDoesNotBlockTheStart)
@@ -304,7 +369,7 @@ TEST_F(EngineLiveSpeechTest, RedownloadedCaptionModelIsTriedAtOnce)
     live.crash();
     live.crash();
     EXPECT_TRUE(live.captionRepoId().isEmpty());
-    live.unloadCaptions(true);
+    live.forgetCaptionFailure();
     live.loadCaptions(QStringLiteral("cap"), 1);
     EXPECT_EQ(live.captionRepoId(), QStringLiteral("cap"));
 }
@@ -540,5 +605,347 @@ TEST_F(EngineLiveSpeechTest, SpeakingEndsIfTheReplayHeardNothing)
     live.reply(Type::Segmented, position);
     EXPECT_EQ(speaking, (QList<bool>{ true, false }));
 }
+
+TEST_F(EngineLiveSpeechTest, SpeechAlreadyHeardIsHandedOverWhenFinishingFails)
+{
+    begin();
+    record(3, 4);
+    live.reply(Type::Speaking, 0, true);
+    live.reply(Type::Segmented, position);   // 全听过了，还没成句
+    const auto rest = live.finishSession();
+    ASSERT_EQ(rest.size(), 1);
+    EXPECT_EQ(rest[0].pcm, audio(3, 4));
+}
+
+TEST_F(EngineLiveSpeechTest, SilenceAfterASentenceOrAnOldNoiseIsNotHandedOver)
+{
+    begin();
+    record(2);
+    live.reply(Type::Speaking, 0, true);
+    live.reply(Type::Speaking, 0, false);
+    live.reply(Type::Sentence, position, true, audio(2));
+    live.reply(Type::Segmented, position);
+    record(1);
+    live.reply(Type::Segmented, position);
+    EXPECT_TRUE(live.finishSession().isEmpty());
+
+    begin();
+    record(1);
+    live.reply(Type::Speaking, 0, true);     // 一声响，没成句
+    live.reply(Type::Segmented, position);
+    live.reply(Type::Speaking, 0, false);
+    for (int i = 0; i < 30; ++i) {
+        record(1);
+        live.reply(Type::Segmented, position);
+    }
+    EXPECT_TRUE(live.finishSession().isEmpty());
+}
+
+TEST_F(EngineLiveSpeechTest, HeardSilenceStaysHeardAcrossARestart)
+{
+    begin();
+    record(5);
+    live.reply(Type::Segmented, position);
+    live.crash();
+    EXPECT_TRUE(live.finishSession().isEmpty());
+}
+
+TEST_F(EngineLiveSpeechTest, NextRecordingDoesNotRepeatTheLastOne)
+{
+    begin();
+    record(3, 4);
+    live.whileWaiting = [this] { live.reply(Type::FinishDone, 0, true, {}, live.last(Type::Finish).id); };
+    live.finishSession();
+    begin();
+    record(1, 5);
+    live.sent.clear();
+    live.crash();
+    EXPECT_EQ(live.sentAudio(), audio(1, 5));
+}
+
+TEST_F(EngineLiveSpeechTest, StuckLoadsAreNoticed)
+{
+    config.continuousMode = true;
+    live.reloadDetector(500);
+    live.ticks(EngineLiveSpeech::kDetectorLimitSec - 1);
+    EXPECT_EQ(live.kills, 0);
+    live.ticks(1);
+    EXPECT_EQ(live.kills, 1);
+}
+
+TEST_F(EngineLiveSpeechTest, SlowButMovingEngineIsNotReplaced)
+{
+    live.loadCaptions(QStringLiteral("cap"), 1);
+    live.captionDone(QStringLiteral("cap"));
+    begin();
+    record(60);   // 一直落后，但一直在前进
+    for (int i = 1; i <= 10; ++i) {
+        live.ticks(EngineLiveSpeech::kSegmentLimitSec - 1);
+        live.reply(Type::Segmented, i * kRate);
+        live.reply(Type::Captioned, i * kRate);
+    }
+    EXPECT_EQ(live.kills, 0);
+}
+
+TEST_F(EngineLiveSpeechTest, LongUndividedRecordingKeepsOnlyItsTail)
+{
+    live.loadCaptions(QStringLiteral("cap"), 1);
+    for (int i = 0; i < 100; ++i) record(1, 1, false);
+    live.sent.clear();
+    live.crash();
+    EXPECT_EQ(live.sentAudio().size(), audio(30).size());
+}
+
+TEST_F(EngineLiveSpeechTest, CaptionsArePreparedAgainAfterAFailedStop)
+{
+    live.loadCaptions(QStringLiteral("cap"), 1);
+    live.captionDone(QStringLiteral("cap"));
+    begin();
+    record(1);
+    live.finishSession();   // 超时
+    EXPECT_EQ(live.starts, 2);
+    EXPECT_EQ(live.last(Type::CaptionLoad).repoId, QStringLiteral("cap"));
+    // 检测器还没好时不去问，免得停止录音多等
+    const qint64 before = live.clock;
+    EXPECT_TRUE(live.hearsSpeech(audio(1)));
+    EXPECT_EQ(live.clock, before);
+    live.reply(Type::DetectorDone);
+    live.hearsSpeech(audio(1));
+    EXPECT_EQ(live.starts, 3);
+    live.exitIfIdle();      // 字幕模型装着就留着
+    EXPECT_EQ(live.kills, 2);
+}
+
+TEST_F(EngineLiveSpeechTest, AnswersToSomethingElseAreIgnored)
+{
+    begin();
+    record(2, 4);
+    live.whileWaiting = [this] {
+        const quint64 id = live.last(Type::Finish).id;
+        live.reply(Type::FinishDone, 0, true, {}, id + 100);
+        live.whileWaiting = [this, id] {
+            live.reply(Type::Sentence, position, true, audio(2, 4), id);
+            live.reply(Type::FinishDone, 0, true, {}, id);
+        };
+    };
+    EXPECT_EQ(live.finishSession().size(), 1);
+
+    live.loadCaptions(QStringLiteral("new"), 1);
+    live.captionDone(QStringLiteral("old"), false);
+    EXPECT_TRUE(captions.isEmpty());
+    EXPECT_EQ(live.captionRepoId(), QStringLiteral("new"));
+    live.captionDone(QStringLiteral("new"), false);
+    EXPECT_TRUE(live.captionRepoId().isEmpty());
+}
+
+TEST_F(EngineLiveSpeechTest, CaptionEventsReachTheEngine)
+{
+    live.loadCaptions(QStringLiteral("cap"), 1);
+    live.cutCaptions(3, 500, 200);
+    EXPECT_EQ(live.last(Type::CaptionCut).epoch, 3u);
+    EXPECT_EQ(live.last(Type::CaptionCut).position, 500);
+    EXPECT_EQ(live.last(Type::CaptionCut).begin, 200);
+    live.setFinalText(2, QStringLiteral("text"));
+    EXPECT_EQ(live.last(Type::CaptionFinal).epoch, 2u);
+    EXPECT_EQ(live.last(Type::CaptionFinal).text, QStringLiteral("text"));
+}
+
+TEST_F(EngineLiveSpeechTest, SettingsReachTheEngine)
+{
+    config.audio.voiceThreshold = 321;
+    config.audio.minRecordMs = 222;
+    config.audio.maxSegmentMs = 7000;
+    begin();
+    const Message first = live.last(Type::Detector);
+    EXPECT_EQ(first.vadPath, vad);
+    EXPECT_EQ(first.voiceThreshold, 321);
+    EXPECT_EQ(first.minRecordMs, 222);
+    EXPECT_EQ(first.maxSegmentMs, 7000);
+    config.audio.voiceThreshold = 400;
+    live.reloadDetector(650);
+    EXPECT_EQ(live.last(Type::Detector).voiceThreshold, 400);
+    EXPECT_EQ(live.last(Type::Detector).silenceMs, 650);
+}
+
+TEST_F(EngineLiveSpeechTest, EachRecordingStartsWithACleanCrashCount)
+{
+    begin();
+    record(1);
+    live.crash();
+    live.crash();
+    live.whileWaiting = [this] { live.reply(Type::DetectorDone); };
+    live.finishSession();
+    live.exitIfIdle();
+    begin();
+    record(1);
+    live.crash();
+    EXPECT_TRUE(errors.isEmpty());
+}
+
+TEST_F(EngineLiveSpeechTest, FixedLengthPiecesAreCutNearTheEnd)
+{
+    begin();
+    for (int i = 0; i < 3; ++i) { record(0.1); live.crash(); }
+    for (int i = 0; i < 60; ++i) record(1, char(i % 5 + 1));
+    ASSERT_GE(sentences.size(), 2);
+    for (const auto& s : sentences.mid(1)) EXPECT_GE(s.pcm.size() / 2, qint64(config.audio.maxSegmentMs) * kRate / 2000);
+}
+
+TEST_F(EngineLiveSpeechTest, ProcessLeftOverFromAFailedCaptionModelGoesAway)
+{
+    live.loadCaptions(QStringLiteral("cap"), 1);
+    live.captionDone(QStringLiteral("cap"), false);
+    bool armed = false;
+    for (const QTimer* t : live.findChildren<QTimer*>()) armed |= t->isSingleShot() && t->isActive();
+    EXPECT_TRUE(armed);
+}
+
+#ifdef Q_OS_MACOS
+// ---- 真的引擎程序和 VAD 模型 ----
+
+// 合成元音：周期脉冲过三个共振峰，每隔一阵换一个元音
+QByteArray voice(double seconds)
+{
+    const int n = int(seconds * kRate);
+    std::vector<double> x(size_t(n), 0.0);
+    double phase = 0;
+    for (int i = 0; i < n; ++i) {
+        const double t = double(i) / kRate;
+        phase += (130 + 25 * std::sin(2 * M_PI * 1.7 * t)) / kRate;
+        if (phase >= 1) { phase -= 1; x[size_t(i)] = 1; }
+    }
+    const double vowels[][3] = { { 730, 1090, 2440 }, { 270, 2290, 3010 }, { 570, 840, 2410 }, { 530, 1840, 2480 } };
+    for (int k = 0; k < 3; ++k) {
+        const double r = std::exp(-M_PI * (80 + 30 * k) / kRate);
+        double y1 = 0, y2 = 0, f = vowels[0][k];
+        for (int i = 0; i < n; ++i) {
+            f += (vowels[(i / (kRate / 5)) % 4][k] - f) * 0.002;
+            const double y = x[size_t(i)] + 2 * r * std::cos(2 * M_PI * f / kRate) * y1 - r * r * y2;
+            y2 = y1;
+            y1 = x[size_t(i)] = y;
+        }
+    }
+    double peak = 1e-9;
+    for (double v : x) peak = std::max(peak, std::abs(v));
+    QByteArray pcm(n * 2, 0);
+    auto* out = reinterpret_cast<int16_t*>(pcm.data());
+    for (int i = 0; i < n; ++i) {
+        const double syllable = 0.55 + 0.45 * std::sin(2 * M_PI * 4 * i / kRate);
+        out[i] = int16_t(x[size_t(i)] / peak * syllable * 12000);
+    }
+    return pcm;
+}
+
+class RealLiveSpeechTest : public ::testing::Test {
+protected:
+    RealLiveSpeechTest()
+        : live(QCoreApplication::applicationDirPath() + "/ime_engine", config, [] { return QStringLiteral(TEST_VAD_MODEL); })
+    {
+        QObject::connect(&live, &LiveSpeech::sentenceReady, [this](const QByteArray& pcm, qint64 end) { sentences.append({ pcm, end }); });
+        QObject::connect(&live, &LiveSpeech::errorOccurred, [this](const QString& title, const QString&) { errors << title; });
+    }
+    void SetUp() override
+    {
+        if (!QFile::exists(QStringLiteral(TEST_VAD_MODEL))) GTEST_SKIP() << "VAD model not downloaded";
+        config.audio.voiceThreshold = 150;   // 合成的声音没有真人那么像，门槛放低
+        ASSERT_TRUE(live.ensureDetector(800));
+    }
+    void feed(const QByteArray& pcm, const std::function<void(int)>& each = {})
+    {
+        for (qsizetype at = 0; at < pcm.size(); at += 3200) {
+            live.acceptAudio(pcm.mid(at, 3200), all.size() / 2, true);
+            all += pcm.mid(at, 3200);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+            if (each) each(int(at / 3200));
+        }
+    }
+    // 每句都是原录音里那个位置的原样，先后不乱、不重叠
+    void expectInOrder()
+    {
+        qint64 previous = 0;
+        for (const auto& s : sentences) {
+            const qint64 begin = s.end - s.pcm.size() / 2;
+            EXPECT_GE(begin, previous);
+            previous = s.end;
+            ASSERT_LE(s.end * 2, all.size());
+            const auto* a = reinterpret_cast<const int16_t*>(s.pcm.constData());
+            const auto* b = reinterpret_cast<const int16_t*>(all.constData()) + begin;
+            int worst = 0;
+            for (qsizetype i = 0; i < s.pcm.size() / 2; ++i) worst = std::max(worst, std::abs(a[i] - b[i]));
+            EXPECT_LE(worst, 1);
+        }
+    }
+    qint64 total() const
+    {
+        qint64 n = 0;
+        for (const auto& s : sentences) n += s.pcm.size() / 2;
+        return n;
+    }
+
+    AppConfig config;
+    EngineLiveSpeech live;
+    QByteArray all;
+    QList<LiveSpeech::Sentence> sentences;
+    QStringList errors;
+};
+
+TEST_F(RealLiveSpeechTest, SentencesComeBackInOrderAtTheirPositions)
+{
+    feed(audio(1, 0) + voice(2) + audio(1.5, 0) + voice(2) + audio(1.5, 0) + voice(2));
+    QElapsedTimer t;
+    t.start();
+    sentences += live.finishSession();
+    EXPECT_LT(t.elapsed(), 2000);
+    EXPECT_EQ(sentences.size(), 3);
+    expectInOrder();
+}
+
+TEST_F(RealLiveSpeechTest, KilledInTheMiddleOfASentenceLosesAndRepeatsNothing)
+{
+    const qint64 first = live.enginePid();
+    feed(audio(1, 0) + voice(2) + audio(1.5, 0) + voice(2) + audio(1.5, 0) + voice(2), [this](int chunk) {
+        if (chunk != 55) return;
+        const qint64 old = live.enginePid();
+        ::kill(pid_t(old), SIGKILL);
+        QElapsedTimer t;
+        t.start();
+        while (live.enginePid() == old && t.elapsed() < 5000) QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+    });
+    sentences += live.finishSession();
+    EXPECT_NE(live.enginePid(), first);
+    EXPECT_EQ(sentences.size(), 3);
+    EXPECT_GE(total(), 6 * kRate * 9 / 10);
+    expectInOrder();
+    EXPECT_TRUE(errors.isEmpty());
+}
+
+TEST_F(RealLiveSpeechTest, FrozenEngineDoesNotHoldUpStopping)
+{
+    ::kill(pid_t(live.enginePid()), SIGSTOP);
+    feed(voice(2));
+    QElapsedTimer t;
+    t.start();
+    sentences += live.finishSession();
+    EXPECT_LT(t.elapsed(), EngineLiveSpeech::kFinishWaitMs + 1000);
+    ASSERT_EQ(sentences.size(), 1);
+    EXPECT_EQ(sentences[0].pcm, all);
+}
+
+TEST_F(RealLiveSpeechTest, LengthLimitIsPassedOn)
+{
+    config.audio.maxSegmentMs = 3000;
+    live.reloadDetector(800);
+    feed(voice(10));
+    sentences += live.finishSession();
+    EXPECT_GE(sentences.size(), 3);
+    expectInOrder();
+}
+
+TEST_F(RealLiveSpeechTest, TellsSpeechFromSilence)
+{
+    EXPECT_TRUE(live.hearsSpeech(voice(1)));
+    EXPECT_FALSE(live.hearsSpeech(audio(1, 0)));
+}
+#endif
 
 }

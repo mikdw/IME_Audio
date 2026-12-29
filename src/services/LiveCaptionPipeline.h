@@ -21,6 +21,7 @@ public:
     void load(const QString& repoId, int numThreads);
     // blocking：返回时模型文件已经可以删（删除模型前）
     void unload(bool blocking = false);
+    void forgetFailure();
     void clear();
     QString loadedRepoId() const;
 

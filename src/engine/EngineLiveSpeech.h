@@ -41,6 +41,7 @@ public:
     bool hearsSpeech(const QByteArray& pcm) override;
     void loadCaptions(const QString& repoId, int numThreads) override;
     void unloadCaptions(bool wait) override;
+    void forgetCaptionFailure() override;
     QString captionRepoId() const override { return m_captionRepo; }
     void restartCaptions(quint64 epoch) override;
     void cutCaptions(quint64 epoch, qint64 position, qint64 audioBegin) override;
@@ -91,6 +92,8 @@ private:
 
     bool m_running = false;
     bool m_inUse = false;          // 正在录音（或马上要录）
+    bool m_starting = false;       // ensureDetector 正在等检测器
+    bool m_admitted = false;       // 已经答应可以录（要断句的录音），之后出什么错都不能丢字
     bool m_fallback = false;       // 本次录音不再用引擎
     Detector m_detector = Detector::None;
     bool m_detectorProven = false; // 按现在的设置加载成功过
@@ -102,6 +105,8 @@ private:
     bool m_segment = false;
     qint64 m_segmentedTo = 0;
     qint64 m_captionedTo = 0;
+    qint64 m_spokeTo = 0;          // 最后一次听到人声的位置
+    qint64 m_heardTo = 0;          // 听过的最远处，重启重送时不退回
     qint64 m_replayEnd = 0;        // 重送的部分到这里为止，期间“开始/停止说话”不往外报
     int m_segmentStallSec = 0;
     int m_captionStallSec = 0;

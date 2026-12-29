@@ -63,6 +63,11 @@ void LiveCaptionPipeline::unload(bool blocking)
     m_live->unloadCaptions(blocking);
 }
 
+void LiveCaptionPipeline::forgetFailure()
+{
+    m_live->forgetCaptionFailure();
+}
+
 void LiveCaptionPipeline::clear()
 {
     m_model->clear();

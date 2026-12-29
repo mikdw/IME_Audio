@@ -423,6 +423,7 @@ if(WIN32)
 endif()
 
 add_executable(imeaudio_tests ${TEST_SOURCES} ${TEST_DEPS})
+target_compile_definitions(imeaudio_tests PRIVATE TEST_VAD_MODEL="${CMAKE_BINARY_DIR}/sherpa/vad/silero_vad_v6.onnx")
 if(TARGET ime_engine)
     add_dependencies(imeaudio_tests ime_engine)   # 有几条测试要启动真的引擎程序
 endif()

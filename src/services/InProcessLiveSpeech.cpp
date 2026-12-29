@@ -23,7 +23,10 @@ InProcessLiveSpeech::InProcessLiveSpeech(const AppConfig& config, QObject* paren
     // 进度直接送到断句线程，不经界面线程
     connect(m_streaming, &StreamingEngine::progressed, m_segmenter, &SpeechSegmenter::onStreamProgress);
     connect(m_streaming, &StreamingEngine::partialText, this, &LiveSpeech::partialText);
-    connect(m_streaming, &StreamingEngine::modelReady, this, &LiveSpeech::captionsReady);
+    connect(m_streaming, &StreamingEngine::modelReady, this, [this](const QString& repoId, bool ok) {
+        m_captionsReady = ok;
+        emit captionsReady(repoId, ok);
+    });
     m_segmenterThread->start();
 }
 
@@ -59,10 +62,12 @@ bool InProcessLiveSpeech::ensureDetector(int silenceMs)
 void InProcessLiveSpeech::acceptAudio(const QByteArray& pcm, qint64 position, bool segment)
 {
     const qint64 end = position + pcm.size() / 2;
-    QMetaObject::invokeMethod(m_streaming, [this, pcm, position, end]() {
-        m_streaming->acceptAudio(pcm, position);
-        emit captioned(end);
-    }, Qt::QueuedConnection);
+    if (m_captionsReady || m_queueWhileLoading) {
+        QMetaObject::invokeMethod(m_streaming, [this, pcm, position, end]() {
+            m_streaming->acceptAudio(pcm, position);
+            emit captioned(end);
+        }, Qt::QueuedConnection);
+    }
     if (!segment) return;
     QMetaObject::invokeMethod(m_segmenter, [this, pcm, position, end]() {
         m_segmenter->processChunk(pcm, position);
@@ -99,6 +104,7 @@ void InProcessLiveSpeech::loadCaptions(const QString& repoId, int numThreads)
 
 void InProcessLiveSpeech::unloadCaptions(bool wait)
 {
+    m_captionsReady = false;
     QMetaObject::invokeMethod(m_streaming, &StreamingEngine::unloadModel,
                               wait ? Qt::BlockingQueuedConnection : Qt::QueuedConnection);
 }

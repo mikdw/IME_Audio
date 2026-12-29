@@ -849,7 +849,10 @@ void MainWin::setupUiConnections(){
     m_transcriptionService->setReplaceRulesProvider([this](const QString& language) {
         return m_dictionaries->buildRecognitionRules(language).replaceRules;
     });
-    connect(m_sherpaInstaller, &SherpaInstaller::streamingModelReady, this, &MainWin::syncLiveCaption);
+    connect(m_sherpaInstaller, &SherpaInstaller::streamingModelReady, this, [this]() {
+        m_liveCaption->forgetFailure();
+        syncLiveCaption();
+    });
     connect(m_sherpaManager, &LocalRecognizer::idleUnloaded, this, [this]() {
         m_liveCaption->unload();
     });
@@ -1027,7 +1030,7 @@ MainWin::~MainWin() {
   disconnect(m_captionModel, nullptr, this, nullptr);
   delete m_liveOverlay;
   m_liveOverlay = nullptr;
-  delete m_liveCaption;        // 连同字幕模型和流式引擎
+  delete m_liveCaption;        // 连同字幕内容模型；流式引擎归录音服务
   m_liveCaption = nullptr;
   delete m_suggestBar;
   delete m_permissionNotice;
@@ -1199,8 +1202,9 @@ void MainWin::releaseRecognizersFor(const QStringList& repoIds)
     if (std::any_of(loaded.begin(), loaded.end(), affects)) {
         m_sherpaManager->unloadModel();
     }
+    m_liveCaption->forgetFailure();
     if (affects(m_liveCaption->loadedRepoId())) {
-        // 字幕引擎在自己的线程里；阻塞等它放掉文件再删，否则删除会因占用失败
+        // 返回时模型文件已经可以删（Windows 上占用着会删除失败）
         m_liveCaption->unload(true);
         m_liveCaption->clear();
     }

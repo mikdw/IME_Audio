@@ -102,6 +102,7 @@ Message make(Type type)
 {
     AppConfig config;
     InProcessLiveSpeech live(config);
+    live.setQueueWhileLoading(true);
 
     // 接收者都是 live：结果和“处理到哪里”按产生的先后回到主线程，主程序据此判断哪些录音不用再留
     QObject::connect(&live, &InProcessLiveSpeech::detectorReloaded, &live, [&out](bool ok) {
