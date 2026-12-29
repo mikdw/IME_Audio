@@ -14,7 +14,7 @@
 class QAudioDecoder;
 class QNetworkAccessManager;
 class TranscriptionService;
-class SherpaManager;
+class LocalRecognizer;
 class YtDlpManager;
 class SeparationModelManager;
 
@@ -53,7 +53,7 @@ public:
 
     explicit FileTranscriptionPipeline(QNetworkAccessManager* networkManager,
                                        TranscriptionService* transcription,
-                                       SherpaManager* sherpa,
+                                       LocalRecognizer* sherpa,
                                        QObject* parent = nullptr);
     ~FileTranscriptionPipeline() override;
 
@@ -111,7 +111,7 @@ private:
     static SegmentationResult segmentByVad(const QByteArray& pcm, const AppConfig& config);
 
     TranscriptionService* m_transcription = nullptr;
-    SherpaManager* m_sherpa = nullptr;
+    LocalRecognizer* m_sherpa = nullptr;
     YtDlpManager* m_downloader = nullptr;
     SeparationModelManager* m_separationModel = nullptr;
     QString m_vocalsPath;   // 本次分离输出；非空表示解码结果来自人声

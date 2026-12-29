@@ -133,6 +133,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/auto_language_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/auto_language_translation_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/auto_language_ui_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/engine_recognizer_test.cpp
 )
 
 # Production translation units needed by the hermetic tests (logic decoupling:
@@ -227,6 +228,11 @@ set(TEST_DEPS
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/translation/BergamotWorkerClient.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sherpa/LanguageCatalog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sherpa/ModelLoadCheck.cpp
+    # 引擎进程的主程序一侧：模型表的判断由测试注入，不依赖 sherpa（Q_OBJECT，.h 交给 AUTOMOC）
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineProtocol.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineRecognizer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/EngineRecognizer.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/interfaces/local_recognizer.h
     # 模型基准：准确度分数换算与"可用"判定（纯逻辑）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sherpa/ModelBenchmarks.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sherpa/ModelLicenses.cpp
@@ -411,6 +417,9 @@ if(WIN32)
 endif()
 
 add_executable(imeaudio_tests ${TEST_SOURCES} ${TEST_DEPS})
+if(TARGET ime_engine)
+    add_dependencies(imeaudio_tests ime_engine)   # 有几条测试要启动真的引擎程序
+endif()
 # 朗读引擎只用 sherpa 的头文件，不链接它的库
 set_source_files_properties(
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/services/tts/SherpaTtsEngine.cpp ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sherpa_tts.cpp

@@ -6,22 +6,35 @@
 #include <QDir>
 #include <QDebug>
 #include <QTimer>
-#include <QtConcurrent> 
 #include "utils/Logger.h"
 #include "utils/Diagnostics.h"
 #include "utils/AppPaths.h"
 #include <QElapsedTimer>
 #include "utils/ExtractTool.h"
-#include "config/ConfigManager.h"
-#include "LanguageCatalog.h"
 #include "ModelLoadCheck.h"
+#include "ModelLoadNotice.h"
 #include "audio/SpeechScan.h"
 
 
 SherpaManager::SherpaManager(QObject* parent)
-    : ISherpaRecognizer(parent), m_isLoaded(false)
+    : LocalRecognizer(parent), m_isLoaded(false)
 {
     m_punctuator = new SherpaPunctuator(this);
+    // 直接连接：两条通道、每次重新加载都会碰到同一份坏文件，只提示一次由共用的状态判断
+    connect(this, &SherpaManager::punctLoadChecked, this, [this](bool ok) {
+        if (!ModelRegistry::NeuralPunctModel::state.loadFinished(ok)) return;
+        const auto notice = ModelLoadCheck::punctFailureNotice();
+        emit loadFailed(notice.title, notice.cause);
+    }, Qt::DirectConnection);
+    // 回界面线程再拼提示，原因见 ModelLoadNotice::forRecognizer
+    connect(this, &SherpaManager::recognizerLoadFailed, this,
+            [this](const AppConfig& config, const QString& repoId, bool cudaFailed) {
+        QMetaObject::invokeMethod(this, [this, config, repoId, cudaFailed]() {
+            const auto notice = ModelLoadNotice::forRecognizer(config, repoId, cudaFailed);
+            emit loadFailed(notice.title, notice.cause);
+        }, Qt::QueuedConnection);
+    }, Qt::DirectConnection);
+
     m_workerThread = QThread::create([this]() { workerLoop(); });
     m_workerThread->start();
 
@@ -139,42 +152,21 @@ void SherpaManager::releaseRecognizers()
 
 bool SherpaManager::reloadModel(const AppConfig& config) {
     m_voiceThreshold = config.audio.voiceThreshold;
-    const bool autoMode = config.autoLanguageActive();
-    bool promptHotwords = false;
-    if (!autoMode) {
-        const QString repoId = ModelRegistry::FindByDisplayName(
-            config.sherpa.languageModel,
-            config.sherpa.localModelRepoId);
-
-        if (repoId.isEmpty()) {
-            LOG_WARN("No matching model found!");
-            return false;
-        }
-
-        const ModelDescriptor* desc = ModelRegistry::Find(repoId);
-        promptHotwords = desc && (desc->arch == ModelArch::FunasrNano || desc->arch == ModelArch::Qwen3Asr);
+    if (!ModelLoadNotice::modelExists(config)) {
+        LOG_WARN("No matching model found!");
+        return false;
     }
-    auto sameModel = [&config, autoMode, promptHotwords](const AppConfig& other) {
-        if (other.autoLanguageActive() != autoMode
-            || other.sherpa.threads != config.sherpa.threads
-            || other.sherpa.useGpu != config.sherpa.useGpu) return false;
-        // 自动模式用哪些模型只由组合决定，和手动选的语言、模型无关
-        if (autoMode) return other.sherpa.autoLanguage == config.sherpa.autoLanguage;
-        return (!promptHotwords || other.sherpa.hotwords == config.sherpa.hotwords)
-            && other.sherpa.languageModel == config.sherpa.languageModel
-            && other.sherpa.localModelRepoId == config.sherpa.localModelRepoId;
-    };
 
     // 有加载在途时以最后那次为准：已加载的马上会被它换掉（文件转录与自动模式来回切时就是这样）
     {
         QMutexLocker locker(&m_queueMutex);
         if (m_loadsInFlight > 0) {
             // 启动预加载未完成时开始录音：再排一个加载会清掉已加载的识别器，直接等在途那次完成
-            if (sameModel(m_lastLoadRequest)) {
+            if (ModelLoadNotice::sameModel(config, m_lastLoadRequest)) {
                 LOG_DEBUG("Model load already in flight, waiting for it.");
                 return true;
             }
-        } else if (m_isLoaded && sameModel(m_configCopy)) {
+        } else if (m_isLoaded && ModelLoadNotice::sameModel(config, m_configCopy)) {
             LOG_DEBUG("The model has been loaded.");
             return false;
         }
@@ -227,7 +219,7 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
     LOG_DEBUG(QString("Model load | repo=%1 dir=%2 threads=%3 gpu=%4 reload=%5")
                   .arg(repoId, modelDir).arg(config.sherpa.threads).arg(config.sherpa.useGpu).arg(isReload));
 
-    if (!SherpaInstaller::isInstalled(repoId)) {
+    if (!ModelRegistry::IsInstalled(repoId)) {
         LOG_WARN(QString("Model not installed: %1").arg(modelDir));
         return;
     }
@@ -237,7 +229,7 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
     Diagnostics::logDirectoryListing("Model load | files", modelDir);
 
     const ModelDescriptor* desc = ModelRegistry::Find(repoId);
-    bool punctuatorBound = ModelRegistry::shouldUseNeuralPunct(*desc, config.sherpa.languageModel);
+    bool punctuatorBound = m_punctuationEnabled && ModelRegistry::shouldUseNeuralPunct(*desc, config.sherpa.languageModel);
     if (punctuatorBound) {
         QString punctDirName = ModelRegistry::NeuralPunctModel::sharedDir();
         if (!ModelRegistry::NeuralPunctModel::isInstalled()) {
@@ -246,12 +238,10 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
         }else {
             // 已经装着时 load 不读文件，说明不了磁盘上那份是好是坏
             const bool alreadyLoaded = m_punctuator->isLoaded();
+            if (!alreadyLoaded) emit loadStageStarted(ModelRegistry::NeuralPunctModel::repoId);
             const bool punctLoaded = m_punctuator->load(punctDirName);
             if (!punctLoaded) LOG_WARN("Neural punctuation model failed to load; reverting to heuristic punctuation.");
-            if (!alreadyLoaded && ModelRegistry::NeuralPunctModel::state.loadFinished(punctLoaded)) {
-                const auto notice = ModelLoadCheck::punctFailureNotice();
-                emit loadFailed(notice.title, notice.cause);
-            }
+            if (!alreadyLoaded) emit punctLoadChecked(punctLoaded);
         }
     }else {
         m_punctuator->unload();
@@ -270,15 +260,10 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
 
 	QElapsedTimer loadTimer;
 	loadTimer.start();
+	emit loadStageStarted(repoId);
 	auto result = ModelRegistry::GetConfig(repoId, config.sherpa);
 	if (!result.isLoaded) {
-	    // 模型列表里只有 CPU 版那一行（卸载时连 GPU 版一起删），所以报用户选的那个，不报 GPU 版
-	    // 回界面线程再取语言名：启动时的加载早于翻译装好，在这里取到的是英文，和设置页上的对不上
-	    QMetaObject::invokeMethod(this, [this, cudaFailed = result.cudaFailed, language = config.sherpa.languageModel,
-	                                     model = ModelRegistry::Find(selectedRepoId)->displayName]() {
-	        const auto notice = ModelLoadCheck::failureNotice(cudaFailed, LanguageCatalog::displayName(language), model);
-	        emit loadFailed(notice.title, notice.cause);
-	    }, Qt::QueuedConnection);
+	    emit recognizerLoadFailed(config, repoId, result.cudaFailed);
 	    if (!keepOldOnFail) m_isLoaded = false;
 	    LOG_ERROR(QString("Load failed: recognizer not created for %1 after %2 ms (dir=%3), "
 	                      "see the recognizer creation error above and voice_ime.stderr.log")
@@ -320,6 +305,7 @@ void SherpaManager::loadModel(const AppConfig& config, bool isReload)
         m_loadedProvider = result.provider;
         m_loadedRequestedCuda = result.requestedCuda;
         m_configCopy = config;
+        ++m_loadSerial;
         LOG_DEBUG(QString("Model load | ok: %1 kind=%2 in %3 ms")
                       .arg(repoId).arg(static_cast<int>(m_kind)).arg(loadTimer.elapsed()));
         emit loadProviderResolved({repoId, result.provider, result.requestedCuda, true});
@@ -346,7 +332,7 @@ void SherpaManager::loadAutoModels(const AppConfig& config, bool isReload)
 
     const QStringList repos = AutoLanguage::modelsFor(pair);
     for (const QString& repoId : repos) {
-        if (!SherpaInstaller::isInstalled(repoId)) {
+        if (!ModelRegistry::IsInstalled(repoId)) {
             LOG_WARN(QString("Auto language (pair=%1): required model not installed: %2").arg(pair, repoId));
             return;
         }
@@ -364,6 +350,7 @@ void SherpaManager::loadAutoModels(const AppConfig& config, bool isReload)
             LOG_WARN("Repaired nested model directory: " + modelDir);
         Diagnostics::logDirectoryListing("Model load | files", modelDir);
 
+        emit loadStageStarted(repoId);
         // 语种固定让 SenseVoice 自己判断：它给出的语种标签是判定的依据之一
         auto result = ModelRegistry::GetConfig(repoId, config.sherpa, false, QStringLiteral("auto"));
         auto* offline = std::get_if<std::unique_ptr<sherpa_onnx::cxx::OfflineRecognizer>>(&result.recognizer);
@@ -372,16 +359,7 @@ void SherpaManager::loadAutoModels(const AppConfig& config, bool isReload)
                               "see the recognizer creation error above and voice_ime.stderr.log")
                           .arg(pair, repoId, modelDir));
             emit loadProviderResolved({repoId, GpuProvider::Unknown, result.requestedCuda, false});
-            const ModelDescriptor* desc = ModelRegistry::Find(repoId);
-            // 回界面线程再取语言名，原因见 loadModel
-            QMetaObject::invokeMethod(this, [this, code = repoId == repos[0] ? QStringLiteral("zh") : pair,
-                                             model = desc ? desc->displayName : name]() {
-                // 模型列表只列当前识别语言的模型，要先换过去才看得到
-                const QString language = LanguageCatalog::displayName(LanguageCatalog::keyOfCode(code));
-                emit loadFailed(QStringLiteral("自动识别语言的模型加载失败"),
-                                QStringLiteral("模型文件可能已损坏。请到“转录设置”页把识别语言换成“%1”，在模型列表里卸载 %2，再重新选择组合下载")
-                                    .arg(language, model));
-            }, Qt::QueuedConnection);
+            emit recognizerLoadFailed(config, repoId, false);
             return;
         }
         recognizers.push_back(std::move(*offline));
@@ -405,6 +383,7 @@ void SherpaManager::loadAutoModels(const AppConfig& config, bool isReload)
     m_loadedProvider = first.provider;
     m_loadedRequestedCuda = first.requestedCuda;
     m_configCopy = config;
+    ++m_loadSerial;
     m_isLoaded = true;
     LOG_DEBUG(QString("Model load | ok: auto language pair=%1 (%2) in %3 ms")
                   .arg(pair, repos.join(", ")).arg(loadTimer.elapsed()));
@@ -424,7 +403,7 @@ QString SherpaManager::Detail::tag() const
     return best;
 }
 
-bool SherpaManager::transcribeSync(const QByteArray& pcmData, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError, QString* outLanguage)
+bool SherpaManager::transcribeSync(QByteArray pcmData, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError, QString* outLanguage)
 {
     QMutexLocker locker(&m_recognizerMutex);
     if (!m_isLoaded || m_kind == RecognizerKind::None) {
@@ -446,6 +425,8 @@ bool SherpaManager::transcribeSync(const QByteArray& pcmData, int sampleRate, co
     std::vector<float> samples(count);
     for (int i = 0; i < count; ++i)
         samples[i] = rawSamples[i] / 32768.0f;
+    // 几小时的录音这一份就有几百 MB，转换完就不再需要
+    pcmData = QByteArray();
 
     if (!m_autoLanguage.isEmpty())
         return transcribeAuto(samples, sampleRate, outText, outError, outLanguage);
@@ -576,6 +557,7 @@ bool SherpaManager::transcribeLong(const Decoder& decoder, const std::vector<flo
     steps.recognize = [&](const SampleRange& range, QString* text) {
         const std::vector<float> piece(samples.begin() + range.begin, samples.begin() + range.end);
         if (!transcribeOffline(decoder, piece, sampleRate, hotwords, text, outError, decoder.limit.maxTokens)) return false;
+        emit progressed();
         // 与连续听写一致：先逐段加标点再拼。反过来会在拼接补的逗号、句号旁边再加一个
         *text = m_punctuator->punctuate(*text);
         const QString entry = QString("Long recording | %1: %2 chars").arg(seconds(range)).arg(text->size());
@@ -618,6 +600,7 @@ bool SherpaManager::transcribeOnline(const std::vector<float>& samples, int samp
             int32_t n = std::min(chunkSize, total - offset);
             stream.AcceptWaveform(sampleRate, samples.data() + offset, n);
             offset += n;
+            if (offset % (10 * sampleRate) < n) emit progressed();
 
             while (m_onlineRecognizer->IsReady(&stream)) {
                 m_onlineRecognizer->Decode(&stream);
@@ -702,7 +685,7 @@ void SherpaManager::workerLoop()
             break;
         case TaskType::Transcribe: {
             QString text, error, language;
-            bool success = transcribeSync(task.pcmData, task.sampleRate, task.hotwords, &text, &error, &language);
+            bool success = transcribeSync(std::move(task.pcmData), task.sampleRate, task.hotwords, &text, &error, &language);
 
             emit utteranceTranscribed(success, text, error, success ? language : QString());
             break;
@@ -715,361 +698,4 @@ void SherpaManager::workerLoop()
             m_busyFlag = false;
         }
     }
-}
-
-
-SherpaInstaller::SherpaInstaller(QNetworkAccessManager* nam, QObject* parent) : QObject(parent)
-{
-    m_extractQueue = new TaskQueueManager(this);
-    connect(this, &SherpaInstaller::installationFinished, this, [this](bool ok, const QString& msg) { ok ? LOG_DEBUG(msg) : LOG_WARN(msg); });
-    connect(this, &SherpaInstaller::installFileError, this, [](const QString& repoId, const QString& filename, const QString&) {
-        LOG_WARN(QString("Model file download failed: %1 (%2)").arg(repoId, filename));
-    });
-    connect(this, &SherpaInstaller::installGroupFinished, this, [](const QString& repoId, bool success, const QString&) {
-        if (success) LOG_INFO(QString("Model install finished: %1").arg(repoId));
-        else LOG_ERROR(QString("Model install failed: %1").arg(repoId));
-    });
-
-    m_downloadManager = new DownloadManager(nam, this);   // 要有父对象：退出时才会析构，下到一半的 .part 才会清掉
-
-    connect(m_downloadManager, &DownloadManager::groupFileProgress, this, &SherpaInstaller::onGroupFileProgress);
-    connect(m_downloadManager, &DownloadManager::groupFileFinished, this, &SherpaInstaller::onGroupFileFinished);
-    connect(m_downloadManager, &DownloadManager::groupFileError, this, &SherpaInstaller::onGroupFileError);
-    connect(m_downloadManager, &DownloadManager::groupFinished, this, &SherpaInstaller::onGroupFinished);
-}
-
-bool SherpaInstaller::isInstalling(const QString& repoId) const
-{
-    return m_activeManifests.contains(repoId) || !m_downloadManager->tasksInGroup(repoId).isEmpty();
-}
-
-bool SherpaInstaller::isWritingModels() const
-{
-    if (!m_activeManifests.isEmpty()) return true;
-    const QString root = ModelConfigFactory::getSherpaModel() + "/";
-    const auto tasks = m_downloadManager->allTasks();
-    return std::any_of(tasks.begin(), tasks.end(), [&root](const DownloadTask* t) { return t->savePath.startsWith(root); });
-}
-
-namespace {
-QString modelDirFor(const QString& repoId)
-{
-    return ModelConfigFactory::getSherpaModel() + "/" + repoId.split("/").last();
-}
-}
-
-bool SherpaInstaller::isInstalled(const QString& repoId)
-{
-    // 目录存在且没有"安装中"标记才算装好；下到一半被杀留下的目录不算（升级前装好的旧模型没有标记，仍算已安装）
-    return InstallMarker::isInstalled(modelDirFor(repoId));
-}
-
-void SherpaInstaller::ensurePunctModel(const QString& repoId, bool autoModel)
-{
-    using Punct = ModelRegistry::NeuralPunctModel;
-    const ModelDescriptor* desc = ModelRegistry::Find(repoId);
-    if (!desc) return;
-    const bool used = !autoModel && ModelRegistry::shouldUseNeuralPunct(*desc, ConfigManager::instance().config().sherpa.languageModel);
-    if (!Punct::state.needsDownload(used, Punct::isInstalled())) return;
-
-    Punct::state.installStarted();
-    const QString groupName = "神经标点模型(zh-en)";
-    LOG_INFO("Start downloading punctuation model...");
-    // 先发“开始”再提交下载，原因见 installModel
-    emit installGroupStarted(Punct::repoId, groupName, 1);
-    m_downloadManager->addGroupTask(Punct::repoId, groupName, QUrl(Punct::archiveUrl), Punct::localPath);
-}
-
-void SherpaInstaller::ensureStreamingModel(const QString& language)
-{
-    const QString repoId = ModelRegistry::StreamingModelFor(language);
-    if (repoId.isEmpty()) return;
-
-    if (isInstalled(repoId)) {
-        emit streamingModelReady(repoId);
-        return;
-    }
-    if (isInstalling(repoId)) return;
-
-    if (InstallMarker::isIncomplete(modelDirFor(repoId))) QDir(modelDirFor(repoId)).removeRecursively();
-
-    ModelInstallManifest manifest = ModelRegistry::BuildManifest(repoId);
-    if (manifest.files.empty()) {
-        LOG_WARN(QString("Live caption model has no files to download: %1").arg(repoId));
-        return;
-    }
-    LOG_INFO(QString("Downloading live caption model: %1").arg(repoId));
-    if (!InstallMarker::markInstalling(modelDirFor(repoId))) LOG_WARN(QString("Cannot create model directory: %1").arg(repoId));
-    m_companionGroups.insert(repoId);
-    emit installGroupStarted(repoId, manifest.displayName, static_cast<int>(manifest.files.size()));
-    for (const auto& f : manifest.files) {
-        m_downloadManager->addGroupTask(repoId, manifest.displayName, f.sourceUrl, f.localPath);
-    }
-}
-
-void SherpaInstaller::installModel(const QString& repoId)
-{
-    // 自动模式的模型用不上标点模型和手动语言的字幕模型：下载前只问过识别模型，别顺带下载没告诉用户的。
-    // 标点模型坏了的例外：已经提示过点正在用的模型会重下，听对方说话那条通道可能要用
-    const AppConfig& cfg = ConfigManager::instance().config();
-    const bool autoModel = cfg.autoLanguageActive() && AutoLanguage::modelsFor(cfg.sherpa.autoLanguage).contains(repoId);
-    ensurePunctModel(repoId, autoModel);
-    if (!autoModel && cfg.liveCaptionEnabled.load()) ensureStreamingModel(cfg.sherpa.languageModel);
-
-    if (isInstalling(repoId)) return;
-
-    const QString modelPath = modelDirFor(repoId);
-    if (InstallMarker::isInstalled(modelPath)) {
-        emit installGroupFinished(repoId, true, tr("%1 is exist.").arg(repoId));
-        emit loadModel(repoId, true, tr("Download Complete"));
-        return;
-    }
-    if (InstallMarker::isIncomplete(modelPath)) {
-        LOG_WARN(QString("Removing incomplete model directory: %1").arg(modelPath));
-        QDir(modelPath).removeRecursively();
-    }
-
-    ModelInstallManifest manifest = ModelRegistry::BuildManifest(repoId);
-    if (!InstallMarker::markInstalling(modelPath)) LOG_WARN(QString("Cannot create model directory: %1").arg(modelPath));
-
-    // 先发"开始"再提交下载：同步失败时"失败"会在 addGroupTask 里先发出，若"开始"在后会把行内状态盖回下载中
-    if (!manifest.archiveUrl.isEmpty()) {
-        m_activeManifests[repoId] = manifest;
-        emit installGroupStarted(repoId, manifest.displayName, 1);
-        m_downloadManager->addGroupTask(repoId, manifest.displayName, QUrl(manifest.archiveUrl), manifest.archiveLocalPath);
-        return;
-    }
-
-    emit installGroupStarted(repoId, manifest.displayName, static_cast<int>(manifest.files.size()));
-    for (const auto& f : manifest.files) {
-        m_downloadManager->addGroupTask(repoId, manifest.displayName, f.sourceUrl, f.localPath);
-    }
-}
-
-void SherpaInstaller::cancelInstall(const QString& repoId)
-{
-    if (m_downloadManager->tasksInGroup(repoId).isEmpty()) return;
-    emit installCancelled(repoId);
-    m_downloadManager->cancelGroup(repoId);
-}
-
-void SherpaInstaller::uninstallAll()
-{
-    QString sherpaModelRoot = ModelConfigFactory::getSherpaModel();
-    QDir dir(sherpaModelRoot);
-    if (dir.exists() && dir.removeRecursively()) {
-        emit installationFinished(true, "Sherpa Uninstall Complete");
-    }
-    else {
-        emit installationFinished(false, "Uninstall Error");
-    }
-}
-
-bool SherpaInstaller::uninstallModel(const QString& repoId)
-{
-    QString sherpaModelRoot = ModelConfigFactory::getSherpaModel();
-    QString repoName = repoId.split("/").last();
-    QDir dir(sherpaModelRoot + "/" + repoName);
-    if (!dir.exists() || dir.removeRecursively()) {
-        LOG_INFO(QString("Uninstall succeeded: %1").arg(repoId));
-        return true;
-    }
-    LOG_ERROR(QString("Uninstall failed: %1 (files may be in use)").arg(repoId));
-    return false;
-}
-
-void SherpaInstaller::onGroupFileProgress(const QString& groupId, const QString&, const QString& filename,
-    qint64 received, qint64 total, int overallPercent)
-{
-    emit installFileProgress(groupId, filename, received, total, overallPercent);
-}
-
-void SherpaInstaller::onGroupFileFinished(const QString& groupId, const QString&, const QString& filename)
-{
-    emit installFileFinished(groupId, filename);
-}
-
-void SherpaInstaller::onGroupFileError(const QString& groupId, const QString&, const QString& filename, const QString& error)
-{
-    emit installFileError(groupId, filename, error);
-}
-
-
-void SherpaInstaller::ensureVadModel()
-{
-    const QString vadGroup = ModelRegistry::VadModel::repoId;
-    const QString path = ModelRegistry::VadModel::localPath;
-    if (QFile::exists(path) || QFile::exists(AppPaths::vadModelFile())) {
-        emit vadModelReady(true, tr("VAD model ready"));
-        return;
-    }
-
-    if (isInstalling(vadGroup)) return;
-
-    QDir().mkpath(QFileInfo(path).absolutePath());
-    LOG_INFO("VAD model (silero_vad_v6.onnx) missing, auto-downloading...");
-
-    const QString displayName = tr("VAD Voice Activity Model");
-    m_downloadManager->addGroupTask(vadGroup, displayName, QUrl(ModelRegistry::VadModel::archiveUrl), path);
-    emit installGroupStarted(vadGroup, displayName, 1);
-}
-
-void SherpaInstaller::onGroupFinished(const QString& groupId, bool success)
-{
-    const QString vadGroup = ModelRegistry::VadModel::repoId;
-    if (groupId == vadGroup) {
-        const QString msg = success ? tr("VAD model ready") : tr("VAD model download failed");
-        if (!success) {
-            QFile::remove(ModelRegistry::VadModel::localPath);
-        }
-        emit installGroupFinished(groupId, success, msg);
-        emit vadModelReady(success, msg);
-        return;
-    }
-
-    const QString puncGroup = ModelRegistry::NeuralPunctModel::repoId;
-    if (groupId == puncGroup) {
-        if (!success) {
-            ModelRegistry::NeuralPunctModel::state.installFinished(false);
-            emit installGroupFinished(puncGroup, false, tr("Neural punctuation model download failed"));
-            return;
-        }
-        const QString archivePath = ModelRegistry::NeuralPunctModel::localPath;
-        const QString targetDir = ModelRegistry::NeuralPunctModel::sharedDir();
-        auto* task = new ExtractTask(archivePath, targetDir);
-        task->setReplacing(QStringLiteral("model.onnx"));
-        QObject::connect(task, &ExtractTask::extractStarted, this,
-            [this, groupId](int total) { emit extractStarted(groupId, total); });
-        QObject::connect(task, &ExtractTask::extractProgress, this,
-            [this, groupId](int cur, int tot) { emit extractProgress(groupId, cur, tot); });
-        QObject::connect(task, &ExtractTask::extractFinished, this,
-            [this, groupId](bool ok) { emit extractFinished(groupId, ok); });
-        QObject::connect(task, &BaseTask::taskFinished, this,
-            [this, puncGroup](TaskResult result, const QString& message) {
-                const bool ok = result == TaskResult::Success;
-                ModelRegistry::NeuralPunctModel::state.installFinished(ok);
-                if (!ok) {
-                    emit extractFailed(puncGroup, QStringLiteral("可能是下载不完整、磁盘空间不足，或旧文件被占用。请稍后再点一下模型重新下载（%1）").arg(message));
-                }
-                emit installGroupFinished(puncGroup, ok, ok ? tr("Neural punctuation model ready") : tr("Neural punctuation decompression failed"));
-            });
-        m_extractQueue->addTask(task);
-        return;
-    }
-
-    if (m_companionGroups.contains(groupId)) {
-        m_companionGroups.remove(groupId);
-        if (!success) {
-            uninstallModel(groupId);
-            emit installGroupFinished(groupId, false, tr("Download Error"));
-            return;
-        }
-        InstallMarker::markComplete(modelDirFor(groupId));
-        emit installGroupFinished(groupId, true, tr("Download Complete"));
-        emit streamingModelReady(groupId);
-        return;
-    }
-
-    if (!success) {
-        // 压缩包类模型失败时 m_activeManifests 里还留着记录，不清掉 isInstalling 恒为真，重试会被挡住
-        m_activeManifests.remove(groupId);
-        uninstallModel(groupId);
-        emit installGroupFinished(groupId, false, tr("Download Error"));
-        return;
-    }
-
-    auto it = m_activeManifests.find(groupId);
-    if (it == m_activeManifests.end()) {
-        InstallMarker::markComplete(modelDirFor(groupId));
-        emit installGroupFinished(groupId, true, tr("Download Complete"));
-        emit loadModel(groupId, true, tr("Download Complete"));
-        return;
-    }
-
-    LOG_DEBUG(QString("Extracting model archive: %1").arg(groupId));
-
-    // 记录留到解压结束才删：isInstalling 要一直为真，否则这时再点一次会把正在解压的目录当残留删掉、重新下载
-    auto* task = new ExtractTask(it->archiveLocalPath, it->archiveTargetDir);
-    QObject::connect(task, &ExtractTask::extractStarted, this,
-        [this, groupId](int total) { emit extractStarted(groupId, total); });
-    QObject::connect(task, &ExtractTask::extractProgress, this,
-        [this, groupId](int cur, int tot) { emit extractProgress(groupId, cur, tot); });
-    QObject::connect(task, &ExtractTask::extractFinished, this,
-        [this, groupId](bool ok) { emit extractFinished(groupId, ok); });
-    QObject::connect(task, &BaseTask::taskFinished, this,
-        [this, groupId](TaskResult result, const QString& message) {
-            onSherpaExtractFinished(groupId, result == TaskResult::Success, message);
-        });
-
-    m_extractQueue->addTask(task);
-}
-
-void SherpaInstaller::onSherpaExtractFinished(const QString& groupId, bool ok, const QString& error)
-{
-    m_activeManifests.remove(groupId);
-    if (!ok) {
-        LOG_ERROR(QString("Model extract failed: %1 (%2)").arg(groupId, error));
-        // 先发原因再发"组失败"：界面在后者里用前者给出真实原因，而不是笼统的"请检查网络"
-        emit extractFailed(groupId, error);
-        emit installGroupFinished(groupId, false, tr("Extract Error"));
-        return;
-    }
-    InstallMarker::markComplete(modelDirFor(groupId));
-    emit installGroupFinished(groupId, true, tr("Download Complete"));
-    emit loadModel(groupId, true, tr("Download Complete"));
-}
-
-SherpaDependencyManager::SherpaDependencyManager(QNetworkAccessManager* nam, QObject* parent)
-    : QObject(parent)
-{}
-
-void SherpaDependencyManager::checkAndRepairDependencies(const QString& targetDir, bool useCuda, Downloader* downloader)
-{
-    m_targetDir = targetDir;
-    m_downloader = downloader;
-    m_isCuda = useCuda;
-    m_currentIndex = 0;
-    m_queue.clear();
-
-    connect(m_downloader, &Downloader::finished, this, &SherpaDependencyManager::onDownloadFinished);
-    connect(m_downloader, &Downloader::error, this, &SherpaDependencyManager::onDownloadError);
-    startNext();
-}
-
-void SherpaDependencyManager::startNext()
-{
-    if (m_currentIndex >= m_queue.size()) {
-        emit finished(true, "All dependencies downloaded successfully.");
-        return;
-    }
-
-    const auto& dep = m_queue[m_currentIndex];
-    QString savePath = QDir(m_targetDir).filePath(dep.archiveName);
-
-    emit progress(QString("Downloading %1...").arg(dep.archiveName), 0);
-    m_downloader->start(dep.url, savePath);
-}
-
-
-void SherpaDependencyManager::onDownloadFinished(const QString& path)
-{
-    emit progress("Extracting files...", 90);
-
-    ExtractOptions opts;
-    opts.destinationDir = m_targetDir;
-    opts.filter = [](const QFileInfo& fi) {
-        return fi.fileName().startsWith("onnx", Qt::CaseInsensitive);
-        };
-    QString error;
-    if (ExtractTool::extractAndDeploy(path, opts, &error)) {
-        m_currentIndex++;
-        startNext();
-    }else {
-        emit finished(false, "Extraction failed: " + error);
-    }
-}
-
-void SherpaDependencyManager::onDownloadError(const QString& err)
-{
-    emit finished(false, "Download failed: " + err);
 }

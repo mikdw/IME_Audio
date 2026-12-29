@@ -17,7 +17,7 @@ class QPushButton;
 class QStackedWidget;
 class QTimer;
 class TranscriptionService;
-class SherpaManager;
+class LocalRecognizer;
 
 // @brief
 // 文件转录页：上半部分是文件卡片列表，下半部分预览所选文件的转录文本。
@@ -28,7 +28,7 @@ public:
     explicit FileTranscribeWidget(QWidget* parent = nullptr);
 
     void setServices(QNetworkAccessManager* networkManager, TranscriptionService* transcription,
-                     SherpaManager* sherpa, const AppConfig* config);
+                     LocalRecognizer* sherpa, const AppConfig* config);
 
     bool isBusy() const { return m_busy; }
     bool holdsLocalModel() const { return m_busy && m_run.holdsModel(); }
@@ -105,7 +105,7 @@ private:
     static QString uniqueExportBase(const QString& dir, const QString& base, const QStringList& exts);
 
     TranscriptionService* m_transcription = nullptr;
-    SherpaManager* m_sherpa = nullptr;
+    LocalRecognizer* m_sherpa = nullptr;
     const AppConfig* m_config = nullptr;
     FileTranscriptionPipeline* m_pipeline = nullptr;
 

@@ -126,12 +126,14 @@ jobs:
           fi
           echo "✅ 找到 app bundle: $APP_BUNDLE"
 
-          macdeployqt "$APP_BUNDLE"
+          # 引擎进程要和主程序用同一份 Qt，一并改写它的引用
+          macdeployqt "$APP_BUNDLE" -executable="$APP_BUNDLE/Contents/MacOS/ime_engine"
 
           # macdeployqt 改写了二进制，链接器给的签名随之失效；不重签的话 TCC 无法稳定
           # 识别本应用，辅助功能勾选了也不生效。ad-hoc 签名按 cdhash 识别，同一版本内稳定，
           # 升级后仍需重新授权（彻底解决要 Developer ID）。
-          # 本地翻译 worker 是 Contents/MacOS 里单独的可执行文件，先单独签名再签整个 bundle
+          # 引擎进程和本地翻译 worker 是 Contents/MacOS 里单独的可执行文件，先单独签名再签整个 bundle
+          codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/ime_engine"
           if [ -f "$APP_BUNDLE/Contents/MacOS/translate_worker" ]; then
             codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/translate_worker"
           fi

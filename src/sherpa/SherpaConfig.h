@@ -474,6 +474,7 @@ public:
     static QString CpuVariantOf(const QString& gpuRepoId);
     static bool ShouldUseCuda(const ModelDescriptor& desc, bool globalUseGpu);
     static QString ResolveForMode(const QString& repoId, bool useGpu);
+    static bool IsInstalled(const QString& repoId);
     // 设置里选的识别模型装好了没有。没装好时 SherpaManager 只记日志、沿用已加载的那个，要先查
     static bool IsSelectedInstalled(const SherpaConfig& settings);
     static GpuVariant::GpuState GpuStateOf(const QString& cpuRepoId);

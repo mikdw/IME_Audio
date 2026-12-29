@@ -17,7 +17,8 @@
 #include "installers/CudaPlatform.h"
 #include "services/media/SeparationModelManager.h"
 #include "services/media/YtDlpManager.h"
-#include "sherpa/SherpaManager.h"
+#include "services/interfaces/local_recognizer.h"
+#include "sherpa/SherpaConfig.h"
 #include "utils/AppPaths.h"
 #include "utils/Logger.h"
 #include "translation/LanguageRouting.h"
@@ -30,7 +31,7 @@ constexpr float kMaxSegmentSec = 30.0f;
 
 FileTranscriptionPipeline::FileTranscriptionPipeline(QNetworkAccessManager* networkManager,
                                                      TranscriptionService* transcription,
-                                                     SherpaManager* sherpa,
+                                                     LocalRecognizer* sherpa,
                                                      QObject* parent)
     : QObject(parent)
     , m_transcription(transcription)

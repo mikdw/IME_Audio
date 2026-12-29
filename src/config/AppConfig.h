@@ -1,7 +1,7 @@
 #pragma once
 #include <QMap>
 #include <QString>
-#include <QKeySequence>
+#include <atomic>
 #include <algorithm>
 #include "utils/AppPaths.h"
 #include "translation/LanguageRouting.h"

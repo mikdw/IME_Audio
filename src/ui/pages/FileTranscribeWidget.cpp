@@ -36,7 +36,8 @@
 #include "services/TranscriptionService.h"
 #include "sherpa/LanguageCatalog.h"
 #include "sherpa/ModelLoadCheck.h"
-#include "sherpa/SherpaManager.h"
+#include "services/interfaces/local_recognizer.h"
+#include "sherpa/SherpaConfig.h"
 #include "utils/AppPaths.h"
 #include "utils/Logger.h"
 
@@ -91,14 +92,14 @@ FileTranscribeWidget::FileTranscribeWidget(QWidget* parent) : QWidget(parent)
 
 void FileTranscribeWidget::setServices(QNetworkAccessManager* networkManager,
                                        TranscriptionService* transcription,
-                                       SherpaManager* sherpa,
+                                       LocalRecognizer* sherpa,
                                        const AppConfig* config)
 {
     m_transcription = transcription;
     m_sherpa = sherpa;
     m_config = config;
     m_pipeline = new FileTranscriptionPipeline(networkManager, transcription, sherpa, this);
-    connect(sherpa, &SherpaManager::loadProviderResolved, this,
+    connect(sherpa, &LocalRecognizer::loadProviderResolved, this,
             [this](const GpuLoadResult& result) { m_run.loadFinished(result.success); });
     connect(m_pipeline, &FileTranscriptionPipeline::downloadToolStatus, this, [this](const QString& text) {
         m_statusLabel->setText(text.isEmpty() ? tr("Downloading audio...") : text);

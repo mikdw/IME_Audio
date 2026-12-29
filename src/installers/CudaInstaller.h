@@ -11,7 +11,7 @@
 #include "utils/ExtractTool.h"
 #include "installers/CudaPlatform.h"
 #include "sherpa/GpuDetection.h"
-#include "../sherpa/SherpaManager.h"
+#include "../sherpa/SherpaInstaller.h"
 
 
 class CudaInstaller : public QObject

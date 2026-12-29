@@ -8,7 +8,7 @@ class AudioRecorderService;
 class LiveCaptionModel;
 class LiveCaptionPipeline;
 class QNetworkAccessManager;
-class SherpaManager;
+class LocalRecognizer;
 class TextPolishService;
 class TranscriptionService;
 class TranslationService;
@@ -46,7 +46,7 @@ private:
     static AppConfig makeConfig(const AppConfig& base, const QString& device);
 
     AppConfig m_config;
-    SherpaManager* m_sherpa = nullptr;
+    LocalRecognizer* m_sherpa = nullptr;
     AudioRecorderService* m_recorder = nullptr;
     TranscriptionService* m_transcription = nullptr;
     WorkflowManager* m_workflow = nullptr;

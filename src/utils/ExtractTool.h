@@ -1,6 +1,6 @@
 #pragma once
 #include <functional>
-#include <QApplication>
+#include <QCoreApplication>
 #include <QFileInfo>
 #include "Logger.h"
 
@@ -15,7 +15,7 @@ using ExtractProgressCb = std::function<void(const ExtractProgress&)>;
 
 struct ExtractOptions
 {
-    QString destinationDir = QApplication::applicationDirPath();
+    QString destinationDir = QCoreApplication::applicationDirPath();
 
     QStringList nameFilters = { "*.dll", "*.so*", "*.dylib" };
 

@@ -12,6 +12,8 @@ public:
         return !m_installing && (m_broken || (usedByModel && !installed));
     }
 
+    bool isBroken() const { return m_broken; }
+
     void installStarted() { m_installing = true; }
 
     // 没装成就还算坏的，用户再点才会再下

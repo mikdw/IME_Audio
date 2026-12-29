@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QString>
 #include <QMutex>
+#include <functional>
 
 class Logger :public QObject {
     Q_OBJECT
@@ -15,6 +16,8 @@ public:
     Logger& operator=(const Logger&) = delete;
 
     void setLogPath(const QString& path);
+    // 设了就把日志交给它，不再写文件。引擎进程用它把日志送回主程序：两个进程各写同一个文件会互相打断轮换
+    void setSink(std::function<void(const QString& level, const QString& message)> sink);
     void log(const QString& level, const QString& message);
 
 signals:
@@ -26,6 +29,7 @@ private:
 
 
     QString m_logPath;
+    std::function<void(const QString&, const QString&)> m_sink;
     QMutex m_mutex; 
 };
 

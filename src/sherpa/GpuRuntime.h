@@ -80,4 +80,3 @@ private:
     bool m_lastLoadMismatch = false;
 };
 
-Q_DECLARE_METATYPE(GpuLoadResult)

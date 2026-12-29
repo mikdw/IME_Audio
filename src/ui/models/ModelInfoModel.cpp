@@ -2,7 +2,7 @@
 #include "sherpa/ModelBenchmarks.h"
 #include "sherpa/SherpaConfig.h"
 #include "sherpa/GpuVariant.h"
-#include "sherpa/SherpaManager.h"
+#include "sherpa/SherpaInstaller.h"
 #include "ModelDownloadTracker.h"
 #include <algorithm>
 

@@ -7,15 +7,13 @@
 #include <QHash>
 #include <QSet>
 #include <QDebug>
-#include <QtConcurrent> 
-#include "installers/CudaInstaller.h"
+#include "installers/CudaPlatform.h"
 #include "sherpa/LanguageCatalog.h"
 #include "sherpa/ModelBenchmarks.h"
 #include "sherpa/ModelLoadCheck.h"
 #include "sherpa/GpuVariant.h"
 #include "utils/AppPaths.h"
 #include "utils/Logger.h"
-#include "config/ConfigManager.h"
 
 
 
@@ -1628,6 +1626,11 @@ bool modelInstalled(const QString& repoId)
 QString ModelRegistry::ResolveForMode(const QString& repoId, bool useGpu)
 {
     return GpuVariant::resolveForMode(gpuLinks(Table()), repoId, useGpu, modelInstalled);
+}
+
+bool ModelRegistry::IsInstalled(const QString& repoId)
+{
+    return modelInstalled(repoId);
 }
 
 bool ModelRegistry::IsSelectedInstalled(const SherpaConfig& settings)

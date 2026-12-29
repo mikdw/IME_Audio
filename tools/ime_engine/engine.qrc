@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/">
+        <!-- 模型表按它筛掉不可用的模型，缺了两边查到的模型就不一样 -->
+        <file alias="model_benchmarks.json">../../resources/model_benchmarks.json</file>
+    </qresource>
+</RCC>

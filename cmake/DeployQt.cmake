@@ -71,7 +71,7 @@ function(imeaudio_deploy_qt target)
         # TCC 授权对不上；发布时按需执行 `cmake --build build --target deploy_macos`，
         # 之后仍须重新 codesign（见 release.yml）。
         add_custom_target(deploy_macos
-            COMMAND "${_macdeployqt}" "$<TARGET_BUNDLE_DIR:${target}>"
+            COMMAND "${_macdeployqt}" "$<TARGET_BUNDLE_DIR:${target}>" "-executable=$<TARGET_BUNDLE_DIR:${target}>/Contents/MacOS/ime_engine"
             DEPENDS ${target}
             COMMENT "Deploying Qt frameworks into ${target}.app (macdeployqt)..."
             VERBATIM

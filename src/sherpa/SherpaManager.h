@@ -1,28 +1,23 @@
 #pragma once
 #include <QObject>
-#include <QProcess>
 #include <QString>
 #include <QQueue>
-#include <QSet>
-#include <QUrl>
-#include <QFileInfo>
 #include <QThread>
+#include <QTimer>
 #include <QMutex>
 #include <QWaitCondition>
+#include <atomic>
 #include <memory>
-#include <functional>
 #include <optional>
-#include <variant>
 
 #include "config/AppConfig.h"
-#include "utils/DownloadManager.h"
-#include "utils/ProcessManager.h"
-#include "services/interfaces/workflow_interfaces.h"
+#include "services/interfaces/local_recognizer.h"
 #include "SherpaPunctuator.h"
 #include "SherpaConfig.h"
 
-
-class SherpaManager : public ISherpaRecognizer
+// @brief 本地识别引擎：模型加载与识别在一个工作线程里排队执行。
+// macOS 上它跑在引擎进程（tools/ime_engine）里，主程序经 EngineRecognizer 使用；其它平台直接在主程序里
+class SherpaManager : public LocalRecognizer
 {
     Q_OBJECT
 public:
@@ -31,7 +26,7 @@ public:
 
     void loadModel(const AppConfig& config, bool isReload = false);
     bool reloadModel(const AppConfig& config) override;
-    void unloadModel();
+    void unloadModel() override;
 
     void pauseIdleTimer() override;
     void resumeIdleTimer() override;
@@ -39,9 +34,14 @@ public:
     bool isModelLoaded() const override;
     bool loadPending() const override;
     QString loadedRepoId() const;
-    QStringList loadedRepoIds() const;     // 自动识别语言模式下还有外语专用模型
-    bool isBusy() const;       
-    int  pendingCount() const;   
+    QStringList loadedRepoIds() const override;
+    bool isBusy() const override;
+    int  pendingCount() const override;
+    // 每次真正换上新模型加一：引擎进程据此告诉主程序，现在用的是不是这次要的那套设置
+    int loadSerial() const { return m_loadSerial; }
+    // 关掉时不加载神经标点：它的文件会让引擎进程崩溃时用
+    void setPunctuationEnabled(bool on) { m_punctuationEnabled = on; }
+    void setVoiceThreshold(int threshold) { m_voiceThreshold = threshold; }
 
 public slots:
     void loadModelAsync(const AppConfig& config, bool isReload) override;
@@ -52,8 +52,11 @@ public slots:
 
 signals:
     void queueSizeChanged(int pendingCount);
-    void loadFailed(const QString& title, const QString& cause);
-    void loadProviderResolved(const GpuLoadResult& result);
+    // 以下都在工作线程里发出，直接连接才赶得上在崩溃之前送出去
+    void loadStageStarted(const QString& repoId);     // 马上要把这个模型交给 sherpa
+    void punctLoadChecked(bool ok);
+    void recognizerLoadFailed(const AppConfig& config, const QString& repoId, bool cudaFailed);
+    void progressed();                                // 长录音又识别完一段
 
 private:
     void armIdleTimer();
@@ -77,7 +80,7 @@ private:
     void loadAutoModels(const AppConfig& config, bool isReload);
     void releaseRecognizers();
 
-    bool transcribeSync(const QByteArray& pcmData, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError, QString* outLanguage);
+    bool transcribeSync(QByteArray pcmData, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError, QString* outLanguage);
     bool transcribeAuto(const std::vector<float>& samples, int sampleRate, QString* outText, QString* outError, QString* outLanguage);
     // 超过模型单次上限时分段识别
     bool decode(const Decoder& decoder, const std::vector<float>& samples, int sampleRate, const std::optional<QString>& hotwords, QString* outText, QString* outError);
@@ -110,6 +113,8 @@ private:
     QString m_specialRepoId;
 
     SherpaPunctuator* m_punctuator = nullptr;
+    std::atomic<int> m_loadSerial{ 0 };
+    std::atomic<bool> m_punctuationEnabled{ true };
     std::atomic<bool> m_isLoaded{ false };
     std::atomic<bool> m_busyFlag{ false };
     std::atomic<bool> m_stopWorker{ false };
@@ -136,93 +141,4 @@ private:
 
     QThread* m_workerThread;
 
-};
-
-class SherpaInstaller : public QObject
-{
-    Q_OBJECT
-public:
-    explicit SherpaInstaller(QNetworkAccessManager* nam, QObject* parent = nullptr);
-    void uninstallAll();
-    void installModel(const QString& repoId);
-    void cancelInstall(const QString& repoId);
-    bool uninstallModel(const QString& repoId);
-    void ensurePunctModel(const QString& repoId, bool autoModel);
-    void ensureStreamingModel(const QString& language);
-
-    void ensureVadModel();
-
-    bool isInstalling(const QString& repoId) const;
-    bool isWritingModels() const;   // 有下载或解压正在往模型目录里写；VAD、标点模型不在那里，不算
-    static bool isInstalled(const QString& repoId);
-
-signals:
-    void installationFinished(bool ok, const QString& msg);
-    
-    void installGroupStarted(const QString& repoId, const QString& displayName, int totalFiles);
-    void installGroupFinished(const QString& repoId, bool success, const QString& msg);
-    // 用户主动取消（先于下载层报告"组失败"发出，界面据此不把它当成失败）
-    void installCancelled(const QString& repoId);
-
-    void installFileProgress(const QString& repoId, const QString& filename, qint64 recv, qint64 total, int overallPercent);
-    void installFileFinished(const QString& repoId, const QString& filename);
-    void installFileError(const QString& repoId, const QString& filename, const QString& error);
-
-    void extractStarted(const QString& repoId, int totalLines);
-    void extractProgress(const QString& repoId, int current, int total);
-    void extractFinished(const QString& repoId, bool success);
-    void extractFailed(const QString& repoId, const QString& cause);
-
-    void loadModel(const QString& repoId, bool success, const QString& msg);
-
-    // 伴随模型就绪：不走 loadModel，否则会误触发主模型预热和"模型加载成功"提示
-    void streamingModelReady(const QString& repoId);
-
-    void vadModelReady(bool success, const QString& msg);
-
-private slots:
-    void onGroupFileProgress(const QString& groupId, const QString& taskId, const QString& filename,
-                            qint64 received, qint64 total, int overallPercent);
-    void onGroupFileFinished(const QString& groupId, const QString& taskId, const QString& filename);
-    void onGroupFileError(const QString& groupId, const QString& taskId, const QString& filename, const QString& error);
-    void onGroupFinished(const QString& groupId, bool success);
-    void onSherpaExtractFinished(const QString& groupId, bool ok, const QString& error = QString());
-
-private:
-    DownloadManager* m_downloadManager = nullptr;
-    QHash<QString, ModelInstallManifest> m_activeManifests;
-    QSet<QString> m_companionGroups;
-    TaskQueueManager* m_extractQueue = nullptr;
-};
-
-
-struct DependencyResource {
-    QString archiveName; 
-    QUrl url;
-    bool isCuda;
-};
-
-class SherpaDependencyManager : public QObject
-{
-    Q_OBJECT
-public:
-    explicit SherpaDependencyManager(QNetworkAccessManager* nam, QObject* parent = nullptr);
-    void checkAndRepairDependencies(const QString& targetDir, bool useCuda, Downloader* downloader);
-
-signals:
-    void progress(const QString& msg, int percent);
-    void finished(bool success, const QString& message);
-
-private slots:
-    void onDownloadFinished(const QString& path);
-    void onDownloadError(const QString& err);
-
-private:
-    void startNext();
-
-    QString m_targetDir;
-    Downloader* m_downloader = nullptr;
-    QList<DependencyResource> m_queue;
-    int m_currentIndex = 0;
-    bool m_isCuda = false;
 };

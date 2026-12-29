@@ -5,7 +5,7 @@
 #include "config/ConfigManager.h"
 #include "services/eou/EouModelManager.h"
 #include "sherpa/LanguageCatalog.h"
-#include "sherpa/SherpaManager.h"
+#include "sherpa/SherpaInstaller.h"
 #include "utils/Logger.h"
 #include "ui/controls/SettingsBinder.h"
 #include "ui/pages/LiveTranscriptWidget.h"

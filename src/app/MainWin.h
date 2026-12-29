@@ -34,7 +34,7 @@ class WorkflowManager;
 class TermsLibraryManager;
 class DictionaryProfiles;
 class SherpaInstaller;
-class SherpaManager;
+class LocalRecognizer;
 class ListenChannel;
 class LiveOverlay;
 class ControlBar;
@@ -246,7 +246,7 @@ private:
     int m_ollamaStartChecks = 0;   // 点了"打开 Ollama"后还要轮询几次
     TranslationService* m_translationService = nullptr;
     TranslationModelInstaller* m_translationInstaller = nullptr;
-    SherpaManager* m_sherpaManager = nullptr;
+    LocalRecognizer* m_sherpaManager = nullptr;
     SherpaInstaller* m_sherpaInstaller = nullptr;
     CudaInstaller* m_cudaInstaller = nullptr;
     GpuRuntime* m_gpuRuntime = nullptr;

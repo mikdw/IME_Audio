@@ -93,12 +93,12 @@ GpuDetectionResult CudaInstaller::detectGpuEnvironment(bool requireCudnn)
     }
 
     {
-        QString dllPath = QApplication::applicationDirPath() + QDir::separator() + spec.ortCudaProviderLib;
+        QString dllPath = QCoreApplication::applicationDirPath() + QDir::separator() + spec.ortCudaProviderLib;
         result.hasOrtCudaProvider = QFile::exists(dllPath);
 
         // provider 与 onnxruntime.dll 版本不一致时 sherpa 会悄悄回退 CPU 且日志仍写 provider=cuda，故判为未就绪让用户重装
         if (result.hasOrtCudaProvider) {
-            const QString ortVersion = fileVersion(QApplication::applicationDirPath() + "/onnxruntime.dll");
+            const QString ortVersion = fileVersion(QCoreApplication::applicationDirPath() + "/onnxruntime.dll");
             const QString providerVersion = fileVersion(dllPath);
             if (!ortVersion.isEmpty() && !providerVersion.isEmpty() && ortVersion != providerVersion) {
                 LOG_WARN(QString("GPU detection: onnxruntime.dll %1 does not match %2 %3")
@@ -269,7 +269,7 @@ void CudaInstaller::startInstall()
     if (QFile::exists(m_sherpaZipPath)) {
 
         ExtractOptions opts;
-        opts.destinationDir = QApplication::applicationDirPath();
+        opts.destinationDir = QCoreApplication::applicationDirPath();
         // 程序自带的 onnxruntime / sherpa-onnx DLL 本来就取自这个 CUDA 包，只缺 provider；
         // provider 启动时不加载，不存在被占用换不掉的问题
         opts.filter = [](const QFileInfo& fi) {

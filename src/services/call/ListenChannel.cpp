@@ -6,7 +6,9 @@
 #include "services/WorkflowManager.h"
 #include "sherpa/LanguageCatalog.h"
 #include "sherpa/SherpaConfig.h"
-#include "sherpa/SherpaManager.h"
+#include "services/interfaces/local_recognizer.h"
+#include "sherpa/LocalRecognizerFactory.h"
+#include "sherpa/SherpaInstaller.h"
 #include "translation/LanguageRouting.h"
 
 #include <QMediaDevices>
@@ -16,7 +18,7 @@ ListenChannel::ListenChannel(QNetworkAccessManager* networkManager, TextPolishSe
                              TranslationService* translation, QObject* parent)
     : QObject(parent)
 {
-    m_sherpa = new SherpaManager(this);
+    m_sherpa = createLocalRecognizer(this);
     m_recorder = new AudioRecorderService(m_config, this);
     m_transcription = new TranscriptionService(networkManager, m_sherpa, polish, translation, m_config, this);
     m_workflow = new WorkflowManager(m_config, this);
@@ -29,7 +31,7 @@ ListenChannel::ListenChannel(QNetworkAccessManager* networkManager, TextPolishSe
     connect(m_workflow, &WorkflowManager::transcriptionResultReady, this, &ListenChannel::resultReady);
     connect(m_workflow, &WorkflowManager::errorOccurred, this, &ListenChannel::errorOccurred);
     connect(m_workflow, &WorkflowManager::microphoneDenied, this, &ListenChannel::microphoneDenied);
-    connect(m_sherpa, &SherpaManager::loadFailed, this, &ListenChannel::errorOccurred);
+    connect(m_sherpa, &LocalRecognizer::loadFailed, this, &ListenChannel::errorOccurred);
     connect(m_workflow, &WorkflowManager::stateChanged, this,
             [this](WorkflowState state) {
                 if (state == WorkflowState::Idle) m_caption->unload();

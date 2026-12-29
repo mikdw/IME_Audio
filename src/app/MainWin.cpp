@@ -59,7 +59,9 @@
 #include "translation/LanguageRouting.h"
 #include "utils/Logger.h"
 #include "utils/AppPaths.h"
-#include "sherpa/SherpaManager.h"
+#include "services/interfaces/local_recognizer.h"
+#include "sherpa/LocalRecognizerFactory.h"
+#include "sherpa/SherpaInstaller.h"
 #include "services/call/ListenChannel.h"
 #include "sherpa/GpuRuntime.h"
 #include "installers/CudaInstaller.h"
@@ -221,7 +223,7 @@ void MainWin::initialize() {
 
     m_translationService = new TranslationService(translationBackend, this);
     m_recorderService = new AudioRecorderService(config, this);
-    m_sherpaManager = new SherpaManager(this);
+    m_sherpaManager = createLocalRecognizer(this);
     m_sherpaInstaller = new SherpaInstaller(m_networkManager, this);
     m_cudaInstaller = new CudaInstaller(m_networkManager, m_sherpaInstaller, this);
     m_gpuRuntime = new GpuRuntime(this);
@@ -474,17 +476,17 @@ void MainWin::setupUiConnections(){
             notify(NotifyLevel::Error, tr("VAD 模型下载失败"), tr("请检查网络后重试，或前往 \"下载列表\" 查看进度"));
         }
     });
-    connect(m_sherpaManager, &SherpaManager::loadFailed, this, [this](const QString& title, const QString& cause) {
+    connect(m_sherpaManager, &LocalRecognizer::loadFailed, this, [this](const QString& title, const QString& cause) {
         notify(NotifyLevel::Error, title, cause);
     });
     qRegisterMetaType<GpuLoadResult>();
-    connect(m_sherpaManager, &SherpaManager::loadProviderResolved, this,
+    connect(m_sherpaManager, &LocalRecognizer::loadProviderResolved, this,
             [this](const GpuLoadResult& result) {
                 m_gpuRuntime->reportLoadResult(result);
                 m_lastLoadOk = result.success;
             });
     // 等真的加载完再报成功；后面还有加载在排队时，这次的结果不是用户最后选的那个
-    connect(m_sherpaManager, &SherpaManager::modelLoadFinished, this, [this]() {
+    connect(m_sherpaManager, &LocalRecognizer::modelLoadFinished, this, [this]() {
         const bool ok = std::exchange(m_lastLoadOk, false);
         if (!m_announceLoad || m_sherpaManager->loadPending()) return;
         m_announceLoad = false;
@@ -848,7 +850,7 @@ void MainWin::setupUiConnections(){
         return m_dictionaries->buildRecognitionRules(language).replaceRules;
     });
     connect(m_sherpaInstaller, &SherpaInstaller::streamingModelReady, this, &MainWin::syncLiveCaption);
-    connect(m_sherpaManager, &SherpaManager::idleUnloaded, this, [this]() {
+    connect(m_sherpaManager, &LocalRecognizer::idleUnloaded, this, [this]() {
         m_liveCaption->unload();
     });
 

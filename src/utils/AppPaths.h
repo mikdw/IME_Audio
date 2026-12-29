@@ -6,6 +6,9 @@
 // Windows/Linux 两者同在可执行文件目录。新增文件务必按可写/只读归类，放错只在 macOS 运行时暴露。
 namespace AppPaths {
 
+// 引擎进程用主程序的数据目录，由它启动时经这个环境变量告知：自己推断要靠程序名，两边不一样就会找不到模型
+inline constexpr const char* kDataDirEnv = "IMEAUDIO_ENGINE_DATA_DIR";
+
 QString dataDir();
 // 只读、随应用分发：内置 VAD 模型
 QString resourceDir();

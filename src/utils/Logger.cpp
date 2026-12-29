@@ -15,8 +15,18 @@ void Logger::setLogPath(const QString& path) {
     m_logPath = path;
 }
 
+void Logger::setSink(std::function<void(const QString&, const QString&)> sink) {
+    QMutexLocker locker(&m_mutex);
+    m_sink = std::move(sink);
+}
+
 void Logger::log(const QString& level, const QString& message) {
     QMutexLocker locker(&m_mutex); 
+
+    if (m_sink) {
+        m_sink(level, message);
+        return;
+    }
 
     if (m_logPath.isEmpty()) {
         qDebug() << QString("[%1] %2 | %3").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss.zzz"), level, message);

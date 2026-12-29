@@ -11,6 +11,8 @@ QString dataDir()
 {
 #ifdef Q_OS_MACOS
     static const QString dir = [] {
+        const QString given = qEnvironmentVariable(kDataDirEnv);
+        if (!given.isEmpty()) return given;
         const QString d = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
         QDir().mkpath(d);
         return d;
