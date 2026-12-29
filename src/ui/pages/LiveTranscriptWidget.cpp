@@ -739,17 +739,21 @@ void LiveTranscriptWidget::scheduleSave()
 void LiveTranscriptWidget::flushSave()
 {
     if (!m_store || !m_dirty) return;
-    m_dirty = false;
     m_saveTimer->stop();
     const QString text = m_model->serialize();
     if (text.isEmpty()) {
         m_store->remove();
+        m_dirty = false;
         return;
     }
-    if (!m_store->save(text)) {
+    // 没存成就留着标记，下一句和退出时再试；每句都存，所以只在第一次没存成时提示
+    const bool ok = m_store->save(text);
+    m_dirty = !ok;
+    if (!ok && !std::exchange(m_saveFailed, true)) {
         emit errorOccurred(QStringLiteral("稿子保存失败"),
                            QStringLiteral("无法写入程序数据目录，请检查磁盘空间和目录权限；内容仍在窗口里，可先复制或导出"));
     }
+    if (ok) m_saveFailed = false;
 }
 
 void LiveTranscriptWidget::confirmClear()

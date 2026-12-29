@@ -18,8 +18,11 @@ void disarmReopen();
 
 // 退出超过 ms 毫秒还没结束就强行结束进程
 void limitExitTime(int ms);
-// 结束本进程起的、还在跑的子进程
+// 结束本进程起的、还在跑的子进程，连同它们的子进程
 void killChildren();
+// 复制的内容平时是等别人粘贴时才交出去的，直接结束进程就没了；这里先真正写进剪贴板。
+// 只能在剪贴板内容归本软件时调用；pasteboardName 只给测试用，空 = 系统剪贴板
+void keepClipboard(const char* pasteboardName = nullptr);
 [[noreturn]] void finish(int code);
 
 } // namespace AppLifecycle

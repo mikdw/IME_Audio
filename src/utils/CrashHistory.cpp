@@ -87,7 +87,7 @@ bool CrashHistory::saveLog(const Crash& crash, const QString& logFile) const
     const QString dir = recordDir(crash);
     if (!log.open(QIODevice::ReadOnly) || !QDir().mkpath(dir)) return false;
     log.seek(qMax<qint64>(0, log.size() - kLogTailBytes));
-    const bool ok = writeFile(QDir(dir).filePath(QStringLiteral("voice_ime.log")), log.readAll());
+    const bool ok = writeFile(QDir(dir).filePath(QFileInfo(logFile).fileName()), log.readAll());
 
     const QStringList dirs = recordDirs(m_dir);
     for (qsizetype i = 0; i < dirs.size() - kMaxRecords; ++i) QDir(QDir(m_dir).filePath(dirs[i])).removeRecursively();

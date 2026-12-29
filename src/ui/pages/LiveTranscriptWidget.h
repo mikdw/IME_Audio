@@ -226,5 +226,6 @@ private:
 
     bool m_recording = false;
     bool m_dirty = false;     
+    bool m_saveFailed = false;   // 已经提示过没存成
     bool m_restoring = false; 
 };

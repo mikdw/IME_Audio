@@ -204,13 +204,8 @@ void AboutPage::setupUi()
         QDesktopServices::openUrl(QUrl::fromLocalFile(CrashHistory(AppPaths::dataDir()).dir()));
     });
 
-    refreshCrashRecords();
+    m_crashBtn->setVisible(CrashHistory(AppPaths::dataDir()).hasRecords());   // 记录在重开之前就存好了
     retranslateUi();
-}
-
-void AboutPage::refreshCrashRecords()
-{
-    m_crashBtn->setVisible(CrashHistory(AppPaths::dataDir()).hasRecords());
 }
 
 void AboutPage::setUpdateManager(UpdateManager* updates)

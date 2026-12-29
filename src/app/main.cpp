@@ -21,6 +21,12 @@ int main(int argc, char *argv[])
     if (AppLifecycle::exitsDirectly())
         Leftovers::clean({ AppPaths::sherpaRoot(), AppPaths::translationModelsDir(), AppPaths::eouModelDir(), AppPaths::toolsDir() });
 
+    // 最先连上：别的 aboutToQuit 处理（保存、还原麦克风）里崩溃或卡住，也不能再重开或一直不退
+    QObject::connect(&a, &QCoreApplication::aboutToQuit, &a, []() {
+        AppLifecycle::disarmReopen();
+        AppLifecycle::limitExitTime(8000);
+    });
+
     MainWin w;
     QObject::connect(&guard, &SingleInstanceGuard::anotherInstanceStarted,
                      &w, &MainWin::showCurrentForm);

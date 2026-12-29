@@ -342,10 +342,29 @@ int reopen(int& argc, char* argv[])
         LOG_WARN("The crashed process is still there, giving up reopening");
         return 1;
     }
-    const bool allowed = CrashHistory(dataDir).add(crash);
+    CrashHistory history(dataDir);
+    const bool allowed = history.add(crash);
+    // 在这里存，不留给重开后的主程序：它可能一启动就又崩。标准错误里有异常的原文
+    history.saveLog(crash, QDir(dataDir).absoluteFilePath(QStringLiteral("voice_ime.log")));
+    history.saveLog(crash, QDir(dataDir).absoluteFilePath(QStringLiteral("voice_ime.stderr.log")));
+    const auto saveReport = [&]() {
+        return history.saveReport(crash, QDir::homePath() + QStringLiteral("/Library/Logs/DiagnosticReports"),
+                                  QFileInfo(QFile::decodeName(argv[3])).completeBaseName());
+    };
+    bool reported = saveReport();
     LOG_ERROR(QString("ImeAudio (pid %1) crashed, %2").arg(crashed)
                   .arg(allowed ? "reopening it" : "not reopening: it crashed too often"));
-    if (!allowed) return 0;
+    const auto waitForReport = [&]() {
+        for (int i = 0; i < 30 && !reported; ++i) {
+            QThread::sleep(2);
+            reported = saveReport();
+        }
+        if (!reported) LOG_WARN("No system crash report found for this crash");
+    };
+    if (!allowed) {
+        waitForReport();
+        return 0;
+    }
 
     // 用 open 而不是直接运行：权限（麦克风、辅助功能）要算在软件自己头上。-g 不抢焦点，用户可能正在别处打字
     QStringList args{ QStringLiteral("-g"), QStringLiteral("-n") };
@@ -355,6 +374,7 @@ int reopen(int& argc, char* argv[])
     args << QFile::decodeName(argv[3]);
     const int code = QProcess::execute(QStringLiteral("/usr/bin/open"), args);
     if (code != 0) LOG_ERROR(QString("Cannot reopen ImeAudio, open returned %1").arg(code));
+    waitForReport();
     return code;
 }
 

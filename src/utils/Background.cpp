@@ -4,12 +4,15 @@
 #include <QMutex>
 #include <QSet>
 
+#include <atomic>
+
 #include "Logger.h"
 
 namespace {
 QMutex s_mutex;
 Background::FailureHandler s_handler;
 QSet<QThread*> s_threads;
+std::atomic<void (*)()> s_threadSetup{ nullptr };
 }
 
 namespace Background {
@@ -18,6 +21,16 @@ void setFailureHandler(FailureHandler handler)
 {
     QMutexLocker lock(&s_mutex);
     s_handler = std::move(handler);
+}
+
+void setThreadSetup(void (*setup)())
+{
+    s_threadSetup = setup;
+}
+
+void setUpThread()
+{
+    if (auto* setup = s_threadSetup.load()) setup();
 }
 
 void reportCurrentException(const char* name)
@@ -80,7 +93,9 @@ bool stopThreads(int ms)
 
 QThread* createEventThread(const char* name, QObject* parent)
 {
-    return registered(name, new QThread(parent));
+    auto* thread = new QThread(parent);
+    QObject::connect(thread, &QThread::started, thread, &setUpThread, Qt::DirectConnection);
+    return registered(name, thread);
 }
 
 } // namespace Background

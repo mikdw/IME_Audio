@@ -33,6 +33,30 @@ int main(int argc, char* argv[])
     if (how == "abort") std::abort();
     if (how == "throw") throw std::runtime_error("boom");
     if (how == "overflow") overflow(0);
+    if (how == "trap") __builtin_trap();
+    if (how == "raise-trap") ::raise(SIGTRAP);
+    if (how == "raise-fpe") ::raise(SIGFPE);
+    if (how == "raise-sys") ::raise(SIGSYS);
+#if defined(__arm64__)
+    if (how == "illegal") __asm__ volatile("udf #0");
+#else
+    if (how == "illegal") __asm__ volatile("ud2");
+#endif
+    if (how == "breakpoint") __builtin_debugtrap();
+    if (how == "thread-overflow") {
+        QThread* thread = Background::createThread("probe", [] { overflow(0); });
+        thread->start();
+        thread->wait();
+    }
+    if (how == "event-overflow") {
+        QObject object;
+        QThread* thread = Background::createEventThread("probe");
+        object.moveToThread(thread);
+        QObject::connect(thread, &QThread::started, &object, [] { overflow(0); });
+        thread->start();
+        thread->wait();
+    }
+    if (how == "pool-overflow") Background::run("probe", [] { return overflow(0); }).waitForFinished();
     if (how == "thread") {
         std::thread([] { *static_cast<volatile int*>(nullptr) = 1; }).join();
     }
@@ -49,13 +73,22 @@ int main(int argc, char* argv[])
     }
     if (how == "finish") {
         QProcess child;
-        child.start("/bin/sleep", { "60" });
-        child.waitForStarted();
-        printf("%lld\n", child.processId());
+        child.start("/bin/sh", { "-c", "sleep 60 & echo $!; wait" });
+        child.waitForReadyRead();
+        printf("%lld %s\n", child.processId(), child.readAll().trimmed().constData());
         fflush(stdout);
         AppLifecycle::finish(5);
     }
+    if (how == "clipboard") {
+        AppLifecycle::keepClipboard(argv[3]);
+        AppLifecycle::finish(0);
+    }
     if (how == "stuck") {
+        QProcess child;
+        child.start("/bin/sleep", { "61" });
+        child.waitForStarted();
+        printf("%lld\n", child.processId());
+        fflush(stdout);
         AppLifecycle::limitExitTime(300);
         QThread::sleep(30);
     }

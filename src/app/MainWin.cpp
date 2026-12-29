@@ -1046,12 +1046,12 @@ void MainWin::reportLastCrash()
     const auto crash = CrashHistory(AppPaths::dataDir()).takeUnreported();
     if (!crash) return;
     LOG_WARN(QString("Last run crashed at %1").arg(crash->time.toString(Qt::ISODate)));
-    collectCrashReport(*crash, 0);
 
     // 不用 notify：重开后可能只有横条，主窗口里的提示条看不到；也不抢焦点，用户可能正在别处打字
     auto* box = new QMessageBox(QMessageBox::Warning, tr("ImeAudio closed unexpectedly"),
                                 tr("ImeAudio quit unexpectedly and is open again."), QMessageBox::NoButton);
     box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setAttribute(Qt::WA_QuitOnClose, false);   // 主窗口隐藏时它是最后一个窗口，关掉它不能让软件退出
     box->setAttribute(Qt::WA_ShowWithoutActivating);
     box->setWindowFlag(Qt::WindowStaysOnTopHint);
     box->setWindowModality(Qt::NonModal);
@@ -1069,22 +1069,6 @@ void MainWin::reportLastCrash()
     box->show();
 }
 
-void MainWin::collectCrashReport(const CrashHistory::Crash& crash, int attempt)
-{
-    const CrashHistory history(AppPaths::dataDir());
-    // 日志马上存：再写下去旧的部分会被轮换掉。系统的崩溃报告要过一会儿才写好，多等几次
-    if (attempt == 0) history.saveLog(crash, AppPaths::logFile());
-    static constexpr int kRetryMs[] = { 3000, 15000, 60000 };
-    const bool saved = history.saveReport(crash, QDir::homePath() + QStringLiteral("/Library/Logs/DiagnosticReports"),
-                                          QFileInfo(QCoreApplication::applicationFilePath()).fileName());
-    ui->about_page->refreshCrashRecords();
-    if (saved || attempt >= int(std::size(kRetryMs))) {
-        if (!saved) LOG_WARN("No system crash report found for the last crash");
-        return;
-    }
-    QTimer::singleShot(kRetryMs[attempt], this, [this, crash, attempt]() { collectCrashReport(crash, attempt + 1); });
-}
-
 void MainWin::resumeRecording(int activity)
 {
     if ((activity & CrashHistory::Dictating) && m_workflow->state() == WorkflowState::Idle) startDictation();
@@ -1095,10 +1079,6 @@ void MainWin::resumeRecording(int activity)
 void MainWin::shutDown()
 {
     LOG_INFO("Shutting down");
-    // 已经要走了：这之后出什么错都不重开，拖太久就强行结束
-    AppLifecycle::disarmReopen();
-    AppLifecycle::limitExitTime(8000);
-
     // 1. 不再接收新操作
     m_mouseHook->stop();
     delete std::exchange(m_prefixWatcher, nullptr);
@@ -1109,6 +1089,9 @@ void MainWin::shutDown()
     m_snippetStore->flush();
     if (!ConfigManager::instance().save()) LOG_ERROR("Save Configuration Failed");
     delete std::exchange(m_callScene, nullptr);   // 析构时还原系统麦克风
+    // 只在真实的剪贴板上做：别的 Qt 平台（测试用）的剪贴板和系统的无关
+    if (QGuiApplication::platformName() == QLatin1String("cocoa") && QGuiApplication::clipboard()->ownsClipboard())
+        AppLifecycle::keepClipboard();
 
     // 3. 停后台任务和自己起的服务；引擎、翻译和下载程序在进程结束前一起结束
     delete std::exchange(m_dedicatedOllama, nullptr);

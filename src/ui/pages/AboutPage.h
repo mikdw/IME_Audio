@@ -21,8 +21,6 @@ public:
     void setUpdateManager(UpdateManager* updates);
     // 页面已接管更新提示时，宿主不再显示重复弹窗。
     bool isUserDriven() const;
-    // 有崩溃记录时才显示打开它的按钮
-    void refreshCrashRecords();
 
 protected:
     void changeEvent(QEvent* event) override;

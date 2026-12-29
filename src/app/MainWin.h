@@ -196,9 +196,8 @@ private:
 
     bool startDictation();
 
-    // 上次是崩溃退出的话，说明文字恢复到了哪里，并把崩溃报告存进数据目录
+    // 上次是崩溃退出的话，说明文字恢复到了哪里
     void reportLastCrash();
-    void collectCrashReport(const CrashHistory::Crash& crash, int attempt);
     void resumeRecording(int activity);
     void updateCrashActivity();
 

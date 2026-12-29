@@ -28,7 +28,7 @@ public:
 
     // 把系统的崩溃报告存进这次崩溃的记录；报告要过几秒才生成，还没有时返回 false，稍后再试
     bool saveReport(const Crash& crash, const QString& reportsDir, const QString& program) const;
-    // 存下当时的日志末尾，并只留最近几次的记录
+    // 存下当时的日志末尾（文件名不变），并只留最近几次的记录
     bool saveLog(const Crash& crash, const QString& logFile) const;
 
     QString dir() const { return m_dir; }

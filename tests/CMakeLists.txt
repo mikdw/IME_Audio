@@ -72,6 +72,7 @@ set(TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/background_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/crash_history_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/leftovers_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/transcript_autosave_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/live_caption_model_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/hotword_selector_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/unit/tts_test.cpp
@@ -544,7 +545,7 @@ if(APPLE)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/Background.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/Logger.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils/Logger.h)
-    target_link_libraries(crash_probe Qt6::Core)
+    target_link_libraries(crash_probe Qt6::Core "-framework AppKit")
     set_target_properties(crash_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/CrashProbe.app/Contents/MacOS")
     add_dependencies(imeaudio_tests crash_probe)
     target_compile_definitions(imeaudio_tests PRIVATE IME_AUDIO_CRASH_PROBE="$<TARGET_FILE:crash_probe>")

@@ -11,6 +11,7 @@ void setActivity(int) {}
 void disarmReopen() {}
 void limitExitTime(int) {}
 void killChildren() {}
+void keepClipboard(const char*) {}
 void finish(int code) { std::exit(code); }
 
 } // namespace AppLifecycle

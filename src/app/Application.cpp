@@ -5,6 +5,7 @@
 #include "Windows.h"
 #endif
 
+#include "utils/AppLifecycle.h"
 #include "utils/AppPaths.h"
 #include "utils/Logger.h"
 #include "utils/Diagnostics.h"
@@ -51,6 +52,16 @@ void Application::Initialize() {
 	InforBarManager::registerManager<BottomInfoBarManager>(InforBarPosition::I_BOTTOM);
 }
 
+
+bool Application::event(QEvent* event) {
+	// Cmd+Q、程序坞里退出、注销关机：Qt 会先逐个关窗口，而主窗口关闭只是隐藏，退出就被拦下了
+	if (event->type() == QEvent::Quit && AppLifecycle::exitsDirectly()) {
+		LOG_INFO("Quit event");
+		exit(0);
+		return true;
+	}
+	return QApplication::event(event);
+}
 
 void Application::quit() {
 

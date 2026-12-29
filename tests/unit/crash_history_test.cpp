@@ -89,7 +89,7 @@ TEST_F(CrashHistoryTest, KeepsTheEndOfTheLogAndTheLastTenCrashes)
     const QStringList records = QDir(history.dir()).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     ASSERT_EQ(records.size(), CrashHistory::kMaxRecords);
     EXPECT_EQ(records.first(), now.addSecs(120).toString("yyyyMMdd_HHmmss"));
-    QFile saved(history.dir() + '/' + records.last() + "/voice_ime.log");
+    QFile saved(history.dir() + '/' + records.last() + "/app.log");
     ASSERT_TRUE(saved.open(QIODevice::ReadOnly));
     const QByteArray text = saved.readAll();
     EXPECT_EQ(text.size(), 300 * 1024);

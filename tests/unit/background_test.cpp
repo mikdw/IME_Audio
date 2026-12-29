@@ -174,7 +174,8 @@ protected:
 
 TEST_F(CrashProbeTest, EveryKindOfCrashStartsTheReopenerOnce)
 {
-    for (const char* how : { "segv", "abort", "throw", "overflow", "thread" }) {
+    for (const char* how : { "segv", "abort", "throw", "overflow", "thread", "trap", "breakpoint", "illegal",
+                             "thread-overflow", "event-overflow", "pool-overflow" }) {
         QFile::remove(dir.filePath("args"));
         const QStringList calls = crash(how);
         ASSERT_EQ(calls.size(), 1) << how;
@@ -203,9 +204,12 @@ TEST_F(CrashProbeTest, FinishingTakesTheChildrenAlong)
 {
     crash("finish");
     EXPECT_EQ(probe.exitCode(), 5);
-    const qint64 child = probe.readAllStandardOutput().trimmed().toLongLong();
-    ASSERT_GT(child, 1);
-    EXPECT_TRUE(pumpUntil([&] { return ::kill(pid_t(child), 0) != 0; }, 3000));
+    const QList<QByteArray> children = probe.readAllStandardOutput().trimmed().split(' ');
+    ASSERT_EQ(children.size(), 2);   // 子进程和它自己起的那个
+    for (const QByteArray& child : children) {
+        ASSERT_GT(child.toLongLong(), 1);
+        EXPECT_TRUE(pumpUntil([&] { return ::kill(pid_t(child.toLongLong()), 0) != 0; }, 3000));
+    }
 }
 
 TEST_F(CrashProbeTest, StuckExitIsCutShort)
@@ -215,6 +219,9 @@ TEST_F(CrashProbeTest, StuckExitIsCutShort)
     crash("stuck");
     EXPECT_LT(timer.elapsed(), 10000);
     EXPECT_EQ(probe.exitStatus(), QProcess::NormalExit);
+    const qint64 child = probe.readAllStandardOutput().trimmed().toLongLong();
+    ASSERT_GT(child, 1);
+    EXPECT_TRUE(pumpUntil([&] { return ::kill(pid_t(child), 0) != 0; }, 3000));
 }
 #endif
 
